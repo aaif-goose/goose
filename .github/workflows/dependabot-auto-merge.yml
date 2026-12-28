@@ -1,16 +1,21 @@
 name: Dependabot Auto Merge
 
-on:
-  pull_request_target:
+on: pull_request
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   dependabot:
+    permissions:
+      contents: write # Enable auto-merge.
+      pull-requests: write # Approve the verified Dependabot commit.
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'aaif-goose/goose'
+    # fetch-metadata verifies the first commit. Leave PRs with additional commits for manual review.
+    if: >-
+      github.repository == 'aaif-goose/goose' &&
+      github.event.pull_request.head.repo.id == github.event.repository.id &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.commits == 1
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
@@ -18,20 +23,21 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Approve patch and minor PRs
+      - name: Approve and enable auto-merge for patch and minor PRs
         if: |
           steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
           steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr review --approve "$PR_URL"
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable auto-merge for patch and minor PRs
-        if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-patch' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --merge "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pr="repos/$GH_REPO/pulls/$PR_NUMBER"
+          current_sha=$(gh api "$pr" --jq .head.sha)
+          if [[ "$current_sha" != "$HEAD_SHA" ]]; then
+            echo "Skipping a superseded Dependabot update."
+            exit 0
+          fi
+          gh api "$pr/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" --silent
+          gh pr merge "$PR_NUMBER" --auto --merge --match-head-commit "$HEAD_SHA"
