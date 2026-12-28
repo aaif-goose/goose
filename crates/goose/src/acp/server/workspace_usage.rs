@@ -1,6 +1,7 @@
 use super::{AcpConnection, ResultExt, ACP_VISIBLE_SESSION_TYPES};
-use crate::session::session_manager::SessionUsageTotals;
-use crate::session::workspace_usage::{WorkspaceUsageQuery, WorkspaceUsageRow};
+use crate::session::workspace_usage::{
+    WorkspaceUsagePosition, WorkspaceUsageQuery, WorkspaceUsageRow,
+};
 use agent_client_protocol::Error;
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -30,27 +31,31 @@ struct WorkspaceUsageFilters {
 #[derive(Serialize, Deserialize)]
 struct WorkspaceUsageCursor {
     filters: WorkspaceUsageFilters,
-    after_id: i64,
+    after: WorkspaceUsagePosition,
 }
 
 impl WorkspaceUsageFilters {
-    fn after_id(&self, cursor: Option<&str>) -> Result<i64, Error> {
+    fn after(&self, cursor: Option<&str>) -> Result<Option<WorkspaceUsagePosition>, Error> {
         let Some(cursor) = cursor else {
-            return Ok(0);
+            return Ok(None);
         };
         let bad_cursor = || Error::invalid_params().data("malformed workspace usage cursor");
         let bytes = URL_SAFE_NO_PAD.decode(cursor).map_err(|_| bad_cursor())?;
         let cursor: WorkspaceUsageCursor =
             serde_json::from_slice(&bytes).map_err(|_| bad_cursor())?;
-        if cursor.after_id <= 0 {
-            return Err(bad_cursor());
+        match &cursor.after {
+            WorkspaceUsagePosition::Request(id) if *id <= 0 => return Err(bad_cursor()),
+            WorkspaceUsagePosition::CarriedForward(root) if root.is_empty() => {
+                return Err(bad_cursor());
+            }
+            _ => {}
         }
         if cursor.filters != *self {
             return Err(
                 Error::invalid_params().data("workspace usage cursor does not match filters")
             );
         }
-        Ok(cursor.after_id)
+        Ok(Some(cursor.after))
     }
 }
 
@@ -84,7 +89,7 @@ fn usage_amounts(tokens: Usage, cost: Option<f64>) -> WorkspaceUsageAmounts {
 struct SessionPage {
     tags: BTreeMap<String, String>,
     requests: Vec<WorkspaceUsageEntry>,
-    carried_forward: Option<SessionUsageTotals>,
+    carried_forward: Option<WorkspaceUsageAmounts>,
 }
 
 fn group_rows(rows: Vec<WorkspaceUsageRow>) -> Result<Vec<WorkspaceUsageSession>> {
@@ -98,12 +103,8 @@ fn group_rows(rows: Vec<WorkspaceUsageRow>) -> Result<Vec<WorkspaceUsageSession>
                 ..Default::default()
             }),
         };
-        if row.cost_source.as_deref() == Some("carried_forward") {
-            let totals = session.carried_forward.get_or_insert_with(Default::default);
-            totals.accumulated_usage += tokens;
-            if let Some(cost) = row.cost {
-                *totals.accumulated_cost.get_or_insert(0.0) += cost;
-            }
+        if row.id.is_none() {
+            session.carried_forward = Some(usage_amounts(tokens, row.cost));
             continue;
         }
         session.requests.push(WorkspaceUsageEntry {
@@ -128,9 +129,7 @@ fn group_rows(rows: Vec<WorkspaceUsageRow>) -> Result<Vec<WorkspaceUsageSession>
             root_session_id,
             tags: session.tags,
             requests: session.requests,
-            carried_forward: session
-                .carried_forward
-                .map(|totals| usage_amounts(totals.accumulated_usage, totals.accumulated_cost)),
+            carried_forward: session.carried_forward,
         })
         .collect())
 }
@@ -167,7 +166,7 @@ impl AcpConnection {
             since: since.map(ledger_bound),
             until: until.map(ledger_bound),
         };
-        let after_id = filters.after_id(req.cursor.as_deref())?;
+        let after = filters.after(req.cursor.as_deref())?;
         let mut rows = self
             .services
             .session_manager
@@ -176,7 +175,7 @@ impl AcpConnection {
                 root_types: &ACP_VISIBLE_SESSION_TYPES,
                 since: filters.since,
                 until: filters.until,
-                after_id,
+                after: after.as_ref(),
                 limit: limit + 1,
             })
             .await
@@ -185,7 +184,7 @@ impl AcpConnection {
             rows.truncate(limit as usize);
             let token = WorkspaceUsageCursor {
                 filters,
-                after_id: rows[limit as usize - 1].id,
+                after: rows[limit as usize - 1].position(),
             };
             Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&token).internal_err()?))
         } else {

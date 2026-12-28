@@ -3881,7 +3881,7 @@
             "integer",
             "null"
           ],
-          "description": "Maximum ledger rows per page, between 1 and 1000. Defaults to 200.",
+          "description": "Maximum usage entries per page, between 1 and 1000. Defaults to 200.\nEach dated request and each root's carried-forward total count as one entry.",
           "minimum": 0
         },
         "cursor": {
@@ -3950,7 +3950,7 @@
               "type": "null"
             }
           ],
-          "description": "Reconciled usage on this page, independent of the date bounds. Add across\npages to get the root's carried-forward totals."
+          "description": "Usage without a request timestamp, including unreconciled session totals.\nIncluded once per root after the dated requests, independent of the date bounds."
         }
       },
       "required": [

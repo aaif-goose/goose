@@ -6,12 +6,13 @@ use anyhow::{Context, Result};
 use common_tests::fixtures::server::AcpServerConnection;
 use common_tests::fixtures::{run_test, send_custom, Connection, TestConnectionConfig};
 use goose::config::GooseMode;
-use goose::conversation::message::Message;
+use goose::conversation::message::{Message, MessageUsage};
 use goose::session::session_manager::{DB_NAME, SESSIONS_FOLDER};
 use goose::session::{SessionManager, SessionType};
 use goose_acp_types::custom_notifications::CostSourceData;
 use goose_acp_types::custom_requests::ListWorkspaceUsageResponse;
 use goose_test_support::EnforceSessionId;
+use oi_kit_providers::conversation::token_usage::Usage;
 use serde_json::{json, Value};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use std::path::Path;
@@ -41,7 +42,7 @@ async fn usage_page(
 }
 
 #[test]
-fn workspace_usage_is_scoped_and_paginated_over_ledger_rows() {
+fn workspace_usage_is_scoped_and_paginated() {
     run_test(async {
         workspace_usage_fixture().await.unwrap();
     });
@@ -178,17 +179,11 @@ async fn workspace_usage_fixture() -> Result<()> {
 
     let first = usage_page(&connection, request.clone()).await?;
     assert_eq!(first.sessions.len(), 1);
-    let carried = &first.sessions[0];
-    assert_eq!(carried.root_session_id, root);
-    assert_eq!(carried.tags.len(), 2);
-    assert_eq!(carried.tags["buzz.agent"], "example-agent");
-    assert!(carried.requests.is_empty());
-    let totals = carried
-        .carried_forward
-        .as_ref()
-        .context("missing carried-forward totals")?;
-    assert_eq!(totals.cost, Some(1.5));
-    assert_eq!(totals.total_tokens, Some(50));
+    let dated = &first.sessions[0];
+    assert_eq!(dated.root_session_id, root);
+    assert_eq!(dated.tags.len(), 2);
+    assert_eq!(dated.tags["buzz.agent"], "example-agent");
+    assert!(dated.carried_forward.is_none());
     request["cursor"] = json!(first.next_cursor.context("missing second page cursor")?);
 
     for (field, value) in [
@@ -203,11 +198,6 @@ async fn workspace_usage_fixture() -> Result<()> {
         assert!(error.to_string().contains("does not match filters"));
     }
 
-    let second = usage_page(&connection, request.clone()).await?;
-    assert_eq!(second.sessions.len(), 1);
-    let dated = &second.sessions[0];
-    assert_eq!(dated.root_session_id, root);
-    assert!(dated.carried_forward.is_none());
     assert_eq!(dated.requests.len(), 2);
     let parent_request = &dated.requests[0];
     assert_eq!(parent_request.session_id, root);
@@ -224,19 +214,32 @@ async fn workspace_usage_fixture() -> Result<()> {
     );
     assert_eq!(dated.requests[1].session_id, child);
 
-    request["cursor"] = json!(second.next_cursor.context("missing third page cursor")?);
-    let last = usage_page(&connection, request).await?;
-    assert!(last.next_cursor.is_none());
-    assert_eq!(last.sessions.len(), 2);
-    assert_eq!(last.sessions[0].root_session_id, root);
-    assert_eq!(last.sessions[0].requests.len(), 1);
-    let compaction = &last.sessions[0].requests[0];
+    let second = usage_page(&connection, request.clone()).await?;
+    assert_eq!(second.sessions.len(), 2);
+    assert_eq!(second.sessions[0].root_session_id, root);
+    assert_eq!(second.sessions[0].requests.len(), 1);
+    let compaction = &second.sessions[0].requests[0];
     assert_eq!(compaction.session_id, grandchild);
     assert!(compaction.is_compaction);
     assert_eq!(compaction.cost_source, Some(CostSourceData::Estimated));
-    assert_eq!(last.sessions[1].root_session_id, untagged);
-    assert_eq!(last.sessions[1].requests.len(), 1);
-    assert!(last.sessions[1].tags.is_empty());
+    assert_eq!(second.sessions[1].root_session_id, untagged);
+    assert_eq!(second.sessions[1].requests.len(), 1);
+    assert!(second.sessions[1].tags.is_empty());
+
+    request["cursor"] = json!(second.next_cursor.context("missing third page cursor")?);
+    let last = usage_page(&connection, request).await?;
+    assert!(last.next_cursor.is_none());
+    assert_eq!(last.sessions.len(), 1);
+    let carried = &last.sessions[0];
+    assert_eq!(carried.root_session_id, root);
+    assert_eq!(carried.tags["buzz.agent"], "example-agent");
+    assert!(carried.requests.is_empty());
+    let totals = carried
+        .carried_forward
+        .as_ref()
+        .context("missing carried usage")?;
+    assert_eq!(totals.cost, Some(1.5));
+    assert_eq!(totals.total_tokens, Some(50));
 
     for invalid in [
         json!({ "cwd": "relative/path" }),
@@ -247,5 +250,138 @@ async fn workspace_usage_fixture() -> Result<()> {
             .await
             .is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn workspace_usage_includes_imported_and_unreconciled_usage() {
+    run_test(async {
+        imported_workspace_usage_fixture().await.unwrap();
+    });
+}
+
+async fn imported_workspace_usage_fixture() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let data_root = directory.path();
+    let workspace = data_root.join("workspace");
+    let manager = SessionManager::new(data_root.to_path_buf());
+    let source = SessionManager::new(data_root.join("source"));
+    let source_id = create_session(&source, &workspace, SessionType::Acp).await?;
+    source
+        .update(&source_id)
+        .accumulated_usage(Usage::new(Some(80), Some(20), Some(100)))
+        .accumulated_cost(Some(1.0))
+        .apply()
+        .await?;
+    let root = manager
+        .import_session(&source.export_session(&source_id).await?, None)
+        .await?
+        .id;
+
+    let child = create_session(&manager, data_root, SessionType::SubAgent).await?;
+    let request_usage = Usage::new(Some(8), Some(2), Some(10)).with_cache_tokens(Some(1), Some(1));
+    let ledger = MessageUsage {
+        input_tokens: Some(8),
+        output_tokens: Some(2),
+        total_tokens: Some(10),
+        cache_read_tokens: Some(1),
+        cache_write_tokens: Some(1),
+        cost: Some(0.25),
+        ..Default::default()
+    };
+    manager
+        .record_usage_metrics(&child, None, request_usage, "test-model", &ledger)
+        .await?;
+    manager
+        .update(&child)
+        .parent_session_id(Some(root.clone()))
+        .accumulated_usage(
+            Usage::new(Some(8), Some(2), Some(10)).with_cache_tokens(Some(4), Some(3)),
+        )
+        .accumulated_cost(Some(0.75))
+        .apply()
+        .await?;
+    let second_root = manager
+        .create_session_with_id(
+            "zz-legacy",
+            workspace.clone(),
+            "Legacy session".into(),
+            SessionType::Acp,
+            GooseMode::default(),
+        )
+        .await?;
+    manager
+        .update(&second_root.id)
+        .accumulated_cost(Some(0.0))
+        .apply()
+        .await?;
+
+    let openai =
+        common_tests::fixtures::OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default()))
+            .await;
+    let connection = AcpServerConnection::new(
+        TestConnectionConfig {
+            data_root: data_root.to_path_buf(),
+            ..Default::default()
+        },
+        openai,
+    )
+    .await;
+    let request = json!({ "cwd": workspace, "until": "1970-01-01T00:01:00Z", "limit": 1 });
+    let page = usage_page(&connection, request.clone()).await?;
+    assert_eq!(page.sessions.len(), 1);
+    let session = &page.sessions[0];
+    assert_eq!(session.root_session_id, root);
+    assert!(session.requests.is_empty());
+    let carried = session
+        .carried_forward
+        .as_ref()
+        .context("missing carried usage")?;
+    assert_eq!(carried.input_tokens, Some(80));
+    assert_eq!(carried.output_tokens, Some(20));
+    assert_eq!(carried.total_tokens, Some(100));
+    assert_eq!(carried.cache_read_tokens, Some(3));
+    assert_eq!(carried.cache_write_tokens, Some(2));
+    assert_eq!(carried.cost, Some(1.5));
+
+    let unbounded = usage_page(&connection, json!({ "cwd": workspace })).await?;
+    let full_root = &unbounded.sessions[0];
+    assert_eq!(full_root.root_session_id, root);
+    assert_eq!(full_root.requests.len(), 1);
+    assert_eq!(full_root.requests[0].session_id, child);
+    let expected = manager.get_session_usage_totals(&root).await?;
+    assert_eq!(
+        Some(carried.total_tokens.unwrap() + full_root.requests[0].usage.total_tokens.unwrap()),
+        expected.accumulated_usage.total_tokens
+    );
+    assert_eq!(
+        Some(carried.cost.unwrap() + full_root.requests[0].usage.cost.unwrap()),
+        expected.accumulated_cost
+    );
+
+    for id in [&root, &child] {
+        manager
+            .record_usage_metrics(id, None, request_usage, "test-model", &ledger)
+            .await?;
+    }
+    let mut next_request = request.clone();
+    next_request["cursor"] = json!(page
+        .next_cursor
+        .as_deref()
+        .context("missing carried cursor")?);
+    let next = usage_page(&connection, next_request).await?;
+    assert!(next.next_cursor.is_none());
+    assert_eq!(next.sessions.len(), 1);
+    assert_eq!(next.sessions[0].root_session_id, second_root.id);
+    let zero = next.sessions[0]
+        .carried_forward
+        .as_ref()
+        .context("missing zero cost")?;
+    assert_eq!(zero.cost, Some(0.0));
+    let refreshed = usage_page(&connection, request).await?;
+    assert_eq!(
+        serde_json::to_value(refreshed)?,
+        serde_json::to_value(page)?
+    );
     Ok(())
 }

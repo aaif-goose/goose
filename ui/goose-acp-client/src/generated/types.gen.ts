@@ -1669,7 +1669,8 @@ export type ListWorkspaceUsageRequest_unstable = {
      */
     until?: string | null;
     /**
-     * Maximum ledger rows per page, between 1 and 1000. Defaults to 200.
+     * Maximum usage entries per page, between 1 and 1000. Defaults to 200.
+     * Each dated request and each root's carried-forward total count as one entry.
      */
     limit?: number | null;
     /**
@@ -1696,8 +1697,8 @@ export type WorkspaceUsageSession = {
     };
     requests: Array<WorkspaceUsageEntry>;
     /**
-     * Reconciled usage on this page, independent of the date bounds. Add across
-     * pages to get the root's carried-forward totals.
+     * Usage without a request timestamp, including unreconciled session totals.
+     * Included once per root after the dated requests, independent of the date bounds.
      */
     carriedForward?: WorkspaceUsageAmounts | null;
 };

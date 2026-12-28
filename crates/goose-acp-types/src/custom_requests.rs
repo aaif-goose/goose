@@ -960,7 +960,8 @@ pub struct ListWorkspaceUsageRequest {
     pub since: Option<String>,
     /// Exclusive upper bound for request timestamps, in RFC 3339.
     pub until: Option<String>,
-    /// Maximum ledger rows per page, between 1 and 1000. Defaults to 200.
+    /// Maximum usage entries per page, between 1 and 1000. Defaults to 200.
+    /// Each dated request and each root's carried-forward total count as one entry.
     pub limit: Option<u32>,
     /// Use the previous page's cursor with the same cwd and date bounds.
     pub cursor: Option<String>,
@@ -982,8 +983,8 @@ pub struct WorkspaceUsageSession {
     /// Client tags on the root session. Empty for an untagged session.
     pub tags: BTreeMap<String, String>,
     pub requests: Vec<WorkspaceUsageEntry>,
-    /// Reconciled usage on this page, independent of the date bounds. Add across
-    /// pages to get the root's carried-forward totals.
+    /// Usage without a request timestamp, including unreconciled session totals.
+    /// Included once per root after the dated requests, independent of the date bounds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub carried_forward: Option<WorkspaceUsageAmounts>,
 }
