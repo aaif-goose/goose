@@ -40,7 +40,8 @@ const LARGE_STREAMING_RENDER_COOLDOWN_MS = 250;
 
 export type MessagePresentation =
   | { kind: 'standalone'; hideTimestamp: boolean }
-  | { kind: 'activity' | 'turnInline' | 'turnFooter'; isTurnActive: boolean };
+  | { kind: 'activity'; isTurnActive: boolean; showUsage: boolean }
+  | { kind: 'turnInline' | 'turnFooter'; isTurnActive: boolean };
 
 interface GooseMessageProps {
   sessionId: string;
@@ -98,6 +99,12 @@ function GooseMessage({
   const hasElicitation = elicitationContent !== undefined;
   const hasMessageDetails =
     message.metadata.usage != null || (message.metadata.operationLogs?.length ?? 0) > 0;
+  const usageDetails = hasMessageDetails && (
+    <MessageUsageStats
+      usage={message.metadata.usage}
+      operationLogs={message.metadata.operationLogs}
+    />
+  );
   const hasTextOrImages = Boolean(displayText.trim() || imagePaths.length > 0);
   const isStandalone = presentation.kind === 'standalone';
   const isTurnFooter = presentation.kind === 'turnFooter';
@@ -206,15 +213,16 @@ function GooseMessage({
                 <MessageCopyLink text={displayText} contentRef={contentRef} />
               </div>
             )}
-            {hasMessageDetails && (
+            {usageDetails && (
               <div className="pt-1 transition-all duration-200 opacity-0 group-hover:opacity-100 -translate-y-4 group-hover:translate-y-0">
-                <MessageUsageStats
-                  usage={message.metadata.usage}
-                  operationLogs={message.metadata.operationLogs}
-                />
+                {usageDetails}
               </div>
             )}
           </div>
+        )}
+
+        {presentation.kind === 'activity' && presentation.showUsage && usageDetails && (
+          <div className="flex justify-end pt-1">{usageDetails}</div>
         )}
 
         {outputTokenLimitReached && (

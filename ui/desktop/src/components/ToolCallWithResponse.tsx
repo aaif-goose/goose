@@ -1,4 +1,4 @@
-import { AppEvents } from '../constants/events';
+import { useResponseStyle } from '../hooks/useResponseStyle';
 import { ToolIconWithStatus, ToolCallStatus } from './ToolCallStatusIndicator';
 import { getToolCallIcon } from '../utils/toolIconMapping';
 import React, { useEffect, useRef, useState } from 'react';
@@ -523,22 +523,7 @@ function ToolCallView({
   isStreamingMessage = false,
 }: ToolCallViewProps) {
   const intl = useIntl();
-  const [responseStyle, setResponseStyle] = useState<string>('concise');
-
-  useEffect(() => {
-    // Load initial value from settings
-    window.electron.getSetting('responseStyle').then(setResponseStyle);
-
-    const handleStyleChange = () => {
-      window.electron.getSetting('responseStyle').then(setResponseStyle);
-    };
-
-    window.addEventListener(AppEvents.RESPONSE_STYLE_CHANGED, handleStyleChange);
-
-    return () => {
-      window.removeEventListener(AppEvents.RESPONSE_STYLE_CHANGED, handleStyleChange);
-    };
-  }, []);
+  const responseStyle = useResponseStyle();
 
   const isExpandToolDetails = (() => {
     switch (responseStyle) {

@@ -21,28 +21,35 @@ const i18n = defineMessages({
 export default function TurnActivityRow({
   turn,
   showThinking,
+  showToolDetails,
   isSearching,
   renderSteps,
 }: {
   turn: TurnActivity;
   showThinking: ShowThinking | null;
+  showToolDetails: boolean;
   isSearching: boolean;
   renderSteps: () => ReactNode;
 }) {
   const intl = useIntl();
   const thinkingSetting = showThinking ?? 'collapsed';
-  const [previousSetting, setPreviousSetting] = useState(thinkingSetting);
+  const [previousSettings, setPreviousSettings] = useState({ thinkingSetting, showToolDetails });
   const [manualExpansion, setManualExpansion] = useState<boolean | null>(null);
-  if (previousSetting !== thinkingSetting) {
-    setPreviousSetting(thinkingSetting);
+  if (
+    previousSettings.thinkingSetting !== thinkingSetting ||
+    previousSettings.showToolDetails !== showToolDetails
+  ) {
+    setPreviousSettings({ thinkingSetting, showToolDetails });
     setManualExpansion(null);
   }
-  const openForThinking =
-    thinkingSetting === 'always' &&
-    turn.steps.some(({ message }) =>
-      message.content.some((content) => content.type === 'thinking')
-    );
-  const expanded = isSearching || (manualExpansion ?? openForThinking);
+  const openByDefault = turn.steps.some(({ message }) =>
+    message.content.some(
+      ({ type }) =>
+        (type === 'thinking' && thinkingSetting === 'always') ||
+        (type === 'toolRequest' && showToolDetails)
+    )
+  );
+  const expanded = isSearching || (manualExpansion ?? openByDefault);
   const label = (
     <>
       <span>

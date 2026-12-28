@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   acpChatSessionActions,
   acpChatSessionStore,
@@ -88,7 +89,95 @@ function Transcript({ messages, active = false }: { messages: Message[]; active?
 const prompt = message('user', 'user', text('Run the checks'));
 
 describe('turn activity disclosure', () => {
-  afterEach(() => window.electron.setSetting('showThinking', 'collapsed'));
+  beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+  });
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    await window.electron.setSetting('showThinking', 'collapsed');
+    await window.electron.setSetting('responseStyle', 'concise');
+  });
+
+  it('opens tool results in Detailed mode and follows response style changes', async () => {
+    await window.electron.setSetting('responseStyle', 'detailed');
+    render(
+      <Transcript
+        messages={[
+          prompt,
+          message('read', 'assistant', request('read', 'read_file')),
+          message('read-result', 'user', response('read')),
+          message('final', 'assistant', text('Finished reading.')),
+        ]}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    const trigger = screen.getByRole('button', { name: /1 tool call.*Completed/ });
+    expect(await screen.findByText('Tool result')).toBeVisible();
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+
+    for (const style of ['concise', 'detailed']) {
+      await act(async () => {
+        await window.electron.setSetting('responseStyle', style);
+        window.dispatchEvent(new CustomEvent(AppEvents.RESPONSE_STYLE_CHANGED));
+      });
+      expect(trigger).toHaveAttribute('aria-expanded', String(style === 'detailed'));
+    }
+    expect(await screen.findByText('Tool result')).toBeVisible();
+  });
+
+  it('keeps original usage and logs in expanded activity without duplicating the final footer', async () => {
+    const first = message(
+      'first',
+      'assistant',
+      text('Reading the file.'),
+      request('read', 'read_file')
+    );
+    first.metadata.usage = { totalTokens: 73 };
+    first.metadata.operationLogs = ['First call operation log'];
+    const final = message(
+      'final',
+      'assistant',
+      request('verify', 'verify_result'),
+      text('The checks passed.')
+    );
+    final.metadata.usage = { totalTokens: 42 };
+    render(
+      <Transcript
+        messages={[
+          prompt,
+          first,
+          message('read-result', 'user', response('read')),
+          final,
+          message('verify-result', 'user', response('verify')),
+        ]}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(screen.queryByText('73 tok')).not.toBeInTheDocument();
+    expect(screen.getByText('42 tok')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /2 tool calls.*Completed/ }));
+    expect(screen.getAllByText('42 tok')).toHaveLength(1);
+    const usage = screen.getByText('73 tok');
+    expect(usage).toBeVisible();
+    await userEvent.setup().hover(usage);
+    expect(
+      within(await screen.findByRole('tooltip')).getByText('First call operation log')
+    ).toBeInTheDocument();
+  });
 
   it('opens a thought-only turn when Show Thinking is set to Always initially and after a change', async () => {
     await window.electron.setSetting('showThinking', 'always');
@@ -123,13 +212,6 @@ describe('turn activity disclosure', () => {
   });
 
   it('finds text in collapsed activity and restores expansion after closing search', async () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      }
-    );
     const createRange = document.createRange.bind(document);
     const rangeSpy = vi.spyOn(document, 'createRange').mockImplementation(() => {
       const range = createRange();
@@ -168,7 +250,6 @@ describe('turn activity disclosure', () => {
       expect(screen.queryByText('Reading the hidden report.')).toBeNull();
     } finally {
       rangeSpy.mockRestore();
-      vi.unstubAllGlobals();
     }
   });
 

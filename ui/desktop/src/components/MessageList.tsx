@@ -1,6 +1,7 @@
 import { Fragment, memo, useEffect, useMemo, useState } from 'react';
 import { isEqual } from 'lodash';
 import { defineMessages, useIntl } from '../i18n';
+import { useResponseStyle } from '../hooks/useResponseStyle';
 import GooseMessage, { type MessagePresentation } from './GooseMessage';
 import UserMessage from './UserMessage';
 import {
@@ -194,6 +195,7 @@ export default function MessageList({
 }: MessageListProps) {
   const intl = useIntl();
   const isSearching = useSearchVisibility();
+  const responseStyle = useResponseStyle();
   const [showAllMessages, setShowAllMessages] = useState(false);
   const latestTurn = turns.at(-1);
   const latestTurnStart =
@@ -350,12 +352,16 @@ export default function MessageList({
           key={`turn-${turnStart.id ?? `${turn.start}-${turnStart.created}`}`}
           turn={turn}
           showThinking={showThinking}
+          showToolDetails={responseStyle === 'detailed'}
           isSearching={isSearching}
           renderSteps={() =>
-            turn.steps.map((step) =>
+            turn.steps.map((step, stepPosition) =>
               renderRow(step.message, step.index, `${step.message.id ?? step.index}-${step.key}`, {
                 kind: 'activity',
                 isTurnActive: turn.active,
+                showUsage:
+                  step.index !== turn.footerIndex &&
+                  turn.steps[stepPosition + 1]?.index !== step.index,
               })
             )
           }
