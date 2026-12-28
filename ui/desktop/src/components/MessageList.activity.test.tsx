@@ -1,7 +1,17 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  acpChatSessionActions,
+  acpChatSessionStore,
+  useAcpChatSessionSnapshot,
+} from '../acp/chatSessionStore';
+import {
+  cancelAcpPermissionRequestsForSession,
+  requestAcpPermission,
+} from '../acp/permissionRequests';
 import { AppEvents } from '../constants/events';
 import { IntlTestWrapper } from '../i18n/test-utils';
+import { ChatState } from '../types/chatState';
 import type { Message, MessageContent } from '../types/message';
 import { formatMessageTimestamp } from '../utils/timeUtils';
 import MessageList from './MessageList';
@@ -10,8 +20,6 @@ import { deriveMessageRowContexts } from './messageRowContext';
 import { deriveTurnActivity } from './turnActivity';
 import { useTurnActivity } from './useTurnActivity';
 
-const resolvePermission = vi.hoisted(() => vi.fn(() => true));
-vi.mock('../acp/permissionRequests', () => ({ resolveAcpPermissionRequest: resolvePermission }));
 vi.mock('./McpApps/McpAppRenderer', () => ({
   default: () => <iframe title="Draft app" />,
 }));
@@ -181,7 +189,7 @@ describe('turn activity disclosure', () => {
       'aria-expanded',
       'false'
     );
-    expect(screen.getByRole('img', { name: /uploaded|preview|image/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'goose image' })).toBeVisible();
     expect(screen.getByText('The chart shows the results.')).toBeVisible();
   });
 
@@ -229,7 +237,7 @@ describe('turn activity disclosure', () => {
     expect(screen.getByText('The checks passed.')).toBeVisible();
     expect(screen.getByText('Reply annotation')).toBeVisible();
     expect(screen.getByText('A notification')).toBeVisible();
-    expect(screen.getByRole('img', { name: /uploaded|preview|image/i })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'goose image' })).toBeVisible();
     const answerRow = screen
       .getByText('The checks passed.')
       .closest('[data-testid="message-container"]');
@@ -280,37 +288,58 @@ describe('turn activity disclosure', () => {
     ).toBeVisible();
   });
 
-  it('keeps the approval actionable outside the collapsed disclosure', () => {
-    render(
-      <Transcript
-        active
-        messages={[
-          prompt,
-          message('read', 'assistant', request('read', 'read_file')),
-          message('read-result', 'user', response('read')),
-          message('write', 'assistant', request('write', 'write_file')),
-          message('approval', 'assistant', {
-            type: 'actionRequired',
-            data: {
-              actionType: 'toolConfirmation',
-              id: 'write',
-              generation: 'generation',
-              toolName: 'write_file',
-              arguments: {},
-            },
-          }),
-        ]}
-      />,
-      { wrapper: IntlTestWrapper }
-    );
+  it('keeps pending approvals inline and shows running after the last decision', async () => {
+    const sessionId = 'session';
+    function LiveTranscript() {
+      const snapshot = useAcpChatSessionSnapshot(sessionId);
+      return snapshot ? <Transcript active messages={snapshot.messages} /> : null;
+    }
 
-    const trigger = screen.getByRole('button', { name: /Waiting for approval/ });
-    expect(trigger).toHaveAttribute('aria-expanded', 'false');
-    const allow = screen.getByRole('button', { name: 'Allow Once' });
-    fireEvent.click(trigger);
-    expect(screen.getAllByRole('button', { name: 'Allow Once' })).toEqual([allow]);
-    fireEvent.click(allow);
-    expect(resolvePermission).toHaveBeenCalledWith('session', 'write', 'generation', 'allow_once');
+    acpChatSessionActions.startPromptAttempt(sessionId, 'prompt-attempt');
+    acpChatSessionActions.setMessages(sessionId, [
+      prompt,
+      message('read', 'assistant', request('read', 'read_file')),
+      message('read-result', 'user', response('read')),
+      message('write', 'assistant', request('write', 'write_file')),
+      message('verify', 'assistant', request('verify', 'verify_file')),
+    ]);
+    const decisions = ['write', 'verify'].map((toolCallId) =>
+      requestAcpPermission({
+        sessionId,
+        toolCall: { toolCallId, title: toolCallId },
+        options: [{ optionId: 'allow', name: 'Allow Once', kind: 'allow_once' }],
+      })
+    );
+    const { unmount } = render(<LiveTranscript />, { wrapper: IntlTestWrapper });
+
+    try {
+      const trigger = screen.getByRole('button', { name: /Waiting for approval/ });
+      expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      const buttons = screen.getAllByRole('button', { name: 'Allow Once' });
+      expect(buttons).toHaveLength(2);
+      fireEvent.click(trigger);
+      expect(screen.getAllByRole('button', { name: 'Allow Once' })).toEqual(buttons);
+
+      fireEvent.click(buttons[0]);
+      expect(trigger).toHaveTextContent('Waiting for approval');
+      expect(screen.getByRole('button', { name: 'Allow Once' })).toBe(buttons[1]);
+      expect(acpChatSessionStore.getSnapshot(sessionId)?.chatState).toBe(
+        ChatState.WaitingForUserInput
+      );
+
+      fireEvent.click(buttons[1]);
+      expect(trigger).toHaveTextContent('Running');
+      expect(screen.queryByRole('button', { name: 'Allow Once' })).not.toBeInTheDocument();
+      expect(acpChatSessionStore.getSnapshot(sessionId)?.chatState).toBe(ChatState.Streaming);
+      await expect(Promise.all(decisions)).resolves.toEqual([
+        { outcome: { outcome: 'selected', optionId: 'allow' } },
+        { outcome: { outcome: 'selected', optionId: 'allow' } },
+      ]);
+    } finally {
+      unmount();
+      cancelAcpPermissionRequestsForSession(sessionId);
+      acpChatSessionActions.deleteSnapshot(sessionId);
+    }
   });
 
   it('keeps the same MCP App iframe mounted through expansion and collapse', () => {

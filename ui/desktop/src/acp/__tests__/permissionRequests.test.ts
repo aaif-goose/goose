@@ -11,11 +11,9 @@ import {
 import { acpChatSessionActions } from '../chatSessionStore';
 
 vi.mock('../chatSessionStore', () => ({
-  acpPermissionUserInputRequestId: (toolCallId: string) => `permission:${toolCallId}`,
   acpChatSessionActions: {
     applyPermissionRequest: vi.fn(),
-    cancelPermissionRequest: vi.fn(),
-    resolveUserInputRequest: vi.fn(),
+    finishPermissionRequest: vi.fn(),
   },
 }));
 
@@ -84,9 +82,10 @@ describe('ACP permission requests', () => {
     await expectStillPending(response);
 
     expect(resolveAcpPermissionRequest('session-1', 'tool-1', generation, 'allow_once')).toBe(true);
-    expect(acpChatSessionActions.resolveUserInputRequest).toHaveBeenCalledWith(
+    expect(acpChatSessionActions.finishPermissionRequest).toHaveBeenCalledWith(
       'session-1',
-      'permission:tool-1'
+      'tool-1',
+      generation
     );
     await expect(response).resolves.toEqual({
       outcome: {
@@ -109,7 +108,7 @@ describe('ACP permission requests', () => {
       },
     });
     await expectStillPending(sessionTwoResponse);
-    expect(acpChatSessionActions.cancelPermissionRequest).toHaveBeenCalledWith(
+    expect(acpChatSessionActions.finishPermissionRequest).toHaveBeenCalledWith(
       'session-1',
       'tool-1',
       appliedGeneration()

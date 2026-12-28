@@ -67,7 +67,7 @@ export interface AcpChatSessionActions {
     notification: GooseSessionNotification_unstable
   ): AcpChatSessionSnapshot;
   applyPermissionRequest(request: AcpPermissionRequest): AcpChatSessionSnapshot;
-  cancelPermissionRequest(
+  finishPermissionRequest(
     sessionId: string,
     toolCallId: string,
     generation: string
@@ -295,10 +295,9 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
       entry.pendingUserInputRequestIds.size === 0
     ) {
       entry.chatState = ChatState.Streaming;
-      return notify(sessionId, entry);
     }
 
-    return snapshotFromEntry(entry);
+    return notify(sessionId, entry);
   };
 
   const setSessionLoadError: AcpChatSessionActions['setSessionLoadError'] = (
@@ -500,7 +499,7 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     return notify(request.request.sessionId, entry);
   };
 
-  const cancelPermissionRequest: AcpChatSessionActions['cancelPermissionRequest'] = (
+  const finishPermissionRequest: AcpChatSessionActions['finishPermissionRequest'] = (
     sessionId,
     toolCallId,
     generation
@@ -511,9 +510,11 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     }
 
     const changes = entry.adapter.cancelPermissionRequest(toolCallId, generation);
+    if (changes.length === 0) {
+      return snapshotFromEntry(entry);
+    }
     applyChatStateChanges(entry, changes);
-    entry.pendingUserInputRequestIds.delete(acpPermissionUserInputRequestId(toolCallId));
-    return notify(sessionId, entry);
+    return resolveUserInputRequest(sessionId, acpPermissionUserInputRequestId(toolCallId));
   };
 
   const applyElicitationRequest: AcpChatSessionActions['applyElicitationRequest'] = (request) => {
@@ -568,7 +569,7 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     applyAcpSessionNotification,
     applyAcpGooseSessionNotification,
     applyPermissionRequest,
-    cancelPermissionRequest,
+    finishPermissionRequest,
     applyElicitationRequest,
     setElicitationStatus,
   };
@@ -625,7 +626,7 @@ function actionsFromStore(store: AcpChatSessionStoreInternal): AcpChatSessionAct
     applyAcpSessionNotification: store.applyAcpSessionNotification,
     applyAcpGooseSessionNotification: store.applyAcpGooseSessionNotification,
     applyPermissionRequest: store.applyPermissionRequest,
-    cancelPermissionRequest: store.cancelPermissionRequest,
+    finishPermissionRequest: store.finishPermissionRequest,
     applyElicitationRequest: store.applyElicitationRequest,
     setElicitationStatus: store.setElicitationStatus,
     setSessionMetadata: store.setSessionMetadata,
