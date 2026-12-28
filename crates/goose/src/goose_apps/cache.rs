@@ -236,7 +236,6 @@ impl McpAppCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serial_test::serial;
     use tempfile::TempDir;
 
     const CUSTOM_APP_HTML: &str = r#"<!DOCTYPE html>
@@ -262,9 +261,8 @@ mod tests {
         F: FnOnce(),
     {
         let root = TempDir::new().unwrap();
-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
         test();
-        std::env::remove_var("GOOSE_PATH_ROOT");
     }
 
     #[test]
@@ -299,7 +297,6 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn delete_app_removes_cached_entry() {
         with_temp_config(|| {
             let cache = McpAppCache::new().unwrap();
@@ -318,7 +315,6 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn delete_app_returns_not_found_for_missing_entry() {
         with_temp_config(|| {
             let cache = McpAppCache::new().unwrap();
@@ -330,7 +326,6 @@ mod tests {
     }
 
     #[test]
-    #[serial]
     fn bundled_default_identity_cannot_be_replaced_or_deleted() {
         with_temp_config(|| {
             let cache = McpAppCache::new().unwrap();
@@ -373,7 +368,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[serial]
     fn read_only_cache_still_exposes_compiled_default() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -409,7 +403,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[serial]
     fn missing_read_only_cache_entry_still_lists_compiled_default() {
         use std::os::unix::fs::PermissionsExt;
 
