@@ -72,7 +72,6 @@ const DATABRICKS_ENDPOINT_METADATA_TTL_SECS: u64 = 60;
 static DATABRICKS_ENDPOINT_INFO_CACHE: LazyLock<
     Mutex<std::collections::HashMap<String, CachedDatabricksEndpointInfo>>,
 > = LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
-pub const DATABRICKS_DEFAULT_MODEL: &str = "databricks-claude-sonnet-4";
 
 pub const DATABRICKS_DOC_URL: &str =
     "https://docs.databricks.com/en/generative-ai/external-models/index.html";
@@ -545,8 +544,6 @@ impl crate::base::ProviderDescriptor for DatabricksProvider {
             DATABRICKS_PROVIDER_NAME,
             "Databricks",
             "Models on Databricks AI Gateway",
-            DATABRICKS_DEFAULT_MODEL,
-            vec![],
             DATABRICKS_DOC_URL,
             vec![
                 ConfigKey::new("DATABRICKS_HOST", true, false, None, true),
@@ -1046,7 +1043,7 @@ mod tests {
         assert_eq!(resolved.supports_vision, Some(true));
         assert_eq!(resolved.model_name, "production-chat");
 
-        let catalog_alias = ModelConfig::new("gpt-3.5-turbo")
+        let catalog_alias = ModelConfig::new("databricks-gpt-oss-120b")
             .with_canonical_vision_support(DATABRICKS_PROVIDER_NAME);
         assert_eq!(catalog_alias.supports_vision, Some(false));
 
@@ -1055,7 +1052,8 @@ mod tests {
         assert_eq!(corrected.supports_vision, Some(true));
 
         let downgraded =
-            DatabricksProvider::resolve_vision_support(&resolved, "gpt-3.5-turbo").unwrap();
+            DatabricksProvider::resolve_vision_support(&resolved, "databricks-gpt-oss-120b")
+                .unwrap();
         assert_eq!(downgraded.supports_vision, Some(false));
     }
 

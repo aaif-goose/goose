@@ -595,11 +595,36 @@ export const zGetConfigExtensionsResponse_unstable = z.object({
 });
 
 /**
- * Persist a new extension to the user's global goose config.
+ * Test an MCP connection without saving the configuration or starting OAuth.
+ */
+export const zTestConfigExtensionRequest_unstable = z.object({
+    extension: zGooseExtension,
+    configKey: z.string().nullish(),
+    envOverrides: z.record(z.string(), z.string()).optional()
+});
+
+export const zTestConfigExtensionResponse_unstable = z.union([
+    z.object({
+        status: z.literal('connected'),
+        protocolVersion: z.string()
+    }),
+    z.object({
+        status: z.literal('signInRequired')
+    }),
+    z.object({
+        status: z.literal('failed'),
+        message: z.string()
+    })
+]);
+
+/**
+ * Persist an extension to the user's global goose config.
  */
 export const zAddConfigExtensionRequest_unstable = z.object({
     extension: zGooseExtension,
-    enabled: z.boolean().optional().default(false)
+    enabled: z.boolean().optional().default(false),
+    configKey: z.string().nullish(),
+    updatedEnvKeys: z.array(z.string()).optional()
 });
 
 /**
@@ -669,10 +694,12 @@ export const zProviderInventoryEntryDto = z.object({
     providerId: z.string(),
     providerName: z.string(),
     description: z.string(),
-    defaultModel: z.string(),
+    configuredModel: z.string().nullish(),
+    suggestedModel: z.string().nullish(),
     configured: z.boolean(),
     available: z.boolean(),
     providerType: z.string(),
+    featured: z.boolean(),
     acp: z.boolean().optional().default(false),
     visibleInSetup: z.boolean(),
     deprecated: z.boolean(),
@@ -841,30 +868,9 @@ export const zProviderConfigStatusDto = z.object({
     isConfigured: z.boolean()
 });
 
-export const zRefreshProviderInventorySkipReasonDto = z.enum([
-    'unknown_provider',
-    'not_configured',
-    'does_not_support_refresh',
-    'already_refreshing'
-]);
-
-export const zRefreshProviderInventorySkipDto = z.object({
-    providerId: z.string(),
-    reason: zRefreshProviderInventorySkipReasonDto
-});
-
-/**
- * Refresh acknowledgement.
- */
-export const zRefreshProviderInventoryResponse_unstable = z.object({
-    started: z.array(z.string()),
-    skipped: z.array(zRefreshProviderInventorySkipDto).optional().default([])
-});
-
 export const zCustomProviderCreateResponse_unstable = z.object({
     providerId: z.string(),
-    status: zProviderConfigStatusDto,
-    refresh: zRefreshProviderInventoryResponse_unstable
+    status: zProviderConfigStatusDto
 });
 
 /**
@@ -918,8 +924,7 @@ export const zCustomProviderUpdateRequest_unstable = z.object({
 
 export const zCustomProviderUpdateResponse_unstable = z.object({
     providerId: z.string(),
-    status: zProviderConfigStatusDto,
-    refresh: zRefreshProviderInventoryResponse_unstable
+    status: zProviderConfigStatusDto
 });
 
 /**
@@ -930,15 +935,36 @@ export const zCustomProviderDeleteRequest_unstable = z.object({
 });
 
 export const zCustomProviderDeleteResponse_unstable = z.object({
-    providerId: z.string(),
-    refresh: zRefreshProviderInventoryResponse_unstable
+    providerId: z.string()
 });
 
 /**
- * Trigger a background refresh of provider inventories.
+ * Ask providers for their current models and save them. Responds after the
+ * refreshes finish. A provider that is already refreshing is skipped, not
+ * waited for.
  */
 export const zRefreshProviderInventoryRequest_unstable = z.object({
     providerIds: z.array(z.string()).optional().default([])
+});
+
+export const zRefreshProviderInventorySkipReasonDto = z.enum([
+    'unknown_provider',
+    'not_configured',
+    'does_not_support_refresh',
+    'already_refreshing'
+]);
+
+export const zRefreshProviderInventorySkipDto = z.object({
+    providerId: z.string(),
+    reason: zRefreshProviderInventorySkipReasonDto
+});
+
+/**
+ * The providers refreshed, and the ones skipped.
+ */
+export const zRefreshProviderInventoryResponse_unstable = z.object({
+    refreshed: z.array(z.string()),
+    skipped: z.array(zRefreshProviderInventorySkipDto).optional().default([])
 });
 
 /**
@@ -998,8 +1024,7 @@ export const zProviderConfigSaveRequest_unstable = z.object({
 });
 
 export const zProviderConfigChangeResponse_unstable = z.object({
-    status: zProviderConfigStatusDto,
-    refresh: zRefreshProviderInventoryResponse_unstable
+    status: zProviderConfigStatusDto
 });
 
 /**
@@ -2384,6 +2409,7 @@ export const zExtRequest = z.object({
             zSavePromptRequest_unstable,
             zResetPromptRequest_unstable,
             zGetConfigExtensionsRequest_unstable,
+            zTestConfigExtensionRequest_unstable,
             zAddConfigExtensionRequest_unstable,
             zRemoveConfigExtensionRequest_unstable,
             zSetConfigExtensionEnabledRequest_unstable,
@@ -2500,6 +2526,7 @@ export const zExtResponse = z.union([
                 zGetPromptResponse_unstable,
                 zPromptOperationResponse_unstable,
                 zGetConfigExtensionsResponse_unstable,
+                zTestConfigExtensionResponse_unstable,
                 zGetSessionExtensionsResponse_unstable,
                 zListProvidersResponse_unstable,
                 zProviderSupportedModelsListResponse_unstable,

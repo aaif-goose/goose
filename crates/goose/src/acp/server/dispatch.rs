@@ -1,5 +1,4 @@
 use super::*;
-use crate::providers::inventory::ensure_refresh_identity_current;
 
 impl HandleDispatchFrom<Client> for AcpConnectionHandler {
     fn describe_chain(&self) -> impl std::fmt::Debug {
@@ -83,9 +82,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                         let cx_clone = cx.clone();
                         cx.spawn(async move {
                             let session_id = req.session_id.0.to_string();
+                            let config = connection.lock_config(&session_id).await;
                             match connection.on_load_session(&cx_clone, req).await {
                                 Ok(response) => {
                                     responder.respond(response)?;
+                                    drop(config);
                                     let session_setup =
                                         connection.prepare_session_setup_by_id(&session_id).await;
                                     if let Err(error) = session_setup.and_then(
@@ -165,10 +166,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             };
                             let session_id = req.session_id.clone();
                             let config_id = req.config_id.0.to_string();
+                            let config = connection.lock_config(&session_id.0).await;
                             match config_id.as_ref() {
                                 "provider" => {
                                     Config::global().invalidate_secrets_cache();
-                                    match connection.update_provider(&session_id.0, &value_id.0, None, None, None).await {
+                                    match connection.update_provider(&session_id.0, Some(&value_id.0), None).await {
                                         Ok(_) => {}
                                         Err(e) => { responder.respond_with_error(e)?; return Ok(()); }
                                     }
@@ -180,7 +182,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                     }
                                 }
                                 "model" => {
-                                    match connection.on_set_model(&session_id.0, &value_id.0).await {
+                                    match connection.update_provider(&session_id.0, None, Some(&value_id.0)).await {
                                         Ok(_) => {}
                                         Err(e) => { responder.respond_with_error(e)?; return Ok(()); }
                                     }
@@ -214,140 +216,10 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             };
                             cx.send_notification(notification)?;
                             responder.respond(SetSessionConfigOptionResponse::new(config_options))?;
+                            drop(config);
 
-                            let maybe_refresh = if config_id == "provider" {
-                                let provider_id = value_id.0.to_string();
-                                connection
-                                    .provider_inventory
-                                    .plan_refresh_jobs(std::slice::from_ref(&provider_id))
-                                    .await
-                                    .ok()
-                                    .and_then(|plan| {
-                                        plan.started
-                                            .into_iter()
-                                            .find(|job| job.provider_id == provider_id)
-                                    })
-                            } else {
-                                None
-                            };
-                            if let Some(refresh_job) = maybe_refresh {
-                                let connection_bg = connection.clone();
-                                let cx_bg = cx.clone();
-                                let session_id_bg = session_id.clone();
-                                tokio::spawn(async move {
-                                    let refresh_identity = refresh_job.identity;
-                                    let refresh_provider_id = refresh_job.provider_id;
-                                    let mut refresh_guard =
-                                        connection_bg.provider_inventory.refresh_guard(&refresh_identity);
-                                    let provider_result: Result<Arc<dyn Provider>> =
-                                        AssertUnwindSafe(async {
-                                            connection_bg.open_session(&session_id_bg.0).await?;
-                                            let provider = connection_bg
-                                                .services
-                                                .provider(&session_id_bg.0)
-                                                .await
-                                                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-                                            let provider_name = provider.get_name().to_string();
-                                            if provider_name != refresh_provider_id {
-                                                return Err(anyhow::anyhow!(
-                                                    "provider changed before inventory refresh completed"
-                                                ));
-                                            }
-                                            Ok(provider)
-                                        })
-                                        .catch_unwind()
-                                .await
-                                .map_err(|_| {
-                                    anyhow::anyhow!("provider inventory refresh task panicked")
-                                })
-                                .and_then(|result| result);
-
-                                let fetch_result = match provider_result {
-                                    Ok(provider) => {
-                                        match ensure_refresh_identity_current(
-                                            &refresh_provider_id,
-                                            &refresh_identity,
-                                        )
-                                        .await
-                                        {
-                                            Ok(()) => match AssertUnwindSafe(
-                                                provider.fetch_recommended_models(
-                                                    crate::model_config::global_toolshim(),
-                                                ),
-                                            )
-                                            .catch_unwind()
-                                            .await
-                                            {
-                                                Ok(Ok(models)) => Ok(models),
-                                                Ok(Err(error)) => {
-                                                    Err(anyhow::anyhow!(error.to_string()))
-                                                }
-                                                Err(_) => Err(anyhow::anyhow!(
-                                                    "provider inventory refresh task panicked"
-                                                )),
-                                            },
-                                            Err(error) => Err(error),
-                                        }
-                                    }
-                                    Err(error) => Err(error),
-                                };
-
-                                match fetch_result {
-                                    Ok(models) => match connection_bg
-                                        .provider_inventory
-                                        .store_refreshed_models_for_identity(
-                                            &refresh_identity,
-                                            &models,
-                                        )
-                                        .await
-                                    {
-                                        Ok(()) => {
-                                            refresh_guard.complete();
-                                            match connection_bg.build_config_update(&session_id_bg).await
-                                            {
-                                                Ok((fresh_notification, _)) => {
-                                                    let _ = cx_bg
-                                                        .send_notification(fresh_notification);
-                                                }
-                                                Err(error) => warn!(
-                                                    provider = %refresh_provider_id,
-                                                    error = %error,
-                                                    "failed to build config update after provider inventory refresh"
-                                                ),
-                                            }
-                                        }
-                                        Err(error) => warn!(
-                                            provider = %refresh_provider_id,
-                                            error = %error,
-                                            "failed to store refreshed provider inventory after config change"
-                                        ),
-                                    },
-                                    Err(error) => {
-                                        let error_message = error.to_string();
-                                        match connection_bg
-                                            .provider_inventory
-                                            .store_refresh_error_for_identity(
-                                                &refresh_identity,
-                                                error_message.clone(),
-                                            )
-                                            .await
-                                        {
-                                            Ok(()) => refresh_guard.complete(),
-                                            Err(store_error) => warn!(
-                                                provider = %refresh_provider_id,
-                                                error = %store_error,
-                                                refresh_error = %error_message,
-                                                "failed to store provider inventory refresh error after config change"
-                                            ),
-                                        }
-                                        warn!(
-                                            provider = %refresh_provider_id,
-                                            error = %error_message,
-                                            "provider inventory refresh failed after config change"
-                                        );
-                                    }
-                                }
-                                });
+                            if config_id == "provider" {
+                                connection.refresh_session_models(&cx, &session_id, &value_id.0).await;
                             }
 
                             Ok(())
@@ -365,6 +237,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                             let cx = cx_spawn;
                             let session_id = req.session_id.clone();
                             let mode_id = req.mode_id.clone();
+                            let _config = connection.lock_config(&session_id.0).await;
                             match connection.on_set_mode(&session_id.0, &mode_id.0).await {
                                 Ok(resp) => {
                                     // Notify before responding so clients see the mode update before block_task unblocks.
@@ -421,6 +294,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                     let cx = cx.clone();
                     |req: CloseSessionRequest, responder: Responder<CloseSessionResponse>| async move {
                         cx.spawn(async move {
+                            let _config = connection.lock_config(&req.session_id.0).await;
                             match connection.on_close_session(&req.session_id.0).await {
                                 Ok(response) => responder.respond(response)?,
                                 Err(e) => responder.respond_with_error(e)?,

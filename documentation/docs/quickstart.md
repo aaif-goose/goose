@@ -120,14 +120,10 @@ goose works with [supported LLM providers](/docs/getting-started/providers) that
   
   <OnboardingProviderSetup />
 
-  For this quickstart, choose **Agent Router by Tetrate**. Tetrate provides access to multiple AI models with built-in rate limiting and automatic failover. For more information about other providers, see [Configure LLM Provider](/docs/getting-started/providers).
-  
-  goose will open a browser for you to authenticate with Tetrate, or create a new account if you don't have one already. When you return to the goose desktop app, you're ready to begin your first session.
-      
-  :::info Free Credits Offer
-  You'll receive $10 in free credits the first time you automatically authenticate with Tetrate through goose. This offer is available to both new and existing Tetrate users.
-  :::
-    
+  For this quickstart, choose **Connect to a Provider** and select the provider you have an account with. The most common providers are listed first; type in the box to find any other. For more information about providers, see [Configure LLM Provider](/docs/getting-started/providers).
+
+  Enter your API key, or sign in when goose opens a browser window for providers that use a login. When setup completes, you're ready to begin your first session.
+
   </TabItem>
   <TabItem value="cli" label="goose CLI">
   1. In your terminal, run the following command: 
@@ -159,14 +155,13 @@ goose works with [supported LLM providers](/docs/getting-started/providers) that
    │
    ◆  Which model provider should we use?
    │  ○ Amazon Bedrock 
-   │  ○ Amazon SageMaker TGI 
    │  ○ Anthropic 
-   │  ○ Azure OpenAI 
+   │  ○ Azure AI Foundry 
    │  ○ ChatGPT Codex 
-   │  ○ Claude Code CLI 
    │  ○ ...
    |  ● Tetrate Agent Router Service (Enterprise router for AI models)
    │  ○ ...
+   │  ○ Search all providers... 
    └  
    ```
     :::info Free Credits Offer

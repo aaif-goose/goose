@@ -1,8 +1,9 @@
 use super::api_client::TlsConfig;
 use super::base::{ConfigKey, ModelInfo, Provider, ProviderDef, ProviderMetadata, ProviderType};
 use super::inventory::{InventoryIdentityInput, InventoryRegistration, InventoryResolvers};
+use crate::acp::AgentConfig;
 use crate::config::{DeclarativeProviderConfig, ExtensionConfig};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use futures::future::BoxFuture;
 use oi_kit_providers::model::ModelConfig;
 use std::collections::HashMap;
@@ -22,25 +23,41 @@ pub type ProviderConstructor = Arc<
 
 pub type ProviderCleanup = Arc<dyn Fn() -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
+/// Extensions, working directory, and whether to leave the agent on its own default model.
+pub type AgentConfigBuilder = fn(&[ExtensionConfig], PathBuf, bool) -> Result<AgentConfig>;
+
+#[derive(Clone)]
+enum Constructor {
+    Provider(ProviderConstructor),
+    Agent(AgentConfigBuilder),
+}
+
 #[derive(Clone)]
 pub struct ProviderEntry {
     metadata: ProviderMetadata,
-    pub(crate) constructor: ProviderConstructor,
+    configured_model_list: Vec<ModelInfo>,
+    pub(super) maps_all_responses_efforts: bool,
+    constructor: Constructor,
     pub(crate) inventory_identity: super::inventory::InventoryIdentityResolver,
     pub(crate) inventory_configured: super::inventory::InventoryConfiguredResolver,
     pub(crate) cleanup: Option<ProviderCleanup>,
     provider_type: ProviderType,
-    catalog_provider_id: Option<String>,
+    catalog_provider_id: String,
     supports_inventory_refresh: bool,
     tls_config: Option<TlsConfig>,
     toolshim: bool,
     session_bound: bool,
     runs_own_tool_loop: bool,
+    has_custom_config_check: bool,
 }
 
 impl ProviderEntry {
     pub fn metadata(&self) -> &ProviderMetadata {
         &self.metadata
+    }
+
+    pub fn configured_model_list(&self) -> &[ModelInfo] {
+        &self.configured_model_list
     }
 
     pub fn provider_type(&self) -> ProviderType {
@@ -55,6 +72,10 @@ impl ProviderEntry {
         self.runs_own_tool_loop
     }
 
+    pub fn catalog_provider_id(&self) -> &str {
+        &self.catalog_provider_id
+    }
+
     pub fn supports_inventory_refresh(&self) -> bool {
         self.supports_inventory_refresh
     }
@@ -67,7 +88,33 @@ impl ProviderEntry {
         (self.inventory_configured)()
     }
 
-    pub(crate) fn toolshim_enabled(&self, fallback: bool) -> bool {
+    pub(crate) fn is_configured(&self, available: bool) -> bool {
+        let config = crate::config::Config::global();
+        let name = &self.metadata.name;
+        if super::is_acp_provider(name) {
+            return crate::config::provider_is_set_up(config, name);
+        }
+        if !available {
+            return false;
+        }
+        if let Some(entry) = crate::config::get_provider_entry(config, name) {
+            return entry.enabled && entry.configured;
+        }
+        // Catalog providers are added to the inventory only through a saved setup entry.
+        if self.provider_type == ProviderType::Catalog {
+            return false;
+        }
+        // Older installs saved credentials without a setup entry. Defaults alone aren't evidence of setup.
+        crate::config::get_active_provider(config).as_ref() == Some(name)
+            || self.has_custom_config_check
+            || self
+                .metadata
+                .config_keys
+                .iter()
+                .any(|key| key.required && key.default.is_none())
+    }
+
+    pub fn toolshim_enabled(&self, fallback: bool) -> bool {
         self.toolshim || fallback
     }
 
@@ -77,25 +124,30 @@ impl ProviderEntry {
         }
         // Canonical detection may already have populated supports_vision earlier
         // in materialization, so declared metadata has to overwrite it here.
-        model = model.with_declared_vision_support(&self.metadata.known_models);
-        // Without a catalog id the name lookup is left to materialization, which
-        // skips it for providers such as Azure Foundry.
-        if let Some(catalog_provider_id) = self.catalog_provider_id.as_deref() {
-            model =
-                model.with_provider_vision_support(&self.metadata.name, Some(catalog_provider_id));
+        model = model.with_declared_vision_support(&self.configured_model_list);
+        crate::model_config::materialize_catalog_model_config(
+            &self.metadata.name,
+            &self.catalog_provider_id,
+            model,
+        )
+    }
+
+    pub fn agent(&self) -> Option<AgentConfigBuilder> {
+        match self.constructor {
+            Constructor::Agent(agent_config) => Some(agent_config),
+            Constructor::Provider(_) => None,
         }
-        crate::model_config::materialize_model_config(&self.metadata.name, model)
     }
 
     pub async fn create_with_default_model(
         &self,
         extensions: Vec<ExtensionConfig>,
     ) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(extensions, None, self.tls_config.clone(), true).await
+        self.construct(extensions, None, true).await
     }
 
     pub async fn create(&self, extensions: Vec<ExtensionConfig>) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(extensions, None, self.tls_config.clone(), false).await
+        self.construct(extensions, None, false).await
     }
 
     pub async fn create_with_working_dir(
@@ -103,13 +155,30 @@ impl ProviderEntry {
         extensions: Vec<ExtensionConfig>,
         working_dir: PathBuf,
     ) -> Result<Arc<dyn Provider>> {
-        (self.constructor)(
-            extensions,
-            Some(working_dir),
-            self.tls_config.clone(),
-            false,
-        )
-        .await
+        self.construct(extensions, Some(working_dir), false).await
+    }
+
+    async fn construct(
+        &self,
+        extensions: Vec<ExtensionConfig>,
+        working_dir: Option<PathBuf>,
+        use_default_model: bool,
+    ) -> Result<Arc<dyn Provider>> {
+        match &self.constructor {
+            Constructor::Provider(constructor) => {
+                constructor(
+                    extensions,
+                    working_dir,
+                    self.tls_config.clone(),
+                    use_default_model,
+                )
+                .await
+            }
+            Constructor::Agent(_) => bail!(
+                "'{}' is an ACP agent and has no model provider",
+                self.metadata.name
+            ),
+        }
     }
 }
 
@@ -127,56 +196,103 @@ impl ProviderRegistry {
         }
     }
 
-    pub fn register<F>(&mut self, preferred: bool)
+    pub fn register<F>(&mut self, featured: bool)
     where
         F: ProviderDef + 'static,
     {
-        self.register_with_inventory::<F>(preferred, None);
+        self.register_with_inventory::<F>(featured, None);
     }
 
     pub fn register_with_inventory<F>(
         &mut self,
-        preferred: bool,
+        featured: bool,
         inventory_registration: Option<InventoryRegistration>,
     ) where
         F: ProviderDef + 'static,
     {
-        let metadata = F::metadata();
+        let metadata = ProviderMetadata {
+            featured,
+            ..F::metadata()
+        };
         let name = metadata.name.clone();
 
+        let catalog_provider_id = metadata
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| name.clone());
+        let has_custom_config_check = inventory_registration
+            .as_ref()
+            .is_some_and(|r| r.configured.is_some());
         let inventory = InventoryResolvers::for_metadata(&metadata, inventory_registration);
 
         self.entries.insert(
             name,
             ProviderEntry {
                 metadata,
-                constructor: Arc::new(|extensions, working_dir, tls_config, use_default_model| {
-                    Box::pin(async move {
-                        let provider = if use_default_model {
-                            F::from_env_with_default_model(extensions, tls_config).await?
-                        } else if let Some(working_dir) = working_dir {
-                            F::from_env_with_working_dir(extensions, working_dir, tls_config)
-                                .await?
-                        } else {
-                            F::from_env(extensions, tls_config).await?
-                        };
-                        Ok(Arc::new(provider) as Arc<dyn Provider>)
-                    })
-                }),
+                configured_model_list: vec![],
+                maps_all_responses_efforts: false,
+                constructor: Constructor::Provider(Arc::new(
+                    |extensions, working_dir, tls_config, use_default_model| {
+                        Box::pin(async move {
+                            let provider = if use_default_model {
+                                F::from_env_with_default_model(extensions, tls_config).await?
+                            } else if let Some(working_dir) = working_dir {
+                                F::from_env_with_working_dir(extensions, working_dir, tls_config)
+                                    .await?
+                            } else {
+                                F::from_env(extensions, tls_config).await?
+                            };
+                            Ok(Arc::new(provider) as Arc<dyn Provider>)
+                        })
+                    },
+                )),
                 inventory_identity: inventory.identity,
+                has_custom_config_check,
                 inventory_configured: inventory.configured,
                 cleanup: None,
-                provider_type: if preferred {
-                    ProviderType::Preferred
-                } else {
-                    ProviderType::Builtin
-                },
-                catalog_provider_id: None,
+                provider_type: ProviderType::Builtin,
+                catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
                 runs_own_tool_loop: F::RUNS_OWN_TOOL_LOOP,
+            },
+        );
+    }
+
+    pub fn register_agent(
+        &mut self,
+        metadata: ProviderMetadata,
+        inventory_registration: InventoryRegistration,
+        agent_config: AgentConfigBuilder,
+    ) {
+        let name = metadata.name.clone();
+        let catalog_provider_id = metadata
+            .catalog_provider_id
+            .clone()
+            .unwrap_or_else(|| name.clone());
+        let has_custom_config_check = inventory_registration.configured.is_some();
+        let inventory = InventoryResolvers::for_metadata(&metadata, Some(inventory_registration));
+
+        self.entries.insert(
+            name,
+            ProviderEntry {
+                metadata,
+                configured_model_list: vec![],
+                maps_all_responses_efforts: false,
+                constructor: Constructor::Agent(agent_config),
+                inventory_identity: inventory.identity,
+                has_custom_config_check,
+                inventory_configured: inventory.configured,
+                cleanup: None,
+                provider_type: ProviderType::Builtin,
+                catalog_provider_id,
+                supports_inventory_refresh: inventory.supports_refresh,
+                tls_config: None,
+                toolshim: false,
+                session_bound: true,
+                runs_own_tool_loop: true,
             },
         );
     }
@@ -245,22 +361,11 @@ impl ProviderRegistry {
             .description
             .clone()
             .unwrap_or_else(|| format!("Custom {} provider", config.display_name));
-        let default_model = config
-            .models
-            .first()
-            .map(|m| m.name.clone())
-            .unwrap_or_default();
-        let known_models: Vec<ModelInfo> = config
-            .models
-            .iter()
-            .map(|m| ModelInfo {
-                resolved_model: None,
-                supports_cache_control: Some(m.supports_cache_control.unwrap_or(false)),
-                ..m.clone()
-            })
-            .collect();
 
-        let mut config_keys = if provider_type == ProviderType::Declarative {
+        let mut config_keys = if matches!(
+            provider_type,
+            ProviderType::Declarative | ProviderType::Catalog
+        ) {
             if !config.api_key_env.is_empty() {
                 vec![ConfigKey::new(
                     &config.api_key_env,
@@ -305,8 +410,6 @@ impl ProviderRegistry {
             name: config.name.clone(),
             display_name: config.display_name.clone(),
             description,
-            default_model,
-            known_models,
             model_doc_link: config
                 .model_doc_link
                 .clone()
@@ -315,6 +418,8 @@ impl ProviderRegistry {
             setup_steps: config.setup_steps.clone(),
             setup: config.setup.clone(),
             deprecated: None,
+            catalog_provider_id: None,
+            featured: config.featured,
         };
         let inventory_config_keys = custom_metadata.config_keys.clone();
         let default_inventory_configured = Arc::new(move || {
@@ -328,18 +433,23 @@ impl ProviderRegistry {
             config.name.clone(),
             ProviderEntry {
                 metadata: custom_metadata,
-                constructor: Arc::new(move |_extensions, _working_dir, tls_config, _| {
-                    let result = constructor(tls_config);
-                    Box::pin(async move {
-                        let provider = result?;
-                        Ok(Arc::new(provider) as Arc<dyn Provider>)
-                    })
-                }),
+                configured_model_list: config.models.clone(),
+                maps_all_responses_efforts: config.openai_compat.map_responses_effort,
+                constructor: Constructor::Provider(Arc::new(
+                    move |_extensions, _working_dir, tls_config, _| {
+                        let result = constructor(tls_config);
+                        Box::pin(async move {
+                            let provider = result?;
+                            Ok(Arc::new(provider) as Arc<dyn Provider>)
+                        })
+                    },
+                )),
                 inventory_identity: Arc::new(inventory_identity),
+                has_custom_config_check: inventory_configured.is_some(),
                 inventory_configured: inventory_configured.unwrap_or(default_inventory_configured),
                 cleanup: None,
                 provider_type,
-                catalog_provider_id: config.catalog_provider_id.clone(),
+                catalog_provider_id: config.catalog_id().to_string(),
                 supports_inventory_refresh,
                 tls_config: self.tls_config.clone(),
                 toolshim: config.toolshim,
@@ -383,6 +493,13 @@ impl ProviderRegistry {
             .collect()
     }
 
+    pub fn catalog_entry(&self, name: &str) -> Option<ProviderEntry> {
+        let definition = crate::providers::catalog::catalog_provider_definition(name)?;
+        let mut registry = ProviderRegistry::new(self.tls_config.clone());
+        crate::config::declarative_providers::register_catalog_provider(&mut registry, definition);
+        registry.entries.remove(name)
+    }
+
     pub fn remove_custom_providers(&mut self) {
         self.entries.retain(|name, _| !name.starts_with("custom_"));
     }
@@ -419,7 +536,10 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: false,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }
@@ -483,31 +603,41 @@ mod tests {
         registry.register::<OpenAiProviderDef>(false);
         let entry = &registry.entries["openai"];
 
-        for (name, canonical_vision) in [("gpt-4o", true), ("gpt-4", false)] {
-            let detected = entry
-                .normalize_model_config(ModelConfig::new(name))
-                .unwrap();
-            assert_eq!(detected.supports_vision, Some(canonical_vision));
+        let detected = entry
+            .normalize_model_config(ModelConfig::new("gpt-4o"))
+            .unwrap();
+        assert_eq!(detected.supports_vision, Some(true));
 
-            let overridden = entry
-                .normalize_model_config(
-                    ModelConfig::new(name).with_vision_support(!canonical_vision),
-                )
-                .unwrap();
-            assert_eq!(overridden.supports_vision, Some(!canonical_vision));
-        }
+        let overridden = entry
+            .normalize_model_config(ModelConfig::new("gpt-4o").with_vision_support(false))
+            .unwrap();
+        assert_eq!(overridden.supports_vision, Some(false));
     }
 
     #[test]
     fn renamed_provider_keeps_catalog_vision_support() {
         const KIMI: &str = "accounts/fireworks/models/kimi-k3";
         let mut registry = ProviderRegistry::new(None);
-        for (name, catalog_provider_id) in [
-            ("custom_fireworks_live", Some("fireworks-ai")),
-            ("custom_fireworks_plain", None),
+        for (name, catalog_provider_id, base_url) in [
+            (
+                "custom_fireworks_live",
+                Some("fireworks-ai"),
+                "https://api.fireworks.ai/inference/v1",
+            ),
+            (
+                "custom_fireworks_elsewhere",
+                Some("fireworks-ai"),
+                "https://fireworks.example.com/v1",
+            ),
+            (
+                "custom_fireworks_plain",
+                None,
+                "https://api.fireworks.ai/inference/v1",
+            ),
         ] {
             let mut config = test_config();
             config.name = name.to_string();
+            config.base_url = base_url.to_string();
             config.catalog_provider_id = catalog_provider_id.map(str::to_string);
             config.models = vec![ModelInfo::new(KIMI)];
             registry.register_with_name::<OpenAiProviderDef, _, _>(
@@ -529,10 +659,12 @@ mod tests {
             .unwrap();
         assert_eq!(explicit.supports_vision, Some(false));
 
-        let without_catalog = registry.entries["custom_fireworks_plain"]
-            .normalize_model_config(ModelConfig::new(KIMI))
-            .unwrap();
-        assert_eq!(without_catalog.supports_vision, None);
+        for name in ["custom_fireworks_elsewhere", "custom_fireworks_plain"] {
+            let without_catalog = registry.entries[name]
+                .normalize_model_config(ModelConfig::new(KIMI))
+                .unwrap();
+            assert_eq!(without_catalog.supports_vision, None, "{name}");
+        }
     }
 
     #[test]

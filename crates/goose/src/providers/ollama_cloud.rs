@@ -48,14 +48,6 @@ impl OllamaCloudProvider {
             None
         };
 
-        if config.dynamic_models == Some(false) && custom_models.is_none() {
-            return Err(anyhow::anyhow!(
-                "Provider '{}' has dynamic_models: false but no static models listed; \
-                 at least one entry in `models` is required.",
-                config.name
-            ));
-        }
-
         let ollama_api_client = build_ollama_api_client(&config, tls_config)?;
 
         Ok(Self {
@@ -165,6 +157,10 @@ impl Provider for OllamaCloudProvider {
         self.inner.get_name()
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        self.inner.catalog_provider_id()
+    }
+
     async fn stream(
         &self,
         model_config: &ModelConfig,
@@ -185,31 +181,14 @@ impl Provider for OllamaCloudProvider {
         self.inner.retry_config()
     }
 
+    fn configured_models(&self) -> &[ModelInfo] {
+        self.custom_models.as_deref().unwrap_or_default()
+    }
+
     async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        if let Some(custom_models) = &self.custom_models {
-            if self.dynamic_models == Some(false) {
-                return Ok(custom_models
-                    .iter()
-                    .map(|model| model.name.clone())
-                    .collect());
-            }
-
-            match self.get_or_fetch_model_names().await {
-                Ok(models) => return Ok(models),
-                Err(e) if e.is_endpoint_not_found() => {
-                    tracing::debug!(
-                        "Ollama api/tags not available for provider '{}', using static model list",
-                        self.inner.get_name(),
-                    );
-                    return Ok(custom_models
-                        .iter()
-                        .map(|model| model.name.clone())
-                        .collect());
-                }
-                Err(e) => return Err(e),
-            }
+        if self.dynamic_models == Some(false) {
+            return Ok(self.fallback_model_names());
         }
-
         self.get_or_fetch_model_names().await
     }
 
@@ -219,7 +198,7 @@ impl Provider for OllamaCloudProvider {
             .iter()
             .flatten()
             .filter_map(|model| model.context_limit.map(|limit| (model.name.clone(), limit)));
-        oi_kit_providers::context_limit::ContextLimitResolver::new(self.get_name())
+        oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .with_configured_limits(configured_limits)
             .resolve(model, override_limit, || async {
                 if let Some(cached) = self
@@ -253,8 +232,6 @@ impl ProviderDescriptor for OllamaCloudProvider {
             OLLAMA_CLOUD_PROVIDER_NAME,
             "Ollama Cloud",
             "Access hosted models on ollama.com via OpenAI-compatible API",
-            "qwen3-coder:480b-cloud",
-            vec![],
             "https://ollama.com/library",
             vec![ConfigKey::new(
                 "ollama_cloud_api_key",
@@ -319,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_supported_models_falls_back_to_static_on_404() {
+    async fn fetch_supported_models_does_not_substitute_configured_models_on_404() {
         let server = mock_api_server(vec![], Some(404)).await;
         let provider = build_provider(
             server.uri(),
@@ -327,10 +304,10 @@ mod tests {
             vec![ModelInfo::new("static-model").with_context_limit(4096)],
         );
 
-        assert_eq!(
-            provider.fetch_supported_models().await.unwrap(),
-            vec!["static-model".to_string()]
-        );
+        assert!(matches!(
+            provider.fetch_supported_models().await,
+            Err(ProviderError::EndpointNotFound(_))
+        ));
     }
 
     #[tokio::test]
@@ -493,7 +470,10 @@ mod tests {
             setup_steps: vec![],
             toolshim: false,
             preserves_thinking: true,
+            openai_compat: Default::default(),
             emit_clear_thinking: false,
+            reasoning_format: Default::default(),
+            featured: false,
             setup: None,
         }
     }

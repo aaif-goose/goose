@@ -5,6 +5,7 @@ mod common_tests;
 
 use common_tests::fixtures::server::AcpServerConnection;
 use common_tests::fixtures::{run_test, send_custom, Connection, TestConnectionConfig};
+use goose::agents::provider_manager::Backend;
 use goose::config::paths::Paths;
 use goose::config::{Config, ConfigError};
 use goose::providers::base::{MessageStream, Provider};
@@ -47,9 +48,9 @@ impl Provider for MockProvider {
 fn mock_provider_factory() -> goose::acp::server::AcpProviderFactory {
     Arc::new(|provider_name| {
         Box::pin(async move {
-            Ok(Arc::new(MockProvider {
+            Ok(Backend::Provider(Arc::new(MockProvider {
                 name: provider_name,
-            }) as Arc<dyn Provider>)
+            })))
         })
     })
 }
@@ -125,14 +126,6 @@ fn provider_secret_mutations_and_inventory_refresh_invalidate_global_secret_cach
             "provider config save should return the updated configured status"
         );
         assert_eq!(
-            save_provider_config.get("refresh"),
-            Some(&serde_json::json!({
-                "started": ["xai"],
-                "skipped": [],
-            })),
-            "provider config save should return the inventory refresh acknowledgement"
-        );
-        assert_eq!(
             Config::global()
                 .get_secret::<String>("XAI_API_KEY")
                 .unwrap(),
@@ -194,6 +187,7 @@ fn provider_secret_mutations_and_inventory_refresh_invalidate_global_secret_cach
             .get_secret::<String>("ANTHROPIC_API_KEY")
             .is_err());
 
+        goose::config::mark_provider_set_up(Config::global(), "anthropic").unwrap();
         write_secrets(&config_dir, "ANTHROPIC_API_KEY: anthropic-key\n");
 
         let refresh = send_custom(
@@ -207,7 +201,7 @@ fn provider_secret_mutations_and_inventory_refresh_invalidate_global_secret_cach
         .expect("inventory refresh should succeed");
 
         assert_eq!(
-            refresh.get("started"),
+            refresh.get("refreshed"),
             Some(&serde_json::json!(["anthropic"])),
             "inventory refresh should invalidate the global secrets cache before planning"
         );

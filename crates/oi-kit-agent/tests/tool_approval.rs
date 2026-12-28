@@ -82,6 +82,7 @@ impl ToolApproval<()> for FakeApproval {
                     }),
                     Reply::Ask(prompt) => Ok(ApprovalDecision::Ask {
                         prompt: prompt.map(str::to_string),
+                        metadata: None,
                     }),
                     Reply::Fail => anyhow::bail!("approval crashed"),
                 }
@@ -94,6 +95,7 @@ impl ToolApproval<()> for FakeApproval {
         _session: &(),
         request: &ToolRequest,
         permission: &Permission,
+        _metadata: Option<&serde_json::Value>,
     ) -> Result<()> {
         self.told
             .lock()

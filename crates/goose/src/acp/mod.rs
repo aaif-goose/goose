@@ -1,8 +1,8 @@
+mod agent_session;
 mod common;
-mod handoff;
+pub(crate) mod handoff;
 #[cfg(feature = "acp-http")]
 mod mcp_app_proxy;
-mod provider;
 mod response_builder;
 pub mod server;
 pub mod server_factory;
@@ -10,15 +10,12 @@ pub(crate) mod tool_call_notifier;
 #[cfg(feature = "acp-http")]
 pub mod transport;
 
-pub use common::{map_permission_response, PermissionDecision};
-pub use goose_acp_types::{custom_notifications, custom_requests};
-pub use provider::{
-    extension_configs_to_mcp_servers, AcpProvider, AcpProviderConfig, ACP_CURRENT_MODEL,
+pub use agent_session::{
+    extension_configs_to_mcp_servers, AgentConfig, AgentSession, ACP_CURRENT_MODEL,
 };
+pub use common::PermissionDecision;
+pub use goose_acp_types::{custom_notifications, custom_requests};
 
-/// `data.reason` on a prompt error raised because the agent's account is out of credits.
-/// Set by the ACP server, read by the provider to tell a spent account apart from a
-/// prompt the agent could not accept.
 pub(crate) const CREDITS_EXHAUSTED_REASON: &str = "credits_exhausted";
 pub(crate) const TURN_FAILED_REASON: &str = "turn_failed";
 
@@ -35,13 +32,18 @@ pub(crate) fn configured_model_for_provider(
     }
 }
 
+// The text repeats `error` for callers that print only the top of the chain. The chain
+// keeps it, because that is where `is_auth_required` looks for the agent's own error.
+pub(crate) fn explained(what: impl std::fmt::Display, error: anyhow::Error) -> anyhow::Error {
+    let message = format!("{what}: {error}");
+    error.context(message)
+}
+
 pub(crate) fn is_auth_required(error: &anyhow::Error) -> bool {
     error.chain().any(|source| {
         source
-            .downcast_ref::<agent_client_protocol::Error>()
-            .is_some_and(|error| {
-                error.code == agent_client_protocol::schema::v1::ErrorCode::AuthRequired
-            })
+            .downcast_ref::<oi_kit_acp::client::Error>()
+            .is_some_and(oi_kit_acp::client::Error::is_auth_required)
     })
 }
 
@@ -79,14 +81,22 @@ mod tests {
 
     #[test]
     fn identifies_typed_auth_required_errors() {
-        let error = anyhow::Error::new(agent_client_protocol::Error::auth_required());
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
+            code: -32000,
+            message: "Authentication required".to_string(),
+            data: None,
+        });
 
         assert!(is_auth_required(&error));
     }
 
     #[test]
     fn does_not_classify_other_acp_errors_as_authentication() {
-        let error = anyhow::Error::new(agent_client_protocol::Error::internal_error());
+        let error = anyhow::Error::new(oi_kit_acp::client::Error {
+            code: -32603,
+            message: "Internal error".to_string(),
+            data: None,
+        });
 
         assert!(!is_auth_required(&error));
     }

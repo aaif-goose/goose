@@ -24,11 +24,19 @@ async fn prompt_and_skill_lifecycle() -> Result<()> {
     std::fs::write(nested_dir.join("AGENTS.md"), "NESTED_PROJECT_INSTRUCTION")?;
     api.on("work in nested")
         .call(ADD, json!({ "value": 1, "path": "nested/file.rs" }));
-    api.on("result: 1").reply("nested work complete");
+    api.on("result: 1")
+        .call(ADD, json!({ "value": 1, "path": "nested/other.rs" }));
+    api.on("result: 2").reply("nested work complete");
     pipeline.run(["work in nested"]).await?;
     let calls = api.calls();
-    assert!(!calls[calls.len() - 2].system_contains("NESTED_PROJECT_INSTRUCTION"));
-    assert!(calls[calls.len() - 1].system_contains("NESTED_PROJECT_INSTRUCTION"));
+    let [before, after, revisited] = &calls[calls.len() - 3..] else {
+        panic!("expected three requests in the nested turn");
+    };
+    assert!(!before.input_contains("NESTED_PROJECT_INSTRUCTION"));
+    for call in [after, revisited] {
+        assert_eq!(call.input_occurrences("NESTED_PROJECT_INSTRUCTION"), 1);
+        assert!(!call.system_contains("NESTED_PROJECT_INSTRUCTION"));
+    }
 
     api.on("Please summarize the conversation history")
         .reply("summary");
@@ -38,6 +46,7 @@ async fn prompt_and_skill_lifecycle() -> Result<()> {
     let after_compaction = api.calls().pop().unwrap();
     assert!(after_compaction.system_contains("ROOT_PROJECT_INSTRUCTION"));
     assert!(!after_compaction.system_contains("NESTED_PROJECT_INSTRUCTION"));
+    assert!(!after_compaction.input_contains("NESTED_PROJECT_INSTRUCTION"));
 
     let skill_dir = pipeline.working_dir().join(".agents/skills/review");
     std::fs::create_dir_all(&skill_dir)?;

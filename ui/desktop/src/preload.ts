@@ -1,6 +1,8 @@
 import Electron, { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { AcpConnectionInfo } from './gooseServeLeaseRegistry';
 import { Recipe } from './recipe';
 import type { GooseApp } from './types/apps';
+import type { StartRecipePayload } from './types/recipeDeepLink';
 import type { Settings, SettingKey } from './utils/settings';
 import { defaultSettings } from './utils/settings';
 import type { OpenExternalUrlResult } from './utils/urlSecurity';
@@ -134,6 +136,7 @@ type ElectronAPI = {
   setSetting: <K extends SettingKey>(key: K, value: Settings[K]) => Promise<void>;
   getSecretKey: () => Promise<string | null>;
   getAcpUrl: () => Promise<string | null>;
+  getAcpConnectionInfo: () => Promise<AcpConnectionInfo | null>;
   setWakelock: (enable: boolean) => Promise<boolean>;
   getWakelockState: () => Promise<boolean>;
   setSpellcheck: (enable: boolean) => Promise<boolean>;
@@ -141,16 +144,10 @@ type ElectronAPI = {
   openNotificationsSettings: () => Promise<boolean>;
   isAnyWindowFocused: () => Promise<boolean>;
   getIsFullScreen: () => Promise<boolean>;
-  onMouseBackButtonClicked: (callback: () => void) => void;
-  offMouseBackButtonClicked: (callback: () => void) => void;
   on: (
     channel: string,
     callback: (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
-  ) => void;
-  off: (
-    channel: string,
-    callback: (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
-  ) => void;
+  ) => () => void;
   emit: (channel: string, ...args: unknown[]) => void;
   broadcastThemeChange: (themeData: {
     mode: string;
@@ -170,6 +167,7 @@ type ElectronAPI = {
   isUsingGitHubFallback: () => Promise<boolean>;
   getAutoDownloadDisabled: () => Promise<boolean>;
   // Recipe warning functions
+  onStartRecipe: (callback: (payload: StartRecipePayload) => void) => () => void;
   closeWindow: () => void;
   hasAcceptedRecipeBefore: (recipe: Recipe) => Promise<boolean>;
   recordRecipeHash: (recipe: Recipe) => Promise<boolean>;
@@ -260,6 +258,7 @@ const electronAPI: ElectronAPI = {
   },
   getSecretKey: () => ipcRenderer.invoke('get-secret-key'),
   getAcpUrl: () => ipcRenderer.invoke('get-acp-url'),
+  getAcpConnectionInfo: () => ipcRenderer.invoke('get-acp-connection-info'),
   setWakelock: (enable: boolean) => ipcRenderer.invoke('set-wakelock', enable),
   getWakelockState: () => ipcRenderer.invoke('get-wakelock-state'),
   setSpellcheck: (enable: boolean) => ipcRenderer.invoke('set-spellcheck', enable),
@@ -267,26 +266,15 @@ const electronAPI: ElectronAPI = {
   openNotificationsSettings: () => ipcRenderer.invoke('open-notifications-settings'),
   isAnyWindowFocused: () => ipcRenderer.invoke('is-any-window-focused'),
   getIsFullScreen: () => ipcRenderer.invoke('get-is-fullscreen'),
-  onMouseBackButtonClicked: (callback: () => void) => {
-    // Wrapper that ignores the event parameter.
-    const wrappedCallback = (_event: Electron.IpcRendererEvent) => callback();
-    ipcRenderer.on('mouse-back-button-clicked', wrappedCallback);
-    return wrappedCallback;
-  },
-  offMouseBackButtonClicked: (callback: () => void) => {
-    ipcRenderer.removeListener('mouse-back-button-clicked', callback);
-  },
   on: (
     channel: string,
     callback: (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
   ) => {
-    ipcRenderer.on(channel, callback);
-  },
-  off: (
-    channel: string,
-    callback: (event: Electron.IpcRendererEvent, ...args: unknown[]) => void
-  ) => {
-    ipcRenderer.off(channel, callback);
+    const listener: typeof callback = (event, ...args) => callback(event, ...args);
+    ipcRenderer.on(channel, listener);
+    return () => {
+      ipcRenderer.removeListener(channel, listener);
+    };
   },
   emit: (channel: string, ...args: unknown[]) => {
     ipcRenderer.emit(channel, ...args);
@@ -328,6 +316,15 @@ const electronAPI: ElectronAPI = {
   },
   getAutoDownloadDisabled: (): Promise<boolean> => {
     return ipcRenderer.invoke('get-auto-download-disabled');
+  },
+  onStartRecipe: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: StartRecipePayload) => {
+      callback(payload);
+    };
+    ipcRenderer.on('start-recipe', listener);
+    return () => {
+      ipcRenderer.off('start-recipe', listener);
+    };
   },
   closeWindow: () => ipcRenderer.send('close-window'),
   hasAcceptedRecipeBefore: (recipe: Recipe) =>

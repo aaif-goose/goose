@@ -488,13 +488,13 @@ mod tests {
                     name: "mock".to_string(),
                     display_name: "Mock Provider".to_string(),
                     description: "Mock provider for testing".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -654,13 +654,13 @@ mod tests {
                     name: "mock-summarization".to_string(),
                     display_name: "Mock Summarization Provider".to_string(),
                     description: "Mock provider for summarization tests".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1007,13 +1007,13 @@ mod tests {
                     name: "multi-step-mock".to_string(),
                     display_name: "Multi-Step Mock".to_string(),
                     description: "Mock provider for streaming persistence tests".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1282,13 +1282,13 @@ mod tests {
                     name: "thinking-stream-mock".to_string(),
                     display_name: "Thinking Stream Mock".to_string(),
                     description: "Mock for thinking preservation tests".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1481,13 +1481,13 @@ mod tests {
                     name: "combined-thinking-tool-mock".to_string(),
                     display_name: "Combined Thinking+Tool Mock".to_string(),
                     description: "Mock for combined thinking+tool call in one chunk".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -1647,13 +1647,13 @@ mod tests {
                     name: "goal-mock".to_string(),
                     display_name: "Goal Mock Provider".to_string(),
                     description: "Mock provider for goal testing".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -2325,13 +2325,13 @@ mod tests {
                     name: "assistant-only-mock".to_string(),
                     display_name: "Assistant Only Mock".to_string(),
                     description: "Mock provider for audience-filtered response tests".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }
@@ -2396,13 +2396,13 @@ mod tests {
                     name: "empty-then-text-mock".to_string(),
                     display_name: "Empty Then Text Mock".to_string(),
                     description: "Mock provider for empty-turn tests".to_string(),
-                    default_model: "mock-model".to_string(),
-                    known_models: vec![],
                     model_doc_link: "".to_string(),
                     config_keys: vec![],
                     setup_steps: vec![],
                     setup: None,
                     deprecated: None,
+                    catalog_provider_id: None,
+                    featured: false,
                 }
             }
         }

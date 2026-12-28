@@ -2,7 +2,7 @@ use crate::conversation::message::ToolResult;
 use rmcp::model::{CallToolRequestParams, ErrorCode, ErrorData, JsonObject};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::borrow::Cow;
+use serde_json::Value;
 
 pub fn serialize<T, S>(value: &ToolResult<T>, serializer: S) -> Result<S::Ok, S::Error>
 where
@@ -17,12 +17,54 @@ where
             state.end()
         }
         Err(err) => {
-            let mut state = serializer.serialize_struct("ToolResult", 2)?;
+            let mut state = serializer.serialize_struct("ToolResult", 3)?;
             state.serialize_field("status", "error")?;
             state.serialize_field("error", &err.to_string())?;
+            state.serialize_field("error_data", err)?;
             state.end()
         }
     }
+}
+
+#[derive(Deserialize)]
+struct StoredToolError {
+    error: String,
+    error_data: Option<StoredErrorData>,
+}
+
+impl StoredToolError {
+    fn into_error(self) -> ErrorData {
+        if let Some(error) = self.error_data {
+            return ErrorData::new(error.code, error.message, error.data);
+        }
+
+        let legacy = self.error.split_once(": ").and_then(|(code, message)| {
+            code.parse::<i32>()
+                .ok()
+                .map(|code| (ErrorCode(code), message))
+        });
+        match legacy {
+            // A formatted data suffix cannot be distinguished from the legacy message.
+            Some((code, message)) => ErrorData::new(code, message.to_owned(), None),
+            None => ErrorData::internal_error(self.error, None),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct StoredErrorData {
+    code: ErrorCode,
+    message: String,
+    // An explicit null contributes to ErrorData's display string.
+    #[serde(default, deserialize_with = "deserialize_present_data")]
+    data: Option<Value>,
+}
+
+fn deserialize_present_data<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -69,7 +111,8 @@ where
         },
         Error {
             status: String,
-            error: String,
+            #[serde(flatten)]
+            error: StoredToolError,
         },
     }
 
@@ -98,11 +141,7 @@ where
         }
         ResultFormat::Error { status, error } => {
             if status == "error" {
-                Ok(Err(ErrorData {
-                    code: ErrorCode::INTERNAL_ERROR,
-                    message: Cow::from(error),
-                    data: None,
-                }))
+                Ok(Err(error.into_error()))
             } else {
                 Err(serde::de::Error::custom(format!(
                     "Expected status 'error', got '{}'",
@@ -145,7 +184,8 @@ pub mod call_tool_result {
             },
             Error {
                 status: String,
-                error: String,
+                #[serde(flatten)]
+                error: StoredToolError,
             },
         }
 
@@ -174,11 +214,7 @@ pub mod call_tool_result {
             }
             ResultFormat::Error { status, error } => {
                 if status == "error" {
-                    Err(ErrorData {
-                        code: ErrorCode::INTERNAL_ERROR,
-                        message: Cow::from(error),
-                        data: None,
-                    })
+                    Err(error.into_error())
                 } else {
                     return Err(serde::de::Error::custom(format!(
                         "Expected status 'error', got '{}'",

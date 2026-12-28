@@ -172,12 +172,14 @@ function renderSetupStep(text: string) {
 
 interface ProviderConfigurationModalProps {
   provider: ProviderDetails;
+  removable?: boolean;
   onClose: () => void;
   onConfigured?: (provider: ProviderDetails) => void;
 }
 
 export default function ProviderConfigurationModal({
   provider,
+  removable = false,
   onClose,
   onConfigured,
 }: ProviderConfigurationModalProps) {
@@ -221,7 +223,7 @@ export default function ProviderConfigurationModal({
       ? intl.formatMessage(i18n.oauthSignInDescription, {
           providerName: provider.metadata.display_name,
         })
-      : isExternalSetup
+      : isExternalSetup || provider.provider_type === 'Catalog'
         ? provider.metadata.description
         : intl.formatMessage(i18n.addApiKeyDescription);
 
@@ -563,7 +565,7 @@ export default function ProviderConfigurationModal({
                   setIsActiveProvider(false);
                   setShowDeleteConfirmation(false);
                 }}
-                canDelete={isConfigured && !isActiveProvider}
+                canDelete={(isConfigured || removable) && !isActiveProvider}
                 providerName={provider.metadata.display_name}
                 isActiveProvider={isActiveProvider}
               />

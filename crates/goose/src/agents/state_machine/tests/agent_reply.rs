@@ -98,8 +98,7 @@ async fn agent_with(
     services
         .update_provider(
             provider,
-            ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-                .with_canonical_limits("openai"),
+            ModelConfig::new("gpt-6.1-sol").with_canonical_limits("openai"),
             &session.id,
         )
         .await?;
@@ -214,18 +213,23 @@ async fn state_machine_confirmation_through_agent_resumes_tool_call() -> Result<
     assert_eq!(calculator.total(), 0);
 
     let new_working_dir = tempfile::tempdir()?;
-    services
-        .session_manager
-        .update(&session_config.id)
-        .working_dir(new_working_dir.path().to_path_buf())
-        .apply()
-        .await?;
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        services
+            .session_manager
+            .update(&session_config.id)
+            .working_dir(new_working_dir.path().to_path_buf())
+            .apply(),
+    )
+    .await
+    .expect("working directory update should finish while the reply stream is paused")?;
 
     {
         let session = services
             .session_manager
             .get_session(&session_config.id, true)
             .await?;
+        assert_eq!(session.working_dir, new_working_dir.path());
         assert!(confirmation_ids(
             session
                 .conversation

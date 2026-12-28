@@ -9,7 +9,7 @@ use crate::documents::{
 use crate::errors::ProviderError;
 use crate::images::{convert_image, ImageFormat};
 use crate::maybe_send::MaybeSend;
-use crate::mcp_utils::extract_text_from_resource;
+use crate::mcp_utils::{extract_text_from_resource, format_tool_result_error};
 use crate::model::ModelConfig;
 use crate::thinking::ThinkingEffort;
 use anyhow::{anyhow, Result};
@@ -88,7 +88,8 @@ impl AnthropicFormatOptions {
             .unwrap_or(self.preserve_unsigned_thinking)
             || preserve_thinking_context;
         let always_on = canonical_thinking_mode(provider_name, &model_config.model_name)
-            == Some(ThinkingMode::AlwaysOnAdaptive);
+            == Some(ThinkingMode::AlwaysOnAdaptive)
+            || zai_effort_to_send(provider_name, model_config).is_some();
         let thinking_disabled = !always_on
             && (model_config.reasoning == Some(false)
                 || model_config.thinking_effort() == Some(ThinkingEffort::Off));
@@ -160,17 +161,31 @@ pub fn thinking_block_is_stale(message: &Message, current_model: Option<&str>) -
 
 fn canonical_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
     maybe_get_canonical_model(provider_name, model_name)
-        .and_then(|model| model.thinking_mode)
+        .and_then(|model| model.thinking_mode())
         .or_else(|| provider_thinking_mode(provider_name, model_name))
 }
 
 /// Models that always reason when the canonical entry has no thinking mode.
 /// Muse Spark rejects `thinking: disabled` and ignores `budget_tokens`.
 fn provider_thinking_mode(provider_name: &str, model_name: &str) -> Option<ThinkingMode> {
-    if provider_name == "muse_code" && model_name.starts_with("muse-spark") {
+    if provider_name == "meta" && model_name.starts_with("muse-spark") {
         return Some(ThinkingMode::AlwaysOnAdaptive);
     }
     None
+}
+
+fn zai_effort_to_send(provider_name: &str, model_config: &ModelConfig) -> Option<ThinkingEffort> {
+    if provider_name != "zai" {
+        return None;
+    }
+    let effort = if model_config.reasoning == Some(false) {
+        Some(ThinkingEffort::Off)
+    } else {
+        model_config.thinking_effort()
+    };
+    model_config
+        .closest_thinking_effort(provider_name, effort)
+        .filter(|level| *level != ThinkingEffort::Off)
 }
 
 /// Adaptive models run adaptive thinking when `thinking` is omitted, so turning
@@ -433,7 +448,7 @@ fn format_messages_with_options(
                             content.push(json!({
                                 TYPE_FIELD: TOOL_RESULT_TYPE,
                                 TOOL_USE_ID_FIELD: tool_response.id,
-                                CONTENT_FIELD: format!("Error: {}", tool_error),
+                                CONTENT_FIELD: format!("Error: {}", format_tool_result_error(tool_error)),
                                 IS_ERROR_FIELD: true
                             }));
                         }
@@ -561,11 +576,14 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
 
     for tool in tools {
         if unique_tools.insert(tool.name.clone()) {
-            tool_specs.push(json!({
+            let mut spec = json!({
                 NAME_FIELD: tool.name,
-                "description": tool.description,
                 "input_schema": anthropic_flavored_input_schema(tool.input_schema.clone())
-            }));
+            });
+            if let Some(description) = &tool.description {
+                spec["description"] = json!(description);
+            }
+            tool_specs.push(spec);
         }
     }
 
@@ -796,7 +814,7 @@ pub fn thinking_effort(model_config: &ModelConfig) -> ThinkingEffort {
 fn adaptive_effort_wire(provider_name: &str, model_config: &ModelConfig) -> String {
     let effort = adaptive_output_effort(model_config);
     // Meta Messages accepts low, medium, high, and xhigh. goose's max maps to xhigh.
-    if provider_name == "muse_code" && effort == ThinkingEffort::Max {
+    if provider_name == "meta" && effort == ThinkingEffort::Max {
         return "xhigh".to_string();
     }
     effort.to_string()
@@ -845,26 +863,34 @@ fn apply_thinking_config(
     options: AnthropicFormatOptions,
 ) {
     let obj = payload.as_object_mut().unwrap();
-    match thinking_type_for_provider(provider_name, model_config) {
-        ThinkingType::Adaptive => {
-            obj.insert("thinking".to_string(), json!({"type": "adaptive"}));
-            let effort = adaptive_effort_wire(provider_name, model_config);
-            obj.insert("output_config".to_string(), json!({"effort": effort}));
-        }
-        ThinkingType::Enabled => {
-            let budget_tokens = thinking_budget_tokens(model_config)
-                .min(max_tokens.saturating_sub(MIN_ANSWER_TOKENS));
-            if budget_tokens >= MIN_ANSWER_TOKENS {
-                obj.insert(
-                    "thinking".to_string(),
-                    json!({
-                        "type": "enabled",
-                        "budget_tokens": budget_tokens
-                    }),
-                );
+    if let Some(level) = zai_effort_to_send(provider_name, model_config) {
+        obj.insert("thinking".to_string(), json!({"type": "enabled"}));
+        obj.insert(
+            "output_config".to_string(),
+            json!({"effort": level.to_string()}),
+        );
+    } else {
+        match thinking_type_for_provider(provider_name, model_config) {
+            ThinkingType::Adaptive => {
+                obj.insert("thinking".to_string(), json!({"type": "adaptive"}));
+                let effort = adaptive_effort_wire(provider_name, model_config);
+                obj.insert("output_config".to_string(), json!({"effort": effort}));
             }
+            ThinkingType::Enabled => {
+                let budget_tokens = thinking_budget_tokens(model_config)
+                    .min(max_tokens.saturating_sub(MIN_ANSWER_TOKENS));
+                if budget_tokens >= MIN_ANSWER_TOKENS {
+                    obj.insert(
+                        "thinking".to_string(),
+                        json!({
+                            "type": "enabled",
+                            "budget_tokens": budget_tokens
+                        }),
+                    );
+                }
+            }
+            ThinkingType::Disabled => {}
         }
-        ThinkingType::Disabled => {}
     }
 
     if options.preserve_thinking_context && !options.thinking_disabled {
@@ -890,8 +916,12 @@ fn apply_thinking_config(
         }
     }
 
+    let can_disable_thinking = model_config
+        .thinking_effort_levels(provider_name)
+        .is_some_and(|levels| levels.contains(&ThinkingEffort::Off));
     if !obj.contains_key("thinking")
-        && requires_explicit_thinking_disable(provider_name, &model_config.model_name)
+        && (can_disable_thinking
+            || requires_explicit_thinking_disable(provider_name, &model_config.model_name))
     {
         obj.insert("thinking".to_string(), json!({"type": "disabled"}));
     }
@@ -1076,6 +1106,7 @@ where
         let mut stop_reason: Option<String> = None;
         let mut message_stopped = false;
         let mut additional_data: Option<Map<String, Value>> = None;
+        let mut first_token_at = None;
 
         while let Some(line_result) = stream.next().await {
             let line = line_result?;
@@ -1099,6 +1130,10 @@ where
 
             let event: StreamingEvent = serde_json::from_str(data_part)
                 .map_err(ProviderError::stream_decode_error)?;
+
+            if matches!(event.event_type.as_str(), EVENT_CONTENT_BLOCK_START | EVENT_CONTENT_BLOCK_DELTA) {
+                first_token_at.get_or_insert_with(chrono::Utc::now);
+            }
 
             match event.event_type.as_str() {
                 "error" => {
@@ -1299,7 +1334,8 @@ where
                             let category = str_field("category");
                             // The refusal delta carries the request's usage;
                             // flush it so refused turns are still accounted.
-                            if let Some(mut usage) = final_usage.take() {
+                            if let Some(usage) = final_usage.take() {
+                                let mut usage = usage.with_first_token_at(first_token_at);
                                 usage.finish_reasons = Some(vec![STOP_REASON_REFUSAL.to_string()]);
                                 usage.response_id = message_id.clone();
                                 usage.additional_data = additional_data.clone();
@@ -1386,7 +1422,8 @@ where
             yield (Some(message), None);
         }
 
-        if let Some(mut usage) = final_usage {
+        if let Some(usage) = final_usage {
+            let mut usage = usage.with_first_token_at(first_token_at);
             if let Some(reason) = stop_reason {
                 usage.finish_reasons = Some(vec![reason]);
             }
@@ -1470,6 +1507,7 @@ mod document_tests {
 mod tests {
     use super::*;
     use crate::conversation::message::{Message, MessageContent};
+    use crate::formats::test_support::first_content_window;
     use crate::model::ModelConfig;
     use rmcp::object;
     use serde_json::json;
@@ -1797,6 +1835,25 @@ mod tests {
     }
 
     #[test]
+    fn test_tools_to_anthropic_spec_omits_missing_description() {
+        let mut tool = Tool::new(
+            "no_desc_tool",
+            "",
+            object!({
+                "type": "object",
+                "properties": {}
+            }),
+        );
+        tool.description = None;
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(spec.len(), 1);
+        assert_eq!(spec[0]["name"], "no_desc_tool");
+        assert!(spec[0].get("description").is_none());
+    }
+
+    #[test]
     fn test_system_to_anthropic_spec() {
         let system = "You are a helpful assistant.";
         let spec = format_system(system, &AnthropicFormatOptions::default());
@@ -1918,6 +1975,30 @@ mod tests {
         Ok(())
     }
 
+    #[test_case::test_case("minimax-coding-plan", "MiniMax-M3.1-Flash-Preview", "adaptive"; "an effort without a switch cannot be turned off")]
+    #[test_case::test_case("anthropic", "claude-haiku-5-5", "disabled"; "an effort with a switch can")]
+    fn turning_thinking_off_follows_the_catalog(provider: &str, model: &str, thinking: &str) {
+        let _guard = env_lock::lock_env([
+            ("GOOSE_THINKING_EFFORT", None::<&str>),
+            ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
+        ]);
+        let mut config = cfg_with_effort(model, "off");
+        config.max_tokens = Some(4096);
+
+        let payload = create_request_for_model(
+            provider,
+            &config,
+            model,
+            "system",
+            &[Message::user().with_text("Hello")],
+            &[],
+            AnthropicFormatOptions::default(),
+        )
+        .unwrap();
+
+        assert_eq!(payload["thinking"]["type"], thinking, "{payload}");
+    }
+
     #[test]
     fn test_create_request_enabled_thinking_with_budget() -> Result<()> {
         let _guard = env_lock::lock_env([
@@ -1925,7 +2006,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         config.max_tokens = Some(64000);
 
         let messages = vec![Message::user().with_text("Hello")];
@@ -1948,7 +2029,7 @@ mod tests {
             ("ANTHROPIC_PRESERVE_THINKING_CONTEXT", None::<&str>),
         ]);
 
-        let mut config = cfg_with_effort("claude-sonnet-4-5-20250929", "high");
+        let mut config = cfg_with_effort("claude-opus-4-5-20251101", "high");
         let messages = vec![Message::user().with_text("Hello")];
 
         // Budget larger than max_tokens is clamped to leave room for a response.
@@ -1999,7 +2080,7 @@ mod tests {
         config.reasoning = Some(true);
         let messages = vec![Message::user().with_text("Hello")];
         let payload = create_request(
-            "muse_code",
+            "meta",
             &config,
             "system",
             &messages,
@@ -2072,7 +2153,7 @@ mod tests {
 
     #[test]
     fn test_enabled_thinking_without_optin_omits_clear_thinking() -> Result<()> {
-        let mut config = cfg("claude-sonnet-4-5-20250929");
+        let mut config = cfg("claude-opus-4-5-20251101");
         config.max_tokens = Some(64000);
         let messages = vec![
             Message::assistant().with_content(MessageContentBlock::thinking("internal", "")),
@@ -2488,12 +2569,12 @@ mod tests {
         );
         // Non-adaptive Claude with effort → enabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "high")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "high")),
             ThinkingType::Enabled
         );
         // Non-adaptive Claude with off → disabled
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }
@@ -2581,7 +2662,7 @@ mod tests {
             ThinkingType::Disabled
         );
         assert_eq!(
-            thinking_type(&cfg_with_effort("claude-sonnet-4-5-20250929", "off")),
+            thinking_type(&cfg_with_effort("claude-opus-4-5-20251101", "off")),
             ThinkingType::Disabled
         );
     }
@@ -2774,6 +2855,23 @@ mod tests {
         );
         assert_eq!(parts.text, vec!["Let me search for that."]);
         assert_eq!(parts.tool_calls, vec!["search"]);
+    }
+
+    #[tokio::test]
+    async fn test_streaming_reports_first_content_time_for_tool_call() {
+        let events = [
+            r#"data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[],"model":"claude-opus-4-6","usage":{"input_tokens":10,"output_tokens":0}}}"#,
+            r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"shell","input":{}}}"#,
+            r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\": \"ls\"}"}}"#,
+            r#"data: {"type":"content_block_stop","index":0}"#,
+            r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}"#,
+            r#"data: {"type":"message_stop"}"#,
+        ]
+        .join("\n");
+
+        first_content_window(&events, 1, response_to_streaming_message)
+            .await
+            .assert_reported_at_first_content();
     }
 
     async fn collect_stream_results(

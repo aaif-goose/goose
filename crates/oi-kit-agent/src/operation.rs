@@ -88,6 +88,21 @@ pub fn ends_turn(messages: &[Message]) -> bool {
     })
 }
 
+// An operation that runs a whole turn outside the machine leaves these notes on
+// the input it sent, because a turn that produced nothing, or ended on a tool
+// call, does not look finished to `ends_turn`.
+pub const TURN: &str = "turn";
+pub const SUBMITTED: &str = "submitted";
+pub const COMPLETED: &str = "completed";
+
+pub fn turn_completed(messages: &[Message]) -> bool {
+    messages
+        .iter()
+        .rev()
+        .find(|message| message.metadata.operation_note(TURN, SUBMITTED).is_some())
+        .is_some_and(|message| message.metadata.operation_note(TURN, COMPLETED).is_some())
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend + MaybeSync {
@@ -128,6 +143,15 @@ pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend +
         _conversation: &Conversation,
     ) -> Result<Vec<(String, String)>> {
         Ok(Vec::new())
+    }
+
+    async fn amend_tool_results(
+        &self,
+        _session: &S,
+        _conversation: &Conversation,
+        _results: &mut Message,
+    ) -> Result<()> {
+        Ok(())
     }
 
     async fn moim_parts(&self, _session: &S, _conversation: &Conversation) -> Result<Vec<String>> {
@@ -219,6 +243,10 @@ pub fn yielded_with<E>(effects: impl IntoIterator<Item = E>) -> Result<Operation
 
 pub trait MachineEffect {
     fn ensure_message_ids(&mut self);
+
+    fn tool_results_mut(&mut self) -> Option<&mut Message> {
+        None
+    }
 }
 
 pub enum ConversationEffect {
@@ -254,6 +282,23 @@ impl MachineEffect for ConversationEffect {
             if message.id.is_none() {
                 message.id = Some(format!("msg_{}", uuid::Uuid::new_v4()));
             }
+        }
+    }
+
+    fn tool_results_mut(&mut self) -> Option<&mut Message> {
+        ConversationEffect::tool_results_mut(self)
+    }
+}
+
+impl ConversationEffect {
+    pub fn tool_results_mut(&mut self) -> Option<&mut Message> {
+        match self {
+            ConversationEffect::AppendMessage(message)
+                if effective_role(message) == EffectiveRole::Tool =>
+            {
+                Some(message)
+            }
+            _ => None,
         }
     }
 }

@@ -162,9 +162,13 @@ impl AcpConnection {
         _req: DefaultsReadRequest,
     ) -> Result<DefaultsReadResponse, agent_client_protocol::Error> {
         let config = self.config()?;
+        let provider_id = config.get_goose_provider().ok();
+        let model_id = provider_id
+            .as_deref()
+            .and_then(|provider| crate::config::configured_model_for_provider(config, provider));
         Ok(DefaultsReadResponse {
-            provider_id: config.get_goose_provider().ok(),
-            model_id: config.get_goose_model().ok(),
+            provider_id,
+            model_id,
         })
     }
 
@@ -197,10 +201,20 @@ impl AcpConnection {
                 .data(format!("Unknown provider: {provider_id}")));
         };
 
-        if !entry.configured {
+        if !entry.available {
             return Err(agent_client_protocol::Error::invalid_params()
                 .data(format!("Provider is not configured: {provider_id}")));
         }
+
+        let config = self.config()?;
+        let model_id = model_id
+            .filter(|model| crate::config::model_is_selectable(&provider_id, model))
+            .or_else(|| crate::config::configured_model_for_provider(config, &provider_id))
+            .ok_or_else(|| {
+                agent_client_protocol::Error::invalid_params().data(format!(
+                    "No model configured for provider '{provider_id}'; specify modelId"
+                ))
+            })?;
 
         // Custom/unlisted model entry is always allowed (#7255), matching the CLI
         // and in-session model-selection paths, so a model that is simply absent
@@ -209,30 +223,21 @@ impl AcpConnection {
         // models cannot be fetched on demand, so they are validated against the
         // inventory, the Hugging Face cache, or an explicit local path.
         if provider_id == "local" {
-            if let Some(model_id) = model_id.as_deref() {
-                let model_exists = entry.default_model == model_id
-                    || entry.models.iter().any(|model| model.id == model_id)
-                    || local_inference_model_exists(model_id).await?;
-                if !model_exists {
-                    return Err(agent_client_protocol::Error::invalid_params().data(format!(
-                        "Model '{model_id}' is not available for provider '{provider_id}'"
-                    )));
-                }
+            let model_exists = entry.models.iter().any(|model| model.id == model_id)
+                || local_inference_model_exists(&model_id).await?;
+            if !model_exists {
+                return Err(agent_client_protocol::Error::invalid_params().data(format!(
+                    "Model '{model_id}' is not available for provider '{provider_id}'"
+                )));
             }
         }
 
-        let config = self.config()?;
-        let model = model_id.clone().unwrap_or_else(|| {
-            crate::config::get_provider_entry(config, &provider_id)
-                .map(|e| e.model)
-                .unwrap_or_default()
-        });
-        crate::config::set_active_provider(config, &provider_id, &model)
+        crate::config::set_active_provider(config, &provider_id, &model_id)
             .internal_err_ctx("Failed to save default provider")?;
 
         Ok(DefaultsReadResponse {
             provider_id: Some(provider_id),
-            model_id,
+            model_id: Some(model_id),
         })
     }
 

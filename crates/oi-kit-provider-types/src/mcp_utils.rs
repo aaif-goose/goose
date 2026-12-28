@@ -1,6 +1,10 @@
 use crate::utils::sanitize_unicode_tags;
 use base64::Engine;
-use rmcp::model::ResourceContents;
+use rmcp::model::{ErrorData, ResourceContents};
+
+pub(crate) fn format_tool_result_error(error: &ErrorData) -> String {
+    sanitize_unicode_tags(&error.to_string())
+}
 
 pub fn extract_text_from_resource(resource: &ResourceContents) -> String {
     match resource {

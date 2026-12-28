@@ -161,7 +161,10 @@ export default function ExtensionsSection({
       if (originalName !== extensionConfig.name) {
         await removeExtension(originalName);
       }
-      await addExtension(extensionConfig.name, extensionConfig, formData.enabled);
+      await addExtension(extensionConfig.name, extensionConfig, formData.enabled, {
+        configKey: formData.configKey,
+        updatedEnvKeys: formData.envVars.filter(({ isEdited }) => isEdited).map(({ key }) => key),
+      });
     } catch (error) {
       console.error('Failed to update extension:', error);
     } finally {

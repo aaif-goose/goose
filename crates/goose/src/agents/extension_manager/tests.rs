@@ -22,8 +22,8 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
-use std::sync::Weak;
-use tokio::sync::{mpsc, Semaphore};
+use std::sync::{LazyLock, Weak};
+use tokio::sync::{mpsc, Barrier, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 type McpClientBox = Arc<dyn McpClientTrait>;
@@ -201,6 +201,76 @@ impl McpClientTrait for ResourceClient {
         Ok(ReadResourceResult::new(vec![
             rmcp::model::ResourceContents::text(self.label, uri),
         ]))
+    }
+
+    async fn list_tools(
+        &self,
+        _session_id: &str,
+        _next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
+        Ok(ListToolsResult::default())
+    }
+
+    async fn call_tool(
+        &self,
+        _ctx: &ToolCallContext,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<CallToolResult, Error> {
+        Err(Error::TransportClosed)
+    }
+
+    fn get_info(&self) -> Option<&InitializeResult> {
+        None
+    }
+}
+
+/// Two pages; with `repeat_cursor` the second page hands back its own cursor again.
+struct PagedClient {
+    repeat_cursor: bool,
+}
+
+#[async_trait::async_trait]
+impl McpClientTrait for PagedClient {
+    async fn list_resources(
+        &self,
+        _session_id: &str,
+        next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListResourcesResult, Error> {
+        // Yield so the test's timeout can fire if pagination never stops.
+        tokio::task::yield_now().await;
+        let (name, next_cursor) = match next_cursor.as_deref() {
+            None => ("first", Some("page-2".to_string())),
+            Some(_) => ("second", self.repeat_cursor.then(|| "page-2".to_string())),
+        };
+        Ok(ListResourcesResult {
+            resources: vec![Resource::new(format!("resource://{name}"), name)],
+            next_cursor,
+            meta: Some(MetaObject(object!({ "page": name }))),
+            ..Default::default()
+        })
+    }
+
+    async fn list_prompts(
+        &self,
+        _session_id: &str,
+        next_cursor: Option<String>,
+        _cancellation_token: CancellationToken,
+    ) -> Result<ListPromptsResult, Error> {
+        // Yield so the test's timeout can fire if pagination never stops.
+        tokio::task::yield_now().await;
+        let (name, next_cursor) = match next_cursor.as_deref() {
+            None => ("first", Some("page-2".to_string())),
+            Some(_) => ("second", self.repeat_cursor.then(|| "page-2".to_string())),
+        };
+        Ok(ListPromptsResult {
+            prompts: vec![rmcp::model::Prompt::new(name, None::<String>, None)],
+            next_cursor,
+            ..Default::default()
+        })
     }
 
     async fn list_tools(
@@ -771,6 +841,18 @@ fn serve_gated_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexSt
     });
 }
 
+static RENDEZVOUS_FIXTURES: LazyLock<Barrier> = LazyLock::new(|| Barrier::new(2));
+
+/// Serves only once both rendezvous fixtures have been started, so a
+/// lease that started them one at a time would never finish.
+fn serve_rendezvous_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
+    tokio::spawn(async move {
+        RENDEZVOUS_FIXTURES.wait().await;
+        let running = McpFixtureServer::new().serve((read, write)).await.unwrap();
+        let _ = running.waiting().await;
+    });
+}
+
 /// A real MCP server that runs in-process, so starting it reads no
 /// secrets; an HTTP server would look up OAuth credentials in the keyring.
 fn fixture_config(
@@ -937,6 +1019,36 @@ async fn concurrent_first_leases_start_an_extension_once() {
     }
 
     assert_eq!(COUNTED_FIXTURE_STARTS.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_lease_starts_its_extensions_concurrently() {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+    let session = session_selecting(
+        &manager,
+        temp_dir.path(),
+        vec![
+            fixture_config("rendezvous_first", serve_rendezvous_fixture),
+            fixture_config("rendezvous_second", serve_rendezvous_fixture),
+        ],
+    )
+    .await;
+
+    // A hang guard, not a timing assertion: serial starts never finish.
+    let results = tokio::time::timeout(Duration::from_secs(60), async {
+        manager
+            .current_tools(&session.id)
+            .await
+            .unwrap()
+            .start()
+            .await
+    })
+    .await
+    .expect("the lease started its extensions one at a time");
+
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(results.iter().all(|result| result.success), "{results:?}");
 }
 
 #[tokio::test]
@@ -1437,6 +1549,92 @@ async fn extension_manager_resource_tools_use_the_calling_lease() {
     assert!(read.content.iter().any(|content| content
         .as_text()
         .is_some_and(|text| text.text.ends_with("\n\nold"))));
+}
+
+#[tokio::test]
+async fn resources_and_prompts_follow_next_cursor() {
+    assert_lists_both_pages(PagedClient {
+        repeat_cursor: false,
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resources_and_prompts_stop_on_a_repeated_cursor() {
+    // Without the guard the listing never returns.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        assert_lists_both_pages(PagedClient {
+            repeat_cursor: true,
+        }),
+    )
+    .await
+    .expect("pagination did not stop on a repeated cursor");
+}
+
+async fn assert_lists_both_pages(client: PagedClient) {
+    let temp_dir = tempfile::tempdir().unwrap();
+    let extension_manager = StateMachineServices::for_tool_tests(temp_dir.path().to_path_buf());
+    let session = session_selecting(&extension_manager, temp_dir.path(), vec![]).await;
+    extension_manager
+        .enable_extension(
+            &session.id,
+            ExtensionConfig::Platform {
+                name: "extensionmanager".to_string(),
+                display_name: None,
+                description: String::new(),
+                bundled: None,
+                available_tools: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    extension_manager
+        .extension_manager
+        .add_test_client(
+            &session.id,
+            builtin_config("paged", vec![]),
+            Arc::new(client),
+            Some(InitializeResult::new(
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_resources()
+                    .enable_prompts()
+                    .build(),
+            )),
+        )
+        .await;
+    let lease = extension_manager.current_tools(&session.id).await.unwrap();
+
+    let listed = lease
+        .call(
+            CallToolRequestParams::new("extensionmanager__list_resources")
+                .with_arguments(object!({"extension_name": "paged"})),
+            CallRequest::default(),
+            CancellationToken::default(),
+            &extension_manager,
+        )
+        .await
+        .unwrap()
+        .result
+        .await
+        .unwrap();
+    let text = listed.content[0].as_text().unwrap().text.clone();
+    assert_eq!(
+        text,
+        "paged - first, uri: (resource://first)\npaged - second, uri: (resource://second)"
+    );
+
+    let full = lease
+        .list_resources_result_from_extension("paged", CancellationToken::default())
+        .await
+        .unwrap();
+    assert_eq!(full.resources.len(), 2);
+    assert_eq!(full.next_cursor, None);
+    assert_eq!(full.meta, Some(MetaObject(object!({ "page": "first" }))));
+
+    let prompts = lease.mcp.list_prompts(CancellationToken::default()).await;
+    let names: Vec<_> = prompts["paged"].iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["first", "second"]);
 }
 
 #[tokio::test]

@@ -78,9 +78,9 @@ fn test_configure_tetrate() {
         config.get_secret::<String>("TETRATE_API_KEY").unwrap(),
         test_key
     );
-    assert_eq!(config.get_goose_provider().unwrap(), "tetrate");
-    assert_eq!(
-        config.get_goose_model().unwrap(),
-        TETRATE_DEFAULT_MODEL.to_string()
-    );
+    assert!(crate::config::provider_is_set_up(&config, "tetrate"));
+    assert!(crate::config::get_provider_entry(&config, "tetrate")
+        .unwrap()
+        .model
+        .is_empty());
 }

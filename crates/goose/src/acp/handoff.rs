@@ -7,12 +7,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use agent_client_protocol::schema::v1::ContentBlock;
+use anyhow::Result;
 
 use crate::context_mgmt::format_message_for_compacting;
 use crate::conversation::message::{Message, MessageContent};
 use crate::conversation::Conversation;
-use crate::token_counter::TokenCounter;
+use crate::token_counter::{create_token_counter, TokenCounter};
 
 const CONTEXT_LIMIT_RATIO: f64 = 0.30;
 const MAX_MEMO_TOKENS: usize = 64_000;
@@ -33,25 +33,46 @@ const MEMO_FOOTER: &str = "\n\nCurrent user request follows. Use the context abo
 const REDACTED_TOOL_RESPONSE: &str = "tool_response: [older output omitted from handoff]";
 const ELISION_MARKER: &str = "\n[... truncated ...]\n";
 
-pub(crate) fn memo_token_budget(context_limit: usize, current_prompt_tokens: usize) -> usize {
+pub(crate) async fn bounded_handoff_memo(
+    messages: &[Message],
+    input_start: usize,
+    context_limit: usize,
+) -> Result<Option<String>> {
+    let counter = create_token_counter().await.map_err(anyhow::Error::msg)?;
+    let (history, input) = messages.split_at(input_start);
+    let input_tokens = input
+        .iter()
+        .filter(|message| !message.is_turn_context())
+        .map(|message| prompt_token_cost(&message.agent_visible_content(), &counter))
+        .sum();
+
+    Ok(build_handoff_context_memo(
+        history,
+        memo_token_budget(context_limit, input_tokens),
+        &counter,
+    ))
+}
+
+fn memo_token_budget(context_limit: usize, current_prompt_tokens: usize) -> usize {
     let ceiling = ((context_limit as f64 * CONTEXT_LIMIT_RATIO) as usize).min(MAX_MEMO_TOKENS);
     ceiling.saturating_sub(current_prompt_tokens)
 }
 
 /// What the current turn already costs the agent. Images are forwarded alongside the memo,
 /// so charging them here keeps a picture-heavy turn from spending its window twice.
-pub(crate) fn prompt_token_cost(blocks: &[ContentBlock], counter: &TokenCounter) -> usize {
-    blocks
+fn prompt_token_cost(prompt: &Message, counter: &TokenCounter) -> usize {
+    prompt
+        .content
         .iter()
-        .map(|block| match block {
-            ContentBlock::Text(text) => counter.count_tokens(&text.text),
-            ContentBlock::Image(_) => IMAGE_TOKEN_ESTIMATE,
+        .map(|content| match content {
+            MessageContent::Text(text) => counter.count_tokens(&text.text),
+            MessageContent::Image(_) => IMAGE_TOKEN_ESTIMATE,
             _ => 0,
         })
         .sum()
 }
 
-pub(crate) fn build_handoff_context_memo(
+fn build_handoff_context_memo(
     prior_messages: &[Message],
     budget: usize,
     counter: &TokenCounter,
@@ -337,9 +358,11 @@ fn ceil_char_boundary(text: &str, mut index: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::token_counter::create_token_counter;
-    use agent_client_protocol::schema::v1::{ImageContent, TextContent};
-    use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock as RmcpContent};
+    use crate::conversation::message::MessageMetadata;
+    use rmcp::model::{
+        Annotations, CallToolRequestParams, CallToolResult, ContentBlock as RmcpContent, Role,
+        TextContent,
+    };
 
     fn tool_exchange(id: &str, output: &str) -> Vec<Message> {
         vec![
@@ -357,6 +380,86 @@ mod tests {
             .to_string()
     }
 
+    fn user_only_text(text: &str) -> MessageContent {
+        MessageContent::Text(
+            TextContent::new(text)
+                .with_annotations(Annotations::default().with_audience(vec![Role::User])),
+        )
+    }
+
+    fn turn_context(text: &str) -> Message {
+        Message::user()
+            .with_text(text)
+            .with_metadata(MessageMetadata::agent_only().with_turn_context())
+    }
+
+    #[tokio::test]
+    async fn memo_holds_what_the_agent_could_see_before_the_input() {
+        let mut messages = vec![
+            Message::user()
+                .with_text("inspect src/lib.rs")
+                .with_content(user_only_text("SECRET_PRIOR")),
+            turn_context("<turn-context>old cwd /repo</turn-context>"),
+        ];
+        messages.extend(tool_exchange("call-1", "file contents"));
+        messages.extend([
+            Message::assistant().with_content(user_only_text("SECRET_USER_ONLY")),
+            Message::assistant().with_text("I found the file"),
+            Message::assistant().with_text("it has one function"),
+            Message::user().with_text("continue from there"),
+            turn_context("<turn-context>new cwd /repo</turn-context>"),
+        ]);
+        let input_start = messages.len() - 2;
+
+        let memo = bounded_handoff_memo(&messages, input_start, 200_000)
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert!(memo.starts_with(MEMO_HEADER) && memo.ends_with(MEMO_FOOTER));
+        assert_eq!(
+            memo_body(&memo),
+            "[user]: inspect src/lib.rs\n\
+             [assistant]: tool_request(read_file): null\n\
+             [user]: tool_response: file contents\n\
+             [assistant]: I found the file\n\
+             [assistant]: it has one function"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_whole_input_is_charged_against_the_budget_except_turn_context() {
+        let history = Message::assistant().with_text("prior answer");
+        let large = |text: &str| format!("{text} {}", "filler ".repeat(2_000));
+        let memo = |input: Vec<Message>| async {
+            let mut messages = vec![history.clone()];
+            messages.extend(input);
+            bounded_handoff_memo(&messages, 1, 10_000).await.unwrap()
+        };
+
+        assert!(memo(vec![Message::user().with_text(large("first"))])
+            .await
+            .is_some());
+        assert!(
+            memo(vec![
+                Message::user().with_text(large("first")),
+                Message::user().with_text(large("second")),
+            ])
+            .await
+            .is_none(),
+            "two messages that go out in one prompt both take room from the memo"
+        );
+        assert!(
+            memo(vec![
+                Message::user().with_text(large("first")),
+                turn_context(&large("<turn-context>")),
+            ])
+            .await
+            .is_some(),
+            "turn context is not sent to the agent"
+        );
+    }
+
     #[test]
     fn budget_is_capped_by_ratio_and_absolute_maximum() {
         assert_eq!(memo_token_budget(100_000, 0), 30_000);
@@ -368,11 +471,8 @@ mod tests {
     #[tokio::test]
     async fn images_in_the_current_turn_are_charged_against_the_budget() {
         let counter = create_token_counter().await.unwrap();
-        let text_only = vec![ContentBlock::Text(TextContent::new("current request"))];
-        let with_image = vec![
-            ContentBlock::Text(TextContent::new("current request")),
-            ContentBlock::Image(ImageContent::new("base64data", "image/png")),
-        ];
+        let text_only = Message::user().with_text("current request");
+        let with_image = text_only.clone().with_image("base64data", "image/png");
 
         let text_cost = prompt_token_cost(&text_only, &counter);
         let image_cost = prompt_token_cost(&with_image, &counter);

@@ -236,10 +236,14 @@ pub fn list_templates() -> Vec<Template> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::paths::IsolatedPathRoot;
     use std::collections::HashMap;
 
     #[test]
     fn test_get_template() {
+        // `get_template` reads `~/.config/goose/prompts/system.md`, so without
+        // this the test asserts against whatever the developer has customised.
+        let _root = IsolatedPathRoot::new();
         let template = get_template("system.md");
         assert!(template.is_some(), "system.md should be registered");
 
@@ -252,6 +256,7 @@ mod tests {
 
     #[test]
     fn test_render_template() {
+        let _root = IsolatedPathRoot::new();
         let context: HashMap<String, String> = HashMap::new();
         let result = render_template("system.md", &context);
         assert!(result.is_ok(), "Should be able to render system.md");
@@ -260,6 +265,7 @@ mod tests {
 
     #[test]
     fn test_list_templates() {
+        let _root = IsolatedPathRoot::new();
         let templates = list_templates();
         assert_eq!(templates.len(), TEMPLATE_REGISTRY.len());
 

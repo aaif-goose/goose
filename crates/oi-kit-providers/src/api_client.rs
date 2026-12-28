@@ -12,12 +12,19 @@ use std::fmt;
 #[cfg(any(feature = "rustls-tls", feature = "native-tls"))]
 use std::fs::read_to_string;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use url::Host;
 
 pub const DEFAULT_PROVIDER_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
+
+static USER_AGENT: OnceLock<HeaderValue> = OnceLock::new();
+
+/// Default `User-Agent` for provider clients; only the first call takes effect.
+pub fn set_user_agent(user_agent: HeaderValue) {
+    let _ = USER_AGENT.set(user_agent);
+}
 
 pub type RequestBuilderDecorator =
     Arc<dyn Fn(reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> + Send + Sync>;
@@ -312,9 +319,13 @@ impl ApiClient {
     }
 
     fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
-        Client::builder()
+        let builder = Client::builder()
             .connect_timeout(Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS))
-            .read_timeout(timeout)
+            .read_timeout(timeout);
+        match USER_AGENT.get() {
+            Some(user_agent) => builder.user_agent(user_agent.clone()),
+            None => builder,
+        }
     }
 
     /// Build a reqwest client that honors the same custom CA and client
@@ -525,6 +536,12 @@ impl ApiClient {
         let mut url = base_url
             .join(path)
             .map_err(|e| anyhow::anyhow!("Failed to construct URL: {}", e))?;
+        if let TransportPolicy::SameOrigin(origin) = &self.transport_policy {
+            anyhow::ensure!(
+                url.origin() == *origin,
+                "request to {url} leaves the provider's origin"
+            );
+        }
 
         for (key, value) in &self.default_query {
             url.query_pairs_mut().append_pair(key, value);

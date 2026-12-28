@@ -22,16 +22,19 @@ fn replay_audience_annotations(audience: &[Role]) -> Annotations {
 }
 
 fn messages_for_acp_replay(conversation: &Conversation) -> Vec<Message> {
+    let mut output_limit = OutputTokenLimitTracker::default();
     conversation
         .messages()
         .iter()
-        .filter(|message| message.is_user_visible())
-        .map(Message::user_visible_content)
-        .map(|mut message| {
-            populate_output_token_limit_content(&mut message);
-            message
+        .filter_map(|message| {
+            let limit = output_limit.observe(message);
+            if !message.is_user_visible() {
+                return None;
+            }
+            let mut message = message.user_visible_content();
+            populate_output_token_limit_content(&mut message, limit);
+            (!message.content.is_empty()).then_some(message)
         })
-        .filter(|message| !message.content.is_empty())
         .collect()
 }
 
@@ -389,7 +392,6 @@ impl AcpConnection {
         session = self
             .prepare_session_for_activation(session, cwd, args.mcp_servers, true)
             .await?;
-        self.render_stored_recipe_template(&mut session).await?;
 
         let replayed_from = replay_conversation_to_client(
             cx,
@@ -409,13 +411,16 @@ impl AcpConnection {
                 .as_ref()
                 .is_some_and(has_unapplied_tool_confirmation_response);
         let extension_results = self.prepare_acp_session(cx, &session).await?;
+        self.pending_providers.lock().await.remove(&session_id_str);
         self.register_acp_session(session_id_str.clone()).await;
-        let provider = self
+        let backend = self
             .services
-            .provider(&session.id)
+            .backend(&session.id)
             .await
             .internal_err_ctx("Failed to get provider while loading ACP session")?;
-        resume_saved_provider_session(&provider, session.conversation.as_ref()).await;
+        if let Backend::Provider(provider) = &backend {
+            resume_saved_provider_session(provider, session.conversation.as_ref()).await;
+        }
         session = self
             .services
             .session_manager
@@ -446,7 +451,9 @@ impl AcpConnection {
 
         let is_subagent = session.session_type == SessionType::SubAgent;
         let already_running = self.runs().agent_run_id(&session_id_str).is_some();
-        if awaiting_confirmation && !is_subagent && !already_running {
+        // An agent session has no turn to resume, so the client would see a run start and stop.
+        let runs_on_agent = matches!(backend, Backend::Agent(_));
+        if awaiting_confirmation && !is_subagent && !already_running && !runs_on_agent {
             self.start_resumed_state_machine_turn(cx, &session_id_str, &pending_confirmations)
                 .await?;
         }
@@ -632,10 +639,38 @@ mod tests {
         );
         assert_eq!(
             messages[1].as_concat_text(),
-            "Response stopped because the model reached its output-token limit."
+            "Response reached the model's output-token limit and may be incomplete."
         );
         assert!(messages[1].metadata.output_token_limit_reached);
         assert!(conversation.messages()[2].content.is_empty());
+    }
+
+    #[test]
+    fn acp_replay_classifies_whitespace_only_output_as_empty() {
+        let mut conversation = Conversation::empty();
+        conversation.push(Message::assistant().with_id("msg_limited").with_text(" \n"));
+        let mut marker = Message::assistant().with_id("msg_limited");
+        marker.metadata.output_token_limit_reached = true;
+        conversation.push(marker);
+
+        let messages = messages_for_acp_replay(&conversation);
+        assert_eq!(messages.len(), 1);
+        let text = messages[0].as_concat_text();
+        assert_eq!(
+            text,
+            "Response stopped because the model reached its output-token limit."
+        );
+        let chunk =
+            content_chunk_for_message(&messages[0], ContentBlock::Text(TextContent::new(text)));
+        assert_eq!(
+            chunk
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get("goose"))
+                .and_then(|goose| goose.get("outputTokenLimitKind")),
+            Some(&serde_json::json!("empty")),
+        );
+        assert_eq!(conversation.messages()[0].as_concat_text(), " \n");
     }
 
     #[test]

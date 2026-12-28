@@ -24,7 +24,15 @@ pub async fn run(session_manager: &SessionManager, session: &Session) -> anyhow:
         return Ok(message);
     }
 
-    if let Some(msg) = ensure_working_provider(session_manager, &session.id).await? {
+    let config = Config::global();
+    if let Some(msg) = ensure_working_provider(
+        session_manager,
+        &session.id,
+        config.get_goose_provider().ok(),
+        config.get_goose_model().ok(),
+    )
+    .await?
+    {
         return Ok(msg);
     }
 
@@ -91,14 +99,19 @@ fn is_developer_platform_config(config: &ExtensionConfig) -> bool {
 async fn ensure_working_provider(
     session_manager: &SessionManager,
     session_id: &str,
+    provider_name: Option<String>,
+    model_name: Option<String>,
 ) -> anyhow::Result<Option<Message>> {
-    let config = Config::global();
     let mut log: Vec<String> = Vec::new();
 
-    let provider_name = config.get_goose_provider().ok();
-    let model_name = config.get_goose_model().ok();
-
     if let (Some(ref pname), Some(ref mname)) = (&provider_name, &model_name) {
+        // An agent has no model provider to test, so it would be replaced as broken.
+        if providers::get_from_registry(pname)
+            .await
+            .is_ok_and(|entry| entry.agent().is_some())
+        {
+            return Ok(None);
+        }
         log.push(format!("Checking {} / {} ...", pname, mname));
         match try_create_and_test(pname, mname).await {
             Ok(_) => {
@@ -234,16 +247,30 @@ async fn try_other_providers(
             Ok(e) => e,
             Err(_) => continue,
         };
-        let model_name = entry.metadata().default_model.clone();
+        let provider = match entry.create_with_default_model(vec![]).await {
+            Ok(p) => p,
+            Err(_) => continue,
+        };
+        let model_name = crate::config::configured_model_for_provider(Config::global(), &meta.name);
+        let model_name = match model_name {
+            Some(model) => model,
+            None => {
+                let toolshim = crate::model_config::global_toolshim();
+                let models = oi_kit_providers::base::with_catalog_fallback(
+                    provider.fetch_recommended_models(toolshim).await,
+                    || provider.fallback_chat_models(toolshim),
+                );
+                let Some(model) = models.ok().and_then(|models| models.into_iter().next()) else {
+                    continue;
+                };
+                model
+            }
+        };
         let model_config =
             match crate::model_config::model_config_from_user_config(&meta.name, &model_name) {
                 Ok(config) => config,
                 Err(_) => continue,
             };
-        let provider = match entry.create_with_default_model(vec![]).await {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
         log.push(format!("  Trying {} / {} ...", meta.name, model_name));
         match test_provider(provider.as_ref(), &model_config).await {
             Ok(()) => {
@@ -311,6 +338,26 @@ mod tests {
         .to_extension_data(&mut session.extension_data)
         .unwrap();
         assert!(require_developer_extension(&session).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_configured_agent_is_not_replaced_by_a_provider() {
+        // Without the check, what follows probes the providers of this machine and saves
+        // the first one that answers. That must not land in the developer's own config.
+        let _config = crate::config::paths::IsolatedPathRoot::new();
+        let data_dir = tempfile::tempdir().unwrap();
+        let session_manager = SessionManager::new(data_dir.path().to_path_buf());
+
+        let replacement = ensure_working_provider(
+            &session_manager,
+            "unused",
+            Some("claude-acp".to_string()),
+            Some("current".to_string()),
+        )
+        .await
+        .unwrap();
+
+        assert!(replacement.is_none());
     }
 
     #[test]

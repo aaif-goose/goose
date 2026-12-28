@@ -29,6 +29,7 @@ export function applyElicitationRequest(
           id: request.id,
           message: request.request.message,
           requested_schema: request.request.requestedSchema,
+          requester: request.requester,
         },
       },
     ],

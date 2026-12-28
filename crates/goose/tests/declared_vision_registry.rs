@@ -95,7 +95,7 @@ async fn persisted_vision_declarations_control_registry_requests() {
 }
 
 #[tokio::test]
-async fn catalog_provider_id_resolves_vision_for_renamed_provider() {
+async fn custom_provider_on_another_domain_gets_no_catalog_vision() {
     let root = tempfile::tempdir().unwrap();
     let root_path = root.path().to_str().unwrap();
     let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root_path))]);
@@ -104,7 +104,7 @@ async fn catalog_provider_id_resolves_vision_for_renamed_provider() {
     let model_name = "accounts/fireworks/models/deepseek-v4p1-flash";
 
     for (catalog_provider_id, configured, expected) in [
-        (Some("fireworks-ai"), None, true),
+        (Some("fireworks-ai"), None, false),
         (Some("fireworks-ai"), Some(false), false),
         (Some("fireworks-ai"), Some(true), true),
         (None, None, false),

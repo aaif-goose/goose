@@ -310,6 +310,7 @@ impl ServerHandler for McpFixtureServer {
 
 pub struct McpFixture {
     pub url: String,
+    sessions: Arc<LocalSessionManager>,
     /// Stateless 2026 HTTP builds a fresh server per request, so this counts
     /// requests served, which is the observable a caller can reason about.
     requests: Arc<AtomicUsize>,
@@ -355,9 +356,10 @@ impl McpFixture {
             }
         };
 
+        let sessions = Arc::new(LocalSessionManager::default());
         let service = StreamableHttpService::new(
             service_factory,
-            LocalSessionManager::default().into(),
+            sessions.clone(),
             StreamableHttpServerConfig::default(),
         );
         let mut router = axum::Router::new().nest_service("/mcp", service);
@@ -390,6 +392,7 @@ impl McpFixture {
 
         Self {
             url,
+            sessions,
             requests,
             handle,
         }
@@ -397,5 +400,9 @@ impl McpFixture {
 
     pub fn request_count(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
+    }
+
+    pub async fn active_session_count(&self) -> usize {
+        self.sessions.sessions.read().await.len()
     }
 }

@@ -149,6 +149,15 @@ const config: Config = {
       } satisfies Preset.Options,
     ],
   ],
+  themes: [
+    [
+      require.resolve("@easyops-cn/docusaurus-search-local"),
+      {
+        hashed: true,
+        indexBlog: false,
+      },
+    ],
+  ],
   plugins: [
     require.resolve("./plugins/custom-webpack.cjs"),
     [
@@ -481,7 +490,7 @@ const config: Config = {
           position: "left",
         },
         {
-          to: "/docs/oi-kit/",
+          href: "https://www.oi-kit.org/",
           label: "oi-kit",
           position: "left",
         },
@@ -523,7 +532,7 @@ const config: Config = {
             },
             {
               label: "oi-kit",
-              to: "/docs/oi-kit/",
+              href: "https://www.oi-kit.org/",
             },
           ],
         },

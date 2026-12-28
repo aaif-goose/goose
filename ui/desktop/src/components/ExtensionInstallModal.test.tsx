@@ -17,8 +17,9 @@ const mockElectron = {
   getConfig: vi.fn(),
   getAllowedExtensions: vi.fn(),
   logInfo: vi.fn(),
-  on: vi.fn(),
-  off: vi.fn(),
+  on: vi.fn<(channel: string, listener: (...args: unknown[]) => void) => () => void>(
+    () => () => {}
+  ),
 };
 
 (window as any).electron = mockElectron;

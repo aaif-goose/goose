@@ -230,10 +230,10 @@ export default function MessageList({
     const handleFindCommand = () => setShowAllMessages(true);
 
     window.addEventListener('keydown', handleKeyDown);
-    window.electron.on('find-command', handleFindCommand);
+    const unsubscribeFind = window.electron.on('find-command', handleFindCommand);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      window.electron.off('find-command', handleFindCommand);
+      unsubscribeFind();
     };
   }, [hasHiddenMessages]);
 

@@ -14,10 +14,12 @@ export function appendToWindowsPath(currentPath: string, dir: string): string {
 
 /**
  * Ensures Windows shims are available in %LOCALAPPDATA%\Goose\bin
- * This allows the bundled executables to be found via PATH regardless of where Goose is installed
+ * This allows the bundled executables to be found via PATH regardless of where Goose is installed.
+ * Unpackaged (dev) builds have no bundled shims, so they leave the folder and PATH alone.
  */
-export async function ensureWinShims(): Promise<void> {
+export async function ensureWinShims({ isPackaged }: { isPackaged: boolean }): Promise<void> {
   if (process.platform !== 'win32') return;
+  if (!isPackaged) return;
 
   const srcDir = path.join(process.resourcesPath, 'bin'); // existing dir
   const tgtDir = path.join(

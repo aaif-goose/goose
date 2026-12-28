@@ -1,6 +1,5 @@
 use crate::config::paths::Paths;
 use anyhow::{bail, Result};
-use rcgen::{CertificateParams, DnType, KeyPair, SanType};
 use std::path::Path;
 
 #[cfg(feature = "rustls-tls")]
@@ -14,7 +13,16 @@ pub struct TlsSetup {
     pub fingerprint: String,
 }
 
-fn generate_self_signed_cert() -> Result<(rcgen::Certificate, KeyPair)> {
+struct GeneratedCert {
+    cert_pem: Vec<u8>,
+    key_pem: Vec<u8>,
+    fingerprint: String,
+}
+
+#[cfg(feature = "rustls-tls")]
+fn generate_self_signed_cert() -> Result<GeneratedCert> {
+    use rcgen::{CertificateParams, DnType, KeyPair, SanType};
+
     let mut params = CertificateParams::default();
     params
         .distinguished_name
@@ -26,7 +34,59 @@ fn generate_self_signed_cert() -> Result<(rcgen::Certificate, KeyPair)> {
 
     let key_pair = KeyPair::generate()?;
     let cert = params.self_signed(&key_pair)?;
-    Ok((cert, key_pair))
+    Ok(GeneratedCert {
+        cert_pem: cert.pem().into_bytes(),
+        key_pem: key_pair.serialize_pem().into_bytes(),
+        fingerprint: sha256_fingerprint(cert.der()),
+    })
+}
+
+#[cfg(feature = "native-tls")]
+fn generate_self_signed_cert() -> Result<GeneratedCert> {
+    use openssl::{
+        asn1::Asn1Time,
+        bn::{BigNum, MsbOption},
+        hash::MessageDigest,
+        nid::Nid,
+        pkey::Id,
+        pkey_ctx::PkeyCtx,
+        x509::{extension::SubjectAlternativeName, X509NameBuilder, X509},
+    };
+
+    // Match rcgen's validity window for cached localhost certificates.
+    const NOT_BEFORE_1975: &str = "750101000000Z";
+    const NOT_AFTER_4096: &str = "40960101000000Z";
+
+    let mut keygen = PkeyCtx::new_id(Id::EC)?;
+    keygen.keygen_init()?;
+    keygen.set_ec_paramgen_curve_nid(Nid::X9_62_PRIME256V1)?;
+    let key = keygen.keygen()?;
+    let mut name = X509NameBuilder::new()?;
+    name.append_entry_by_nid(Nid::COMMONNAME, "goosed localhost")?;
+    let name = name.build();
+    let mut serial = BigNum::new()?;
+    serial.rand(159, MsbOption::ONE, false)?;
+
+    let mut cert = X509::builder()?;
+    cert.set_version(2)?;
+    cert.set_serial_number(serial.to_asn1_integer()?.as_ref())?;
+    cert.set_subject_name(&name)?;
+    cert.set_issuer_name(&name)?;
+    cert.set_pubkey(&key)?;
+    cert.set_not_before(Asn1Time::from_str_x509(NOT_BEFORE_1975)?.as_ref())?;
+    cert.set_not_after(Asn1Time::from_str_x509(NOT_AFTER_4096)?.as_ref())?;
+    let names = SubjectAlternativeName::new()
+        .ip("127.0.0.1")
+        .dns("localhost")
+        .build(&cert.x509v3_context(None, None))?;
+    cert.append_extension(names)?;
+    cert.sign(&key, MessageDigest::sha256())?;
+    let cert = cert.build();
+    Ok(GeneratedCert {
+        cert_pem: cert.to_pem()?,
+        key_pem: key.private_key_to_pem_pkcs8()?,
+        fingerprint: sha256_fingerprint(&cert.to_der()?),
+    })
 }
 
 fn sha256_fingerprint(der: &[u8]) -> String {
@@ -133,13 +193,13 @@ async fn load_cached_tls() -> Option<TlsSetup> {
     })
 }
 
-fn try_save_tls_to_cache(cert_pem: &str, key_pem: &str) {
+fn try_save_tls_to_cache(cert_pem: &[u8], key_pem: &[u8]) {
     let dir = tls_cache_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
     let _ = std::fs::write(dir.join("server.pem"), cert_pem);
-    write_private_key(&dir.join("server.key"), key_pem.as_bytes());
+    write_private_key(&dir.join("server.key"), key_pem);
 }
 
 pub async fn self_signed_config() -> Result<TlsSetup> {
@@ -151,26 +211,19 @@ pub async fn self_signed_config() -> Result<TlsSetup> {
         return Ok(cached);
     }
 
-    let (cert, key_pair) = generate_self_signed_cert()?;
-
-    let fingerprint = sha256_fingerprint(cert.der());
+    let GeneratedCert {
+        cert_pem,
+        key_pem,
+        fingerprint,
+    } = generate_self_signed_cert()?;
     println!("GOOSED_CERT_FINGERPRINT={fingerprint}");
-
-    let cert_pem = cert.pem();
-    let key_pem = key_pair.serialize_pem();
-
     try_save_tls_to_cache(&cert_pem, &key_pem);
 
     #[cfg(feature = "rustls-tls")]
-    let config = axum_server::tls_rustls::RustlsConfig::from_pem(
-        cert_pem.into_bytes(),
-        key_pem.into_bytes(),
-    )
-    .await?;
+    let config = axum_server::tls_rustls::RustlsConfig::from_pem(cert_pem, key_pem).await?;
 
     #[cfg(feature = "native-tls")]
-    let config =
-        axum_server::tls_openssl::OpenSSLConfig::from_pem(cert_pem.as_bytes(), key_pem.as_bytes())?;
+    let config = axum_server::tls_openssl::OpenSSLConfig::from_pem(&cert_pem, &key_pem)?;
 
     Ok(TlsSetup {
         config,

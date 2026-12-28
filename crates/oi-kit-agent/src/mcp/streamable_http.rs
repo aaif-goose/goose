@@ -421,6 +421,11 @@ impl OAuthStepUpClient {
 
 #[async_trait::async_trait]
 impl McpClientTrait for OAuthStepUpClient {
+    #[cfg(feature = "mcp-connection-test")]
+    async fn shutdown(&self) {
+        self.inner.read().await.shutdown().await;
+    }
+
     async fn list_tools(
         &self,
         session_id: &str,

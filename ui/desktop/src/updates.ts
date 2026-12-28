@@ -1,4 +1,4 @@
-export const UPDATES_ENABLED = true;
+export const UPDATES_ENABLED = !['1', 'true'].includes(process.env.GOOSE_DISABLE_UPDATES ?? '');
 export const COST_TRACKING_ENABLED = true;
 export const ANNOUNCEMENTS_ENABLED = false;
 export const CONFIGURATION_ENABLED = true;

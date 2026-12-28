@@ -8,11 +8,10 @@ use super::openai_compatible::OpenAiCompatibleProvider;
 use futures::future::BoxFuture;
 
 const AZURE_PROVIDER_NAME: &str = "azure_openai";
-pub const AZURE_DEFAULT_MODEL: &str = "gpt-4o";
+const AZURE_CATALOG_PROVIDER_ID: &str = "azure";
 pub const AZURE_DOC_URL: &str =
     "https://learn.microsoft.com/en-us/azure/ai-services/openai/concepts/models";
 const AZURE_DEFAULT_API_VERSION: &str = "2024-10-21";
-pub const AZURE_OPENAI_KNOWN_MODELS: &[&str] = &["gpt-4o", "gpt-4o-mini", "gpt-4"];
 
 /// New-style Azure AI endpoints use `/v1/` paths and reject the `api-version` query param.
 fn is_v1_endpoint(endpoint: &str) -> bool {
@@ -55,8 +54,6 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
             AZURE_PROVIDER_NAME,
             "Azure OpenAI",
             "Models through Azure OpenAI Service (supports API key, Entra ID bearer token, and Azure credential chain)",
-            "gpt-4o",
-            AZURE_OPENAI_KNOWN_MODELS.to_vec(),
             AZURE_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_OPENAI_ENDPOINT", true, false, None, true),
@@ -66,6 +63,7 @@ impl oi_kit_providers::base::ProviderDescriptor for AzureProvider {
                 ConfigKey::new("AZURE_OPENAI_AD_TOKEN", false, true, Some(""), true),
             ],
         )
+        .with_catalog_provider_id(AZURE_CATALOG_PROVIDER_ID)
         .with_setup(
             crate::providers::catalog::ProviderSetupMetadata::new(
                 crate::providers::catalog::ProviderSetupCategory::Model,
@@ -131,7 +129,8 @@ impl ProviderDef for AzureProvider {
                 AZURE_PROVIDER_NAME.to_string(),
                 api_client,
                 format!("deployments/{}/", deployment_name),
-            ))
+            )
+            .with_catalog_provider_id(AZURE_CATALOG_PROVIDER_ID))
         })
     }
 }

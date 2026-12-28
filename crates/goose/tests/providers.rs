@@ -1,7 +1,6 @@
 use anyhow::Result;
 use dotenvy::dotenv;
 use futures::StreamExt;
-use goose::acp::ACP_CURRENT_MODEL;
 use goose::agents::extension_manager::CallRequest;
 use goose::agents::{
     AgentEvent, GoosePlatform, PromptManager, SessionConfig, StateMachineServices,
@@ -10,28 +9,14 @@ use goose::agents::{
 use goose::config::{ExtensionConfig, GooseMode, PermissionManager};
 use goose::conversation::message::{ActionRequiredData, Message, MessageContent};
 use goose::permission::Permission;
-use goose::providers::anthropic::ANTHROPIC_DEFAULT_MODEL;
-use goose::providers::azure::AZURE_DEFAULT_MODEL;
 use goose::providers::base::Provider;
-#[cfg(feature = "aws-providers")]
-use goose::providers::bedrock::BEDROCK_DEFAULT_MODEL;
 use goose::providers::claude_code::CLAUDE_CODE_DEFAULT_MODEL;
-use goose::providers::codex::CODEX_DEFAULT_MODEL;
 use goose::providers::create;
-use goose::providers::google::GOOGLE_DEFAULT_MODEL;
-use goose::providers::litellm::LITELLM_DEFAULT_MODEL;
-use goose::providers::openai::OPEN_AI_DEFAULT_MODEL;
-#[cfg(feature = "aws-providers")]
-use goose::providers::sagemaker_tgi::SAGEMAKER_TGI_DEFAULT_MODEL;
-use goose::providers::snowflake::SNOWFLAKE_DEFAULT_MODEL;
-use goose::providers::xai::XAI_DEFAULT_MODEL;
 use goose::session::{SessionManager, SessionType};
 use goose_test_support::{
     EnforceSessionId, ExpectedSessionId, IgnoreSessionId, McpFixture, FAKE_CODE,
 };
-use oi_kit_providers::databricks::DATABRICKS_DEFAULT_MODEL;
 use oi_kit_providers::errors::ProviderError;
-use oi_kit_providers::thinking::ThinkingEffortSupport;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -125,9 +110,7 @@ struct ProviderTestConfig {
     test_permissions: bool,
     test_smart_approve: bool,
     test_mode_update: bool,
-    test_mcp_tools: bool,
     test_context_length_exceeded: bool,
-    test_thinking_effort: bool,
     expect_context_length_exceeded: bool,
     context_length_exceeded: usize,
 }
@@ -150,9 +133,7 @@ impl ProviderTestConfig {
             test_permissions: true,
             test_smart_approve: true,
             test_mode_update: true,
-            test_mcp_tools: true,
             test_context_length_exceeded: true,
-            test_thinking_effort: false,
             expect_context_length_exceeded: true,
             context_length_exceeded: 600_000,
         }
@@ -175,16 +156,6 @@ impl ProviderTestConfig {
 
     fn test_smart_approve(mut self, v: bool) -> Self {
         self.test_smart_approve = v;
-        self
-    }
-
-    fn test_mcp_tools(mut self, v: bool) -> Self {
-        self.test_mcp_tools = v;
-        self
-    }
-
-    fn test_thinking_effort(mut self, v: bool) -> Self {
-        self.test_thinking_effort = v;
         self
     }
 
@@ -505,53 +476,6 @@ impl ProviderFixture {
         Ok(())
     }
 
-    async fn test_thinking_effort(&self) -> Result<()> {
-        let ThinkingEffortSupport::Options(capability) = self.provider.thinking_effort_support()
-        else {
-            anyhow::bail!("{} should mirror the agent's effort option", self.name);
-        };
-        assert!(!capability.values.is_empty());
-        let target = capability.values.last().unwrap().value.clone();
-        println!(
-            "=== {}::thinking_effort ({} -> {}) === {:?}",
-            self.name,
-            capability.current.as_deref().unwrap_or("unset"),
-            target,
-            capability.values
-        );
-
-        assert!(
-            self.provider
-                .set_thinking_effort(&self.session_id, &target)
-                .await?
-        );
-
-        let effort_config = self
-            .model_config
-            .clone()
-            .with_merged_request_params(HashMap::from([(
-                "thinking_effort".to_string(),
-                serde_json::json!(target),
-            )]));
-        let message = Message::user().with_text("Just say hello!");
-        let (response, _) = goose::session_context::with_session_id(
-            Some(self.session_id.clone()),
-            self.provider.complete(
-                &effort_config,
-                "You are a helpful assistant.",
-                &[message],
-                &[],
-            ),
-        )
-        .await?;
-
-        assert!(response
-            .content
-            .iter()
-            .any(|c| matches!(c, MessageContent::Text(_))));
-        Ok(())
-    }
-
     async fn test_model_listing(&self) -> Result<()> {
         let models = self.provider.fetch_supported_models().await?;
 
@@ -561,11 +485,9 @@ impl ProviderFixture {
 
         assert!(!models.is_empty());
         let resolved = &self.model_config.model_name;
-        if resolved != ACP_CURRENT_MODEL {
-            assert!(models
-                .iter()
-                .any(|m| m == resolved || m.contains(resolved) || resolved.contains(m)));
-        }
+        assert!(models
+            .iter()
+            .any(|m| m == resolved || m.contains(resolved) || resolved.contains(m)));
         if let Some(alt) = &self.model_switch_name {
             assert!(models
                 .iter()
@@ -719,13 +641,11 @@ async fn test_provider(config: ProviderTestConfig) -> Result<()> {
             .await?
             .test_basic_response()
             .await?;
-        if config.test_mcp_tools {
-            run_test(GooseMode::Auto).await?.test_tool_usage().await?;
-            run_test(GooseMode::Auto)
-                .await?
-                .test_image_content_support()
-                .await?;
-        }
+        run_test(GooseMode::Auto).await?.test_tool_usage().await?;
+        run_test(GooseMode::Auto)
+            .await?
+            .test_image_content_support()
+            .await?;
         if config.model_switch_name.is_some() {
             run_test(GooseMode::Auto).await?.test_model_switch().await?;
         }
@@ -733,12 +653,6 @@ async fn test_provider(config: ProviderTestConfig) -> Result<()> {
             run_test(GooseMode::Auto)
                 .await?
                 .test_context_length_exceeded_error()
-                .await?;
-        }
-        if config.test_thinking_effort {
-            run_test(GooseMode::Auto)
-                .await?
-                .test_thinking_effort()
                 .await?;
         }
         if config.test_permissions {
@@ -783,7 +697,7 @@ async fn test_provider(config: ProviderTestConfig) -> Result<()> {
 
 #[tokio::test]
 async fn test_openai_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider("openai", OPEN_AI_DEFAULT_MODEL, &["OPENAI_API_KEY"])
+    ProviderTestConfig::with_llm_provider("openai", "gpt-6.1-sol", &["OPENAI_API_KEY"])
         .run()
         .await
 }
@@ -792,7 +706,7 @@ async fn test_openai_provider() -> Result<()> {
 async fn test_azure_provider() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "Azure",
-        AZURE_DEFAULT_MODEL,
+        "gpt-4o",
         &[
             "AZURE_OPENAI_API_KEY",
             "AZURE_OPENAI_ENDPOINT",
@@ -808,7 +722,7 @@ async fn test_azure_provider() -> Result<()> {
 async fn test_bedrock_provider_long_term_credentials() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "aws_bedrock",
-        BEDROCK_DEFAULT_MODEL,
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
         &["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
     )
     .run()
@@ -818,10 +732,14 @@ async fn test_bedrock_provider_long_term_credentials() -> Result<()> {
 #[cfg(feature = "aws-providers")]
 #[tokio::test]
 async fn test_bedrock_provider_aws_profile_credentials() -> Result<()> {
-    ProviderTestConfig::with_llm_provider("aws_bedrock", BEDROCK_DEFAULT_MODEL, &["AWS_PROFILE"])
-        .clear_env(&["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
-        .run()
-        .await
+    ProviderTestConfig::with_llm_provider(
+        "aws_bedrock",
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        &["AWS_PROFILE"],
+    )
+    .clear_env(&["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"])
+    .run()
+    .await
 }
 
 #[cfg(feature = "aws-providers")]
@@ -829,7 +747,7 @@ async fn test_bedrock_provider_aws_profile_credentials() -> Result<()> {
 async fn test_bedrock_provider_bearer_token() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "aws_bedrock",
-        BEDROCK_DEFAULT_MODEL,
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
         &["AWS_BEARER_TOKEN_BEDROCK", "AWS_REGION"],
     )
     .clear_env(&["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE"])
@@ -841,7 +759,7 @@ async fn test_bedrock_provider_bearer_token() -> Result<()> {
 async fn test_databricks_provider() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "Databricks",
-        DATABRICKS_DEFAULT_MODEL,
+        "databricks-claude-sonnet-4",
         &["DATABRICKS_HOST", "DATABRICKS_TOKEN"],
     )
     .run()
@@ -862,30 +780,22 @@ async fn test_ollama_provider() -> Result<()> {
 
 #[tokio::test]
 async fn test_anthropic_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider(
-        "Anthropic",
-        ANTHROPIC_DEFAULT_MODEL,
-        &["ANTHROPIC_API_KEY"],
-    )
-    .run()
-    .await
+    ProviderTestConfig::with_llm_provider("Anthropic", "claude-sonnet-5-5", &["ANTHROPIC_API_KEY"])
+        .run()
+        .await
 }
 
 #[tokio::test]
 async fn test_openrouter_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider(
-        "OpenRouter",
-        OPEN_AI_DEFAULT_MODEL,
-        &["OPENROUTER_API_KEY"],
-    )
-    .expect_context_length_exceeded(false)
-    .run()
-    .await
+    ProviderTestConfig::with_llm_provider("OpenRouter", "gpt-6.1-sol", &["OPENROUTER_API_KEY"])
+        .expect_context_length_exceeded(false)
+        .run()
+        .await
 }
 
 #[tokio::test]
 async fn test_google_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider("Google", GOOGLE_DEFAULT_MODEL, &["GOOGLE_API_KEY"])
+    ProviderTestConfig::with_llm_provider("Google", "gemini-2.5-pro", &["GOOGLE_API_KEY"])
         .context_length_exceeded(2_600_000)
         .run()
         .await
@@ -895,7 +805,7 @@ async fn test_google_provider() -> Result<()> {
 async fn test_snowflake_provider() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "Snowflake",
-        SNOWFLAKE_DEFAULT_MODEL,
+        "claude-sonnet-4-5",
         &["SNOWFLAKE_HOST", "SNOWFLAKE_TOKEN"],
     )
     .run()
@@ -907,7 +817,7 @@ async fn test_snowflake_provider() -> Result<()> {
 async fn test_sagemaker_tgi_provider() -> Result<()> {
     ProviderTestConfig::with_llm_provider(
         "SageMakerTgi",
-        SAGEMAKER_TGI_DEFAULT_MODEL,
+        "sagemaker-tgi-endpoint",
         &["SAGEMAKER_ENDPOINT_NAME"],
     )
     .run()
@@ -916,14 +826,14 @@ async fn test_sagemaker_tgi_provider() -> Result<()> {
 
 #[tokio::test]
 async fn test_litellm_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider("LiteLLM", LITELLM_DEFAULT_MODEL, &["LITELLM_HOST"])
+    ProviderTestConfig::with_llm_provider("LiteLLM", "gpt-4o-mini", &["LITELLM_HOST"])
         .run()
         .await
 }
 
 #[tokio::test]
 async fn test_xai_provider() -> Result<()> {
-    ProviderTestConfig::with_llm_provider("Xai", XAI_DEFAULT_MODEL, &["XAI_API_KEY"])
+    ProviderTestConfig::with_llm_provider("Xai", "grok-4.5", &["XAI_API_KEY"])
         .run()
         .await
 }
@@ -938,30 +848,8 @@ async fn test_claude_code_provider() -> Result<()> {
 
 #[tokio::test]
 async fn test_codex_provider() -> Result<()> {
-    ProviderTestConfig::with_agentic_provider("codex", CODEX_DEFAULT_MODEL, "codex")
+    ProviderTestConfig::with_agentic_provider("codex", "gpt-5.2-codex", "codex")
         .test_permissions(false)
-        .run()
-        .await
-}
-
-// Requires: npm install -g @agentclientprotocol/claude-agent-acp
-#[tokio::test]
-async fn test_claude_acp_provider() -> Result<()> {
-    ProviderTestConfig::with_agentic_provider("claude-acp", ACP_CURRENT_MODEL, "claude-agent-acp")
-        .model_switch_name("sonnet")
-        .test_thinking_effort(true)
-        .run()
-        .await
-}
-
-// Requires: npm install -g @github/copilot
-#[tokio::test]
-async fn test_copilot_acp_provider() -> Result<()> {
-    ProviderTestConfig::with_agentic_provider("copilot-acp", ACP_CURRENT_MODEL, "copilot")
-        .model_switch_name("gpt-4.1")
-        // Copilot ignores mcpServers passed via session/new
-        // https://github.com/github/copilot-cli/issues/1040
-        .test_mcp_tools(false)
         .run()
         .await
 }

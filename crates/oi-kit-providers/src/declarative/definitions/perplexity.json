@@ -1,18 +1,15 @@
 {
   "name": "perplexity",
   "engine": "openai",
+  "openai_compat": { "map_responses_effort": true },
   "display_name": "Perplexity",
-  "description": "Chat models with built-in real-time web search grounding",
+  "description": "Frontier models via the Perplexity Agent API",
   "api_key_env": "PERPLEXITY_API_KEY",
   "base_url": "https://api.perplexity.ai",
-  "models": [
-    { "name": "sonar", "context_limit": 128000 },
-    { "name": "sonar-pro", "context_limit": 128000 },
-    { "name": "sonar-reasoning", "context_limit": 128000 },
-    { "name": "sonar-reasoning-pro", "context_limit": 128000 }
-  ],
+  "base_path": "v1/responses",
+  "catalog_provider_id": "perplexity-agent",
   "supports_streaming": true,
-  "model_doc_link": "https://docs.perplexity.ai/docs/getting-started",
+  "model_doc_link": "https://docs.perplexity.ai/docs/agent-api/models",
   "setup_steps": [
     "Go to https://www.perplexity.ai/account/api/keys",
     "Create or copy an existing API key",

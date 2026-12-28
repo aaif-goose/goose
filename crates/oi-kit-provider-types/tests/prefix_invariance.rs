@@ -16,7 +16,7 @@ use oi_kit_provider_types::formats::anthropic::{self, AnthropicFormatOptions};
 use oi_kit_provider_types::formats::{databricks, openai, openai_responses};
 use oi_kit_provider_types::images::ImageFormat;
 use oi_kit_provider_types::model::ModelConfig;
-use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorData, Tool};
 use rmcp::object;
 use serde_json::{json, Value};
 
@@ -325,6 +325,73 @@ fn openai_chat_requests_are_append_only() {
             strict_violations(prev, next),
         );
     }
+}
+
+#[test]
+fn failed_tool_result_stays_sanitized_in_the_same_request_prefix_after_reload() {
+    let [call, _] = tool_exchange("call_1", "missing.rs");
+    let data = json!({
+        "details": [{"pa\u{E0041}th": "miss\u{E0042}ing.rs", "retry": false}]
+    });
+    let error =
+        ErrorData::resource_not_found("Tool 'read\u{E0043}_file' not found", Some(data.clone()));
+    let error_text = ErrorData::resource_not_found(
+        "Tool 'read_file' not found",
+        Some(json!({"details": [{"path": "missing.rs", "retry": false}]})),
+    )
+    .to_string();
+    let messages = [
+        Message::user().with_text("Read missing.rs"),
+        call,
+        Message::user().with_tool_response("call_1", Err(error)),
+        Message::assistant().with_text("I couldn't read the file."),
+    ];
+    let stored = serde_json::to_vec(&messages).unwrap();
+    let mut reopened: Vec<Message> = serde_json::from_slice(&stored).unwrap();
+    let restored_error = reopened[2].content[0]
+        .as_tool_response()
+        .unwrap()
+        .tool_result
+        .as_ref()
+        .unwrap_err();
+    assert_eq!(restored_error.data.as_ref(), Some(&data));
+    reopened.push(Message::user().with_text("Try another way."));
+
+    let original = openai_chat_messages("gpt-4.1-mini", &messages);
+    let follow_up = openai_chat_messages("gpt-4.1-mini", &reopened);
+    let openai_error = format!("The tool call returned the following error:\n{error_text}");
+    for request in [&original, &follow_up] {
+        let result = request
+            .iter()
+            .find(|message| message["role"] == "tool")
+            .unwrap();
+        assert_eq!(result["content"], openai_error);
+    }
+    assert!(follow_up.len() > original.len());
+    assert_clean(
+        "reopened OpenAI session",
+        strict_violations(&original, &follow_up),
+    );
+
+    let original = anthropic_request(&messages);
+    let follow_up = anthropic_request(&reopened);
+    let anthropic_error = format!("Error: {error_text}");
+    for request in [&original, &follow_up] {
+        let result = request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|message| message["content"].as_array())
+            .flatten()
+            .find(|block| block["type"] == "tool_result")
+            .unwrap();
+        assert_eq!(result["content"], anthropic_error);
+        assert_eq!(result["is_error"], true);
+    }
+    assert_clean(
+        "reopened Anthropic session",
+        explicit_violations(&original, &follow_up),
+    );
 }
 
 #[test]

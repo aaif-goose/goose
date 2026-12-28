@@ -26,6 +26,7 @@ pub enum InputResult {
     Model(ModelCommandOptions),
     Clear,
     New,
+    Rename(String),
     Compact,
     ToggleFullToolOutput,
     Edit(Option<String>),
@@ -231,6 +232,7 @@ fn handle_slash_command(input: &str) -> Option<InputResult> {
     const CMD_MODEL_WITH_SPACE: &str = "/model ";
     const CMD_CLEAR: &str = "/clear";
     const CMD_NEW: &str = "/new";
+    const CMD_RENAME: &str = "/rename";
     const CMD_COMPACT: &str = "/compact";
     const CMD_SUMMARIZE_DEPRECATED: &str = "/summarize";
     const CMD_EDIT: &str = "/edit";
@@ -323,6 +325,15 @@ fn handle_slash_command(input: &str) -> Option<InputResult> {
         }
         s if s == CMD_CLEAR => Some(InputResult::Clear),
         s if s == CMD_NEW => Some(InputResult::New),
+        s if s == CMD_RENAME || s.starts_with(&format!("{CMD_RENAME} ")) => {
+            let name = s.get(CMD_RENAME.len()..).unwrap_or("").trim();
+            if name.is_empty() {
+                println!("Usage: /rename <name>");
+                Some(InputResult::Retry)
+            } else {
+                Some(InputResult::Rename(name.to_string()))
+            }
+        }
         s if s == CMD_COMPACT => Some(InputResult::Compact),
         // Match "/skills" exactly or "/skills " with args - avoids matching e.g. "/skillsextra"
         s if s == CMD_SKILLS || s.starts_with(&format!("{CMD_SKILLS} ")) => {
@@ -439,6 +450,7 @@ fn help_text() -> String {
 /? or /help - Display this help message
 /clear - Clears the current chat history
 /new - Start a fresh session in this process, keeping the current provider, model and extensions
+/rename <name> - Rename the current session
 
 Navigation:
 Enter - Send message
@@ -621,6 +633,23 @@ mod tests {
             handle_slash_command("/new"),
             Some(InputResult::New)
         ));
+    }
+
+    #[test]
+    fn test_handle_slash_command_rename() {
+        assert!(matches!(
+            handle_slash_command("/rename  My work "),
+            Some(InputResult::Rename(name)) if name == "My work"
+        ));
+        assert!(matches!(
+            handle_slash_command("/rename"),
+            Some(InputResult::Retry)
+        ));
+        assert!(matches!(
+            handle_slash_command("/rename   "),
+            Some(InputResult::Retry)
+        ));
+        assert!(handle_slash_command("/renamex").is_none());
     }
 
     #[test]

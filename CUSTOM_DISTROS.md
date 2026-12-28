@@ -278,6 +278,7 @@ You are an AI assistant called [YourName], created by [YourCompany].
    - Set build/release environment variables consistently:
      - `GITHUB_OWNER` and `GITHUB_REPO` for publisher + updater repository lookup
      - `GOOSE_BUNDLE_NAME` for bundle/debug scripts and updater asset naming (defaults to `Goose`)
+     - `GOOSE_DISABLE_UPDATES=true` if you deliver updates yourself: the desktop app then never checks for or downloads goose updates, and Settings has no Updates section. It is read when the app is built, not when it runs
 
 Example:
 

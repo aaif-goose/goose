@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  acpDeleteProviderConfig,
   acpEnableProvider,
   acpRefreshProviderDetails,
   acpSaveProviderConfig,
@@ -36,13 +37,13 @@ const oauthProvider: ProviderDetails = {
   visible_in_setup: true,
   deprecated: false,
   provider_type: 'Builtin',
+  featured: false,
   uses_acp: false,
   metadata: {
     name: 'github_copilot',
     display_name: 'GitHub Copilot',
     description: 'GitHub Copilot models',
-    default_model: 'current',
-    known_models: [],
+    configured_model: 'current',
     model_doc_link: '',
     config_keys: [
       {
@@ -69,7 +70,7 @@ describe('ProviderConfigurationModal', () => {
         ...oauthProvider.metadata,
         name: 'zai_coding_plan',
         display_name: 'Z.AI Coding Plan',
-        default_model: 'glm-5.3',
+        suggested_model: 'glm-5.3',
         config_keys: [
           { name: 'ZAI_CODING_PLAN_API_KEY', required: true, secret: true, oauth_flow: false },
         ],
@@ -107,6 +108,38 @@ describe('ProviderConfigurationModal', () => {
     expect(screen.getByRole('button', { name: 'Remove Configuration' })).toBeInTheDocument();
   });
 
+  it('removes a catalog provider that is set up but can no longer be used', async () => {
+    const user = userEvent.setup();
+    const withdrawn: ProviderDetails = {
+      ...oauthProvider,
+      name: 'catalog_acme',
+      is_configured: false,
+      provider_type: 'Catalog',
+      metadata: {
+        ...oauthProvider.metadata,
+        name: 'catalog_acme',
+        display_name: 'Acme AI',
+        description: 'Acme AI is no longer in the models.dev catalog',
+        config_keys: [
+          { name: 'CATALOG_ACME_API_KEY', required: true, secret: true, oauth_flow: false },
+        ],
+      },
+    };
+    const view = render(<ProviderConfigurationModal provider={withdrawn} onClose={vi.fn()} />, {
+      wrapper: IntlTestWrapper,
+    });
+    expect(screen.queryByRole('button', { name: 'Delete Provider' })).not.toBeInTheDocument();
+    view.unmount();
+
+    render(<ProviderConfigurationModal provider={withdrawn} removable onClose={vi.fn()} />, {
+      wrapper: IntlTestWrapper,
+    });
+    expect(screen.getByText('Acme AI is no longer in the models.dev catalog')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete Provider' }));
+    await user.click(await screen.findByRole('button', { name: 'Confirm Delete' }));
+    expect(acpDeleteProviderConfig).toHaveBeenCalledWith('catalog_acme');
+  });
+
   it('invalidates ACP readiness while checking again', async () => {
     const user = userEvent.setup();
     const acpProvider: ProviderDetails = {
@@ -121,8 +154,7 @@ describe('ProviderConfigurationModal', () => {
       },
     };
     let finishSecondCheck:
-      | ((value: Awaited<ReturnType<typeof acpRefreshProviderDetails>>) => void)
-      | undefined;
+      ((value: Awaited<ReturnType<typeof acpRefreshProviderDetails>>) => void) | undefined;
     vi.mocked(acpRefreshProviderDetails)
       .mockResolvedValueOnce({
         provider: acpProvider,
@@ -184,10 +216,7 @@ describe('ProviderConfigurationModal', () => {
     const configuredProvider = {
       ...acpProvider,
       is_configured: true,
-      metadata: {
-        ...acpProvider.metadata,
-        known_models: [{ name: 'gpt-5', context_limit: 0 }],
-      },
+      models: [{ id: 'gpt-5', name: 'GPT-5', recommended: false }],
     };
     let finishEnable: ((provider: ProviderDetails) => void) | undefined;
     vi.mocked(acpEnableProvider).mockImplementation(
@@ -216,9 +245,7 @@ describe('ProviderConfigurationModal', () => {
         expect.objectContaining({
           name: 'codex-acp',
           is_configured: true,
-          metadata: expect.objectContaining({
-            known_models: [{ name: 'gpt-5', context_limit: 0 }],
-          }),
+          models: [{ id: 'gpt-5', name: 'GPT-5', recommended: false }],
         })
       )
     );

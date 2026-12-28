@@ -20,28 +20,12 @@ use crate::openai::{OpenAiProvider, OpenAiProviderBuilder};
 use crate::openai_compatible::{handle_response_openai_compat, OpenAiCompatibleProvider};
 
 pub const AZURE_FOUNDRY_PROVIDER_NAME: &str = "azure_foundry";
-pub const AZURE_FOUNDRY_DEFAULT_MODEL: &str = "Phi-4";
+const AZURE_FOUNDRY_CATALOG_PROVIDER_ID: &str = "azure";
 pub const AZURE_FOUNDRY_DOC_URL: &str =
     "https://learn.microsoft.com/azure/ai-foundry/foundry-models/how-to/inference";
 
 const DEPLOYMENT_METADATA_TIMEOUT_SECS: u64 = 5;
 const DEPLOYMENT_METADATA_TTL_SECS: u64 = 60;
-
-pub const AZURE_FOUNDRY_KNOWN_MODELS: &[&str] = &[
-    "Phi-4",
-    "Phi-4-mini",
-    "Meta-Llama-3.3-70B-Instruct",
-    "Mistral-large-2411",
-    "Cohere-command-r-plus-08-2024",
-    "AI21-Jamba-1.5-Large",
-    "DeepSeek-V3",
-    "glm-4.7",
-    "Kimi-K2-Instruct",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6",
-    "gpt-5",
-    "o3",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointKind {
@@ -168,8 +152,6 @@ impl ProviderDescriptor for AzureFoundryProvider {
             AZURE_FOUNDRY_PROVIDER_NAME,
             "Azure AI Foundry",
             "OpenAI, Anthropic, and partner models deployed through Azure AI Foundry",
-            AZURE_FOUNDRY_DEFAULT_MODEL,
-            AZURE_FOUNDRY_KNOWN_MODELS.to_vec(),
             AZURE_FOUNDRY_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_FOUNDRY_ENDPOINT", true, false, None, true),
@@ -179,6 +161,7 @@ impl ProviderDescriptor for AzureFoundryProvider {
                 ConfigKey::new("AZURE_FOUNDRY_API_VERSION", false, false, None, false),
             ],
         )
+        .with_catalog_provider_id(AZURE_FOUNDRY_CATALOG_PROVIDER_ID)
     }
 }
 
@@ -385,26 +368,29 @@ fn with_api_version(link: &str, api_version: Option<&str>) -> String {
 }
 
 fn model_info_for_deployment(deployment_name: &str, model_name: &str) -> ModelInfo {
-    let canonical = crate::canonical::maybe_get_canonical_model("azure_foundry", model_name)
-        .or_else(|| {
-            crate::canonical::maybe_get_canonical_model(
-                "azure_foundry",
-                &model_name.to_ascii_lowercase(),
-            )
-        })
-        .or_else(|| {
-            let (base_model, effort) = extract_reasoning_effort(model_name);
-            effort.and_then(|_| {
-                crate::canonical::maybe_get_canonical_model("azure_foundry", &base_model).or_else(
-                    || {
-                        crate::canonical::maybe_get_canonical_model(
-                            "azure_foundry",
-                            &base_model.to_ascii_lowercase(),
-                        )
-                    },
+    let canonical =
+        crate::canonical::maybe_get_canonical_model(AZURE_FOUNDRY_CATALOG_PROVIDER_ID, model_name)
+            .or_else(|| {
+                crate::canonical::maybe_get_canonical_model(
+                    AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                    &model_name.to_ascii_lowercase(),
                 )
             })
-        });
+            .or_else(|| {
+                let (base_model, effort) = extract_reasoning_effort(model_name);
+                effort.and_then(|_| {
+                    crate::canonical::maybe_get_canonical_model(
+                        AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                        &base_model,
+                    )
+                    .or_else(|| {
+                        crate::canonical::maybe_get_canonical_model(
+                            AZURE_FOUNDRY_CATALOG_PROVIDER_ID,
+                            &base_model.to_ascii_lowercase(),
+                        )
+                    })
+                })
+            });
     ModelInfo {
         name: deployment_name.to_string(),
         resolved_model: Some(model_name.to_string()),
@@ -463,6 +449,10 @@ impl Provider for AzureFoundryProvider {
         AZURE_FOUNDRY_PROVIDER_NAME
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        AZURE_FOUNDRY_CATALOG_PROVIDER_ID
+    }
+
     fn skip_canonical_filtering(&self) -> bool {
         true
     }
@@ -479,10 +469,9 @@ impl Provider for AzureFoundryProvider {
             return Ok(vec![model.clone()]);
         }
         if !is_project_endpoint(&self.endpoint) {
-            return Ok(AZURE_FOUNDRY_KNOWN_MODELS
-                .iter()
-                .map(ToString::to_string)
-                .collect());
+            return Ok(crate::canonical::catalog_model_names(
+                self.catalog_provider_id(),
+            ));
         }
         let (models, deployments) = self.fetch_deployments().await?;
         *self
@@ -501,10 +490,12 @@ impl Provider for AzureFoundryProvider {
             return Ok(vec![model_info_for_deployment(model, model)]);
         }
         if !is_project_endpoint(&self.endpoint) {
-            return Ok(AZURE_FOUNDRY_KNOWN_MODELS
-                .iter()
-                .map(|model| model_info_for_deployment(model, model))
-                .collect());
+            return Ok(
+                crate::canonical::catalog_model_names(self.catalog_provider_id())
+                    .iter()
+                    .map(|model| model_info_for_deployment(model, model))
+                    .collect(),
+            );
         }
         let (models, deployments) = self.fetch_deployments().await?;
         let model_info = models
@@ -541,7 +532,7 @@ impl Provider for AzureFoundryProvider {
     }
 
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        oi_kit_provider_types::context_limit::ContextLimitResolver::new(self.get_name())
+        oi_kit_provider_types::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
             .resolve(model, override_limit, || async {
                 self.fetch_model_info(model)
                     .await
@@ -589,7 +580,7 @@ impl Provider for AzureFoundryProvider {
         let mut capability_config = model_config.clone();
         capability_config.model_name = capability_model.to_string();
         let capability_config =
-            capability_config.with_canonical_limits(AZURE_FOUNDRY_PROVIDER_NAME);
+            capability_config.with_canonical_limits(AZURE_FOUNDRY_CATALOG_PROVIDER_ID);
         let stream = match route {
             InferenceRoute::ProjectResponses => {
                 self.responses

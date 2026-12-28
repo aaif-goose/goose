@@ -275,12 +275,14 @@ describe('useAudioRecorder lifecycle', () => {
     expect(worklets[0].disconnect).toHaveBeenCalledOnce();
   });
 
-  it('cancels final-phrase transcription when a new recording starts', async () => {
+  it('ignores a delayed submit command from a superseded recording', async () => {
     const firstStream = createStream();
     const secondStream = createStream();
     const transcription = deferred<string>();
     getUserMedia.mockResolvedValueOnce(firstStream).mockResolvedValueOnce(secondStream);
-    mocks.transcribeDictation.mockReturnValueOnce(transcription.promise);
+    mocks.transcribeDictation
+      .mockReturnValueOnce(transcription.promise)
+      .mockResolvedValueOnce('new dictation');
     const { result } = await renderRecorder();
     await startRecorder(result.current.startRecording);
 
@@ -292,13 +294,18 @@ describe('useAudioRecorder lifecycle', () => {
 
     await startRecorder(result.current.startRecording);
     await act(async () => {
-      transcription.resolve('stale final phrase');
+      transcription.resolve('submit');
       await transcription.promise;
       await Promise.resolve();
     });
 
     expect(mocks.onTranscription).not.toHaveBeenCalled();
     expect(result.current.isRecording).toBe(true);
+
+    emitSpeechChunk(worklets[1]);
+    await waitFor(() =>
+      expect(mocks.onTranscription).toHaveBeenCalledExactlyOnceWith('new dictation')
+    );
     act(() => result.current.stopRecording());
   });
 

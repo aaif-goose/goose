@@ -98,9 +98,7 @@ async fn streams_fragmented_tools_and_replays_reasoning_with_tool_results() {
         Mock::given(method("POST"))
             .and(path("/api/coding/paas/v4/chat/completions"))
             .and(header("authorization", "Bearer test-key"))
-            .and(body_partial_json(
-                json!({"model":model,"stream":true,"tool_stream":true}),
-            ))
+            .and(body_partial_json(json!({"model":model,"stream":true})))
             .respond_with(ResponseTemplate::new(200).set_body_raw(response, "text/event-stream"))
             .expect(1)
             .mount(&server)
@@ -167,7 +165,7 @@ async fn streams_fragmented_tools_and_replays_reasoning_with_tool_results() {
         assert_eq!(assistant["tool_calls"][0]["id"], "call-1");
         let result = history.iter().find(|m| m["role"] == "tool").unwrap();
         assert_eq!(result["tool_call_id"], "call-1");
-        assert_eq!(body["tool_stream"], true);
+        assert!(body.get("tool_stream").is_none());
         server.verify().await;
         server.reset().await;
     }
@@ -195,7 +193,7 @@ async fn cancelled_request_does_not_contaminate_next_turn() {
     .is_err());
     server.reset().await;
     Mock::given(method("POST"))
-        .and(body_partial_json(json!({"stream":true,"tool_stream":true})))
+        .and(body_partial_json(json!({"stream":true})))
         .respond_with(ResponseTemplate::new(200).set_body_raw(
             sse(vec![json!({"content":"New task"})], "stop"),
             "text/event-stream",

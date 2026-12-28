@@ -12,7 +12,6 @@ use oi_kit_providers::errors::ProviderError;
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 
-const GEMINI_OAUTH_DEFAULT_MODEL: &str = "gemini-3-flash-preview";
 use crate::providers::retry::ProviderRetry;
 use anyhow::{anyhow, Result};
 use async_stream::try_stream;
@@ -91,17 +90,7 @@ const OAUTH_TIMEOUT_SECS: u64 = 300;
 const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const GEMINI_OAUTH_PROVIDER_NAME: &str = "gemini_oauth";
-
-// Models available through the Code Assist API
-const GEMINI_OAUTH_KNOWN_MODELS: &[&str] = &[
-    "gemini-3-pro-preview",
-    "gemini-3-flash-preview",
-    "gemini-2.5-pro",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-];
+const GEMINI_OAUTH_CATALOG_PROVIDER_ID: &str = "google";
 
 // ---------------------------------------------------------------------------
 // Auth state (global singleton so concurrent requests serialise the OAuth flow)
@@ -934,8 +923,6 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiOAuthProvider {
             GEMINI_OAUTH_PROVIDER_NAME,
             "Gemini",
             "[Deprecated: use the Google provider with a Gemini API key or Vertex AI instead] Sign in with your Google account to use Gemini models — no API key needed",
-            GEMINI_OAUTH_DEFAULT_MODEL,
-            GEMINI_OAUTH_KNOWN_MODELS.to_vec(),
             GOOGLE_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "GEMINI_OAUTH_TOKEN",
@@ -945,6 +932,7 @@ impl oi_kit_providers::base::ProviderDescriptor for GeminiOAuthProvider {
                 false,
             )],
         )
+        .with_catalog_provider_id(GEMINI_OAUTH_CATALOG_PROVIDER_ID)
     }
 }
 
@@ -965,19 +953,16 @@ impl Provider for GeminiOAuthProvider {
         &self.name
     }
 
+    fn catalog_provider_id(&self) -> &str {
+        GEMINI_OAUTH_CATALOG_PROVIDER_ID
+    }
+
     async fn configure_oauth(&self) -> Result<(), ProviderError> {
         self.token_provider
             .get_valid_setup()
             .await
             .map_err(|e| ProviderError::Authentication(format!("OAuth flow failed: {}", e)))?;
         Ok(())
-    }
-
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(GEMINI_OAUTH_KNOWN_MODELS
-            .iter()
-            .map(|s| s.to_string())
-            .collect())
     }
 
     async fn stream(

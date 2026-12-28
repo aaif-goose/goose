@@ -32,6 +32,8 @@ const OUTPUT_LIMIT: usize = 1_000_000;
 const OUTPUT_LIMIT_ERROR: &str =
     "Output limit exceeded; return or log only information needed for the next step";
 const ERROR_TRUNCATED: &str = "\n[Error truncated: output limit exceeded]";
+const RUN_ENTRYPOINT_HELP: &str =
+    "Define async function run() { ... } and await tool calls inside it. Goose calls run() automatically. Do not call run() yourself.";
 
 pub(super) fn limit_error(mut error: String) -> String {
     if error.len() > OUTPUT_LIMIT {
@@ -259,7 +261,7 @@ async fn evaluate(
         None,
         &mut context,
     )
-    .map_err(|e| format!("JavaScript syntax error: {e}. Define async function run() {{ ... }}."))?;
+    .map_err(|e| format!("JavaScript syntax error: {e}. {RUN_ENTRYPOINT_HELP}"))?;
     let value = script
         .evaluate_async_with_budget(&mut context, 1024)
         .await
@@ -267,7 +269,7 @@ async fn evaluate(
     let promise = value
         .as_object()
         .and_then(|obj| JsPromise::from_object(obj).ok())
-        .ok_or("Define async function run() { ... } and await tool calls")?;
+        .ok_or(RUN_ENTRYPOINT_HELP)?;
     let context = RefCell::new(&mut context);
     let mut pending = FuturesUnordered::new();
     let result = async {
@@ -983,6 +985,10 @@ mod tests {
             .unwrap_err();
         assert!(
             syntax.contains("line 2") && syntax.contains("col"),
+            "{syntax}"
+        );
+        assert!(
+            syntax.contains("Goose calls run() automatically"),
             "{syntax}"
         );
         let runtime = run(

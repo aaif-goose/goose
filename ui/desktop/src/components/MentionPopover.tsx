@@ -457,6 +457,11 @@ const MentionPopover = forwardRef<
           });
       }
 
+      const queryLower = query.toLowerCase();
+      const isExactPathNameMatch = (item: DisplayItem) =>
+        (item.itemType === 'File' || item.itemType === 'Directory') &&
+        item.name.toLowerCase() === queryLower;
+
       return items
         .map((file) => {
           const matches = [
@@ -486,7 +491,9 @@ const MentionPopover = forwardRef<
         })
         .filter((file) => file.matchScore > 0)
         .sort((a, b) => {
-          // Sort by score first, then prefer items over directories, then alphabetically
+          // Exact file/folder name first, then score, then items over directories, then alphabetically
+          const exactDiff = Number(isExactPathNameMatch(b)) - Number(isExactPathNameMatch(a));
+          if (exactDiff !== 0) return exactDiff;
           const scoreDiff = b.matchScore - a.matchScore;
           if (Math.abs(scoreDiff) >= 1) return scoreDiff;
           const typeComparison = compareByType(a, b);

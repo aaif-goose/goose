@@ -7,9 +7,9 @@ use agent_client_protocol::schema::v1::{
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{on_receive_request, Agent as SacpAgent, ByteStreams};
-use goose::acp::{AcpProvider, AcpProviderConfig};
+use goose::acp::{AgentConfig, AgentSession};
 use goose::config::GooseMode;
-use goose::providers::base::Provider;
+use oi_kit_acp::client::AcpAgent;
 use oi_kit_providers::thinking::ThinkingEffortSupport;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -87,35 +87,35 @@ async fn bootstrap_config_option_response_refreshes_the_effort_mirror() {
             .await
     });
 
-    let config = AcpProviderConfig {
+    let config = AgentConfig {
         command: "unused".into(),
         args: vec![],
-        env: vec![],
         env_remove: vec![],
         work_dir: std::env::temp_dir(),
         mcp_servers: vec![],
-        session_mode_id: None,
         session_config_options: vec![("model".to_string(), "gpt-5".to_string())],
         model_config_option_id: Some("model".to_string()),
         mode_mapping: HashMap::new(),
-        notification_callback: None,
     };
 
-    let provider = AcpProvider::connect_with_transport(
+    let session = AgentSession::open(
         "scripted-acp".to_string(),
         GooseMode::default(),
         config,
-        ByteStreams::new(client_write.compat_write(), client_read.compat()),
+        AcpAgent::connect_with_streams(client_write.compat_write(), client_read.compat())
+            .await
+            .unwrap(),
+        None,
     )
     .await
-    .expect("provider should connect to the scripted agent");
+    .expect("the scripted agent should open a session");
 
     assert_eq!(
         *bootstrap_picks.lock().unwrap(),
         vec![("model".to_string(), "gpt-5".to_string())]
     );
 
-    match provider.thinking_effort_support() {
+    match session.effort_support() {
         ThinkingEffortSupport::Options(capability) => {
             assert_eq!(capability.current.as_deref(), Some("high"));
             assert_eq!(
@@ -130,7 +130,7 @@ async fn bootstrap_config_option_response_refreshes_the_effort_mirror() {
         other => panic!("expected the agent's rebuilt effort options, got {other:?}"),
     }
 
-    drop(provider);
+    drop(session);
     agent.abort();
 }
 
@@ -168,28 +168,28 @@ async fn new_session_preserves_pre_response_effort_update() {
             .await
     });
 
-    let provider = AcpProvider::connect_with_transport(
+    let session = AgentSession::open(
         "scripted-acp".to_string(),
         GooseMode::default(),
-        AcpProviderConfig {
+        AgentConfig {
             command: "unused".into(),
             args: vec![],
-            env: vec![],
             env_remove: vec![],
             work_dir: std::env::temp_dir(),
             mcp_servers: vec![],
-            session_mode_id: None,
             session_config_options: vec![],
             model_config_option_id: None,
             mode_mapping: HashMap::new(),
-            notification_callback: None,
         },
-        ByteStreams::new(client_write.compat_write(), client_read.compat()),
+        AcpAgent::connect_with_streams(client_write.compat_write(), client_read.compat())
+            .await
+            .unwrap(),
+        None,
     )
     .await
-    .expect("provider should preserve the pre-response update");
+    .expect("the pre-response update should not fail the open");
 
-    match provider.thinking_effort_support() {
+    match session.effort_support() {
         ThinkingEffortSupport::Options(capability) => {
             assert_eq!(capability.current.as_deref(), Some("high"));
             assert_eq!(
@@ -204,7 +204,7 @@ async fn new_session_preserves_pre_response_effort_update() {
         other => panic!("expected the pre-response effort options, got {other:?}"),
     }
 
-    drop(provider);
+    drop(session);
     agent.abort();
 }
 
@@ -232,18 +232,6 @@ async fn loaded_session_refreshes_the_effort_mirror() {
                 on_receive_request!(),
             )
             .on_receive_request(
-                async |_req: NewSessionRequest, responder, _cx| {
-                    responder.respond(
-                        NewSessionResponse::new(SessionId::new("temporary-session"))
-                            .config_options(vec![effort_option(
-                                "medium",
-                                &["low", "medium", "high"],
-                            )]),
-                    )
-                },
-                on_receive_request!(),
-            )
-            .on_receive_request(
                 async move |req: LoadSessionRequest, responder, cx| {
                     assert_eq!(req.session_id.0.as_ref(), "saved-session");
                     responder.respond(LoadSessionResponse::new().config_options(vec![
@@ -251,7 +239,7 @@ async fn loaded_session_refreshes_the_effort_mirror() {
                     ]))?;
                     agent_emit_late_update.notified().await;
                     cx.send_notification(SessionNotification::new(
-                        SessionId::new("temporary-session"),
+                        SessionId::new("another-session"),
                         SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(vec![
                             effort_option("medium", &["low", "medium", "high"]),
                         ])),
@@ -270,46 +258,46 @@ async fn loaded_session_refreshes_the_effort_mirror() {
             .await
     });
 
-    let config = AcpProviderConfig {
+    let config = AgentConfig {
         command: "unused".into(),
         args: vec![],
-        env: vec![],
         env_remove: vec![],
         work_dir: std::env::temp_dir(),
         mcp_servers: vec![],
-        session_mode_id: None,
         session_config_options: vec![],
         model_config_option_id: None,
         mode_mapping: HashMap::new(),
-        notification_callback: Some(Arc::new(move |notification| {
+    };
+
+    let client = oi_kit_acp::client::testing::connect_observed(
+        client_write.compat_write(),
+        client_read.compat(),
+        move |notification| {
             if notification.session_id.0.as_ref() == "saved-session"
                 && matches!(notification.update, SessionUpdate::UsageUpdate(_))
             {
                 callback_active_update_received.notify_one();
             }
-        })),
-    };
-
-    let provider = AcpProvider::connect_with_transport(
+        },
+    )
+    .await
+    .unwrap();
+    let session = AgentSession::open(
         "scripted-acp".to_string(),
         GooseMode::default(),
         config,
-        ByteStreams::new(client_write.compat_write(), client_read.compat()),
+        client,
+        Some("saved-session"),
     )
     .await
-    .expect("provider should connect to the scripted agent");
-
-    provider
-        .resume("saved-session")
-        .await
-        .expect("provider should load the saved session");
+    .expect("the scripted agent should load the saved session");
 
     emit_late_update.notify_one();
     timeout(Duration::from_secs(1), active_update_received.notified())
         .await
         .expect("active-session barrier notification should be received");
 
-    match provider.thinking_effort_support() {
+    match session.effort_support() {
         ThinkingEffortSupport::Options(capability) => {
             assert_eq!(capability.current.as_deref(), Some("xhigh"));
             assert_eq!(
@@ -324,6 +312,6 @@ async fn loaded_session_refreshes_the_effort_mirror() {
         other => panic!("expected the loaded session's effort options, got {other:?}"),
     }
 
-    drop(provider);
+    drop(session);
     agent.abort();
 }

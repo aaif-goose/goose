@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::RwLock;
 
-use super::api_client::AuthProvider;
+use super::api_client::{ApiClient, AuthProvider};
 use crate::subprocess::configure_subprocess;
 
 const DEFAULT_AUTH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,10 +36,13 @@ pub struct CommandAuthProvider {
 }
 
 impl CommandAuthProvider {
+    /// `default_header_name` and `default_header_value_prefix` are the values
+    /// the provider engine normally uses; `auth_config.header_name` and
+    /// `auth_config.header_value_prefix` take precedence when set.
     pub fn new(
         auth_config: &AuthConfig,
-        header_name: impl Into<String>,
-        header_value_prefix: impl Into<String>,
+        default_header_name: impl Into<String>,
+        default_header_value_prefix: impl Into<String>,
     ) -> Self {
         // Made absolute up front: `cwd` doubles as both `current_dir` for the
         // spawned process and the join base in `resolve_program`, and a
@@ -69,8 +72,14 @@ impl CommandAuthProvider {
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_AUTH_COMMAND_TIMEOUT),
             cwd,
-            header_name: header_name.into(),
-            header_value_prefix: header_value_prefix.into(),
+            header_name: auth_config
+                .header_name
+                .clone()
+                .unwrap_or_else(|| default_header_name.into()),
+            header_value_prefix: auth_config
+                .header_value_prefix
+                .clone()
+                .unwrap_or_else(|| default_header_value_prefix.into()),
             cached: Arc::new(RwLock::new(None)),
         }
     }
@@ -233,9 +242,25 @@ impl AuthProvider for CommandAuthProvider {
     }
 }
 
+/// reqwest strips the `Authorization` header when a redirect crosses to
+/// another origin, but not a custom credential header such as
+/// `X-Gateway-Token`. When the auth command overrides the header name,
+/// restrict redirects to the configured origin so the credential cannot be
+/// forwarded to another server.
+pub(crate) fn restrict_redirects_if_custom_header(
+    api_client: ApiClient,
+    auth_config: &AuthConfig,
+) -> Result<ApiClient> {
+    if auth_config.header_name.is_some() {
+        return api_client.with_same_origin_redirects();
+    }
+    Ok(api_client)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goose_test_support::fixed_token_command;
 
     fn auth_config(
         command: impl Into<String>,
@@ -248,6 +273,8 @@ mod tests {
             refresh_interval,
             timeout_seconds: None,
             cwd: None,
+            header_name: None,
+            header_value_prefix: None,
         }
     }
 
@@ -316,6 +343,44 @@ mod tests {
         let (_, second) = provider.get_auth_header().await.unwrap();
 
         assert_eq!(first, second);
+    }
+
+    #[tokio::test]
+    async fn uses_engine_defaults_when_config_does_not_set_header() {
+        let (command, args) = fixed_token_command("abc");
+        let provider = CommandAuthProvider::new(&auth_config(command, args, 3600), "x-api-key", "");
+
+        let (header_name, header_value) = provider.get_auth_header().await.unwrap();
+
+        assert_eq!(header_name, "x-api-key");
+        assert_eq!(header_value, "abc");
+    }
+
+    #[tokio::test]
+    async fn config_header_name_and_prefix_override_engine_defaults() {
+        let (command, args) = fixed_token_command("abc");
+        let mut config = auth_config(command, args, 3600);
+        config.header_name = Some("Authorization".to_string());
+        config.header_value_prefix = Some("Bearer ".to_string());
+        let provider = CommandAuthProvider::new(&config, "x-api-key", "");
+
+        let (header_name, header_value) = provider.get_auth_header().await.unwrap();
+
+        assert_eq!(header_name, "Authorization");
+        assert_eq!(header_value, "Bearer abc");
+    }
+
+    #[tokio::test]
+    async fn empty_config_prefix_overrides_engine_default_prefix() {
+        let (command, args) = fixed_token_command("abc");
+        let mut config = auth_config(command, args, 3600);
+        config.header_value_prefix = Some(String::new());
+        let provider = CommandAuthProvider::new(&config, "Authorization", "Bearer ");
+
+        let (header_name, header_value) = provider.get_auth_header().await.unwrap();
+
+        assert_eq!(header_name, "Authorization");
+        assert_eq!(header_value, "abc");
     }
 
     #[tokio::test]

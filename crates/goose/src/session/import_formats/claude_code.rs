@@ -6,6 +6,8 @@
 //! Most other lines (attachments, queue operations, internal hooks) are
 //! transcript noise and are skipped.
 
+use std::collections::HashMap;
+
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
 use rmcp::model::{CallToolRequestParams, CallToolResult, ContentBlock, ErrorCode, ErrorData};
@@ -56,6 +58,9 @@ pub fn convert(content: &str) -> Result<String> {
     let mut first_ts: Option<DateTime<Utc>> = None;
     let mut last_ts: Option<DateTime<Utc>> = None;
     let mut first_user_text: Option<String> = None;
+    // Claude Code writes one reply across multiple lines with the same message.id;
+    // streaming transcripts report partial output_tokens until the final line.
+    let mut usage_by_message_id: HashMap<&str, (i64, i64, i64, i64)> = HashMap::new();
 
     for line in &lines {
         let line_type = line.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -81,8 +86,8 @@ pub fn convert(content: &str) -> Result<String> {
             }
             "assistant" => {
                 if let Some(msg) = convert_assistant_message(line, timestamp) {
-                    if let Some(usage) = line
-                        .get("message")
+                    let message = line.get("message");
+                    if let Some(usage) = message
                         .and_then(|m| m.get("usage"))
                         .and_then(|u| u.as_object())
                     {
@@ -94,23 +99,43 @@ pub fn convert(content: &str) -> Result<String> {
                             .get("cache_read_input_tokens")
                             .and_then(|v| v.as_i64())
                             .unwrap_or(0);
-                        total_input += usage
+                        let input = usage
                             .get("input_tokens")
                             .and_then(|v| v.as_i64())
-                            .unwrap_or(0);
-                        total_input += cache_write + cache_read;
-                        total_cache_write += cache_write;
-                        total_cache_read += cache_read;
-                        total_output += usage
+                            .unwrap_or(0)
+                            + cache_write
+                            + cache_read;
+                        let output = usage
                             .get("output_tokens")
                             .and_then(|v| v.as_i64())
                             .unwrap_or(0);
+
+                        if let Some(id) = message
+                            .and_then(|m| m.get("id"))
+                            .and_then(|v| v.as_str())
+                            .filter(|id| !id.is_empty())
+                        {
+                            usage_by_message_id
+                                .insert(id, (input, output, cache_read, cache_write));
+                        } else {
+                            total_input += input;
+                            total_output += output;
+                            total_cache_read += cache_read;
+                            total_cache_write += cache_write;
+                        }
                     }
                     messages.push(msg);
                 }
             }
             _ => {} // attachments, ai-title, queue-operation, etc.
         }
+    }
+
+    for (input, output, cache_read, cache_write) in usage_by_message_id.into_values() {
+        total_input += input;
+        total_output += output;
+        total_cache_read += cache_read;
+        total_cache_write += cache_write;
     }
 
     let name = ai_title
