@@ -696,17 +696,7 @@ impl CliSession {
 
             output::run_status_hook("waiting");
             program_status::report_idle();
-            // Clone under a short read lock: get_input blocks on readline,
-            // and holding the guard across it would stall the loader task's
-            // write lock (and any refresh) until the next keypress.
-            let custom_commands = self
-                .completion_cache
-                .read()
-                .unwrap()
-                .custom_commands
-                .clone();
-            let input =
-                input::get_input(&mut editor, Some(&conversation_strings), &custom_commands)?;
+            let input = input::get_input(&mut editor, Some(&conversation_strings))?;
             if matches!(input, InputResult::Exit) {
                 break;
             }

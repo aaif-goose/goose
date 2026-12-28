@@ -150,7 +150,6 @@ fn should_use_editor_always(
 pub fn get_input(
     editor: &mut Editor<GooseCompleter, rustyline::history::DefaultHistory>,
     conversation_messages: Option<&Vec<String>>,
-    custom_commands: &[CustomSlashCommand],
 ) -> Result<InputResult> {
     let config = Config::global();
     let prompt_editor = config.get_goose_prompt_editor().ok().flatten();
@@ -212,7 +211,7 @@ pub fn get_input(
 
     editor.bind_sequence(
         rustyline::KeyEvent(rustyline::KeyCode::Char('c'), rustyline::Modifiers::CTRL),
-        rustyline::EventHandler::Conditional(Box::new(CtrlCHandler::new(completion_cache))),
+        rustyline::EventHandler::Conditional(Box::new(CtrlCHandler::new(completion_cache.clone()))),
     );
 
     let input = match read_paste_aware_input(editor, paste_state) {
@@ -245,8 +244,12 @@ pub fn get_input(
         return Ok(InputResult::Message(trimmed.to_string()));
     }
 
-    // Handle slash commands
-    match handle_slash_command(&input, custom_commands) {
+    // Handle slash commands. Read the listing only now that readline has
+    // returned: the shared cache may have been refreshed (background loader or
+    // TTL re-check) while the prompt was open, and no lock is held across the
+    // blocking prompt either way.
+    let custom_commands = completion_cache.read().unwrap().custom_commands.clone();
+    match handle_slash_command(&input, &custom_commands) {
         Some(result) => Ok(result),
         None => Ok(InputResult::Message(input.trim().to_string())),
     }
