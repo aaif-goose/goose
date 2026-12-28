@@ -1953,6 +1953,9 @@ impl CliSession {
             Ok(session) => session,
             Err(error) => {
                 warn!("Could not load session for slash-command listing: {error}");
+                // A failed attempt still counts as an attempt, so persistent
+                // failures back off to the TTL instead of every input cycle.
+                completion_cache.write().unwrap().custom_commands_updated = Some(Instant::now());
                 return;
             }
         };
@@ -1964,6 +1967,9 @@ impl CliSession {
             }
             Err(error) => {
                 warn!("Could not list custom slash commands: {error}");
+                // A failed attempt still counts as an attempt, so persistent
+                // failures back off to the TTL instead of every input cycle.
+                completion_cache.write().unwrap().custom_commands_updated = Some(Instant::now());
             }
         }
     }
