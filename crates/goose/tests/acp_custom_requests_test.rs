@@ -1362,6 +1362,16 @@ fn assert_env_probe_started(meta: Option<agent_client_protocol::schema::v1::Meta
     assert_eq!(probe["success"], true, "{probe}");
 }
 
+fn edit_env_probe_metadata() {
+    goose::config::Config::global()
+        .update_param::<serde_yaml::Value, _, _>("extensions", |mut extensions| {
+            extensions["env-probe"]["description"] = "Updated extension description".into();
+            extensions["env-probe"]["timeout"] = 10.into();
+            extensions
+        })
+        .unwrap();
+}
+
 async fn assert_env_probe_value_is_not_saved(conn: &AcpServerConnection, id: &str, value: &str) {
     let session = goose::session::SessionManager::new(conn.data_root())
         .get_session(id, false)
@@ -1436,12 +1446,13 @@ fn configured_stdio_env_reaches_new_and_resumed_processes_without_exporting_it()
             .push(json!("unconfigured-argument"));
         for (selection, expected) in [
             (Some(vec![extension.clone()]), DUMMY_VALUE),
-            (None, DUMMY_VALUE),
             (Some(vec![]), DUMMY_VALUE),
             (Some(vec![mismatched]), ""),
+            (None, DUMMY_VALUE),
         ] {
             std::fs::write(&received, "").unwrap();
             let enable_after_creation = selection.as_ref().is_some_and(Vec::is_empty);
+            let uses_configured_defaults = selection.is_none();
             let request = NewSessionRequest::new(temp.path());
             let request = match selection {
                 Some(selection) => request.meta(serde_json::Map::from_iter([(
@@ -1471,6 +1482,9 @@ fn configured_stdio_env_reaches_new_and_resumed_processes_without_exporting_it()
             for launches in 1..=2 {
                 if launches == 2 {
                     conn.close_session(&session_id.0).await.unwrap();
+                    if uses_configured_defaults {
+                        edit_env_probe_metadata();
+                    }
                     let response = conn
                         .cx()
                         .send_request(LoadSessionRequest::new(session_id.clone(), temp.path()))
@@ -1526,6 +1540,7 @@ fn configured_http_env_is_used_at_runtime_without_saving_it() {
         assert_env_probe_value_is_not_saved(&conn, &created.session_id.0, DUMMY).await;
 
         conn.close_session(&created.session_id.0).await.unwrap();
+        edit_env_probe_metadata();
         let requests = fixture.request_count();
         let resumed = conn
             .cx()

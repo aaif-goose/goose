@@ -156,22 +156,48 @@ pub(crate) fn configured_transport(
     config: &Config,
     selection: &ExtensionConfig,
 ) -> Option<TransportConfig> {
-    let (name, envs) = match selection.external()? {
-        TransportConfig::Stdio { name, envs, .. }
-        | TransportConfig::StreamableHttp { name, envs, .. } => (name, envs),
+    let (name, envs, description, timeout) = match selection.external()? {
+        TransportConfig::Stdio {
+            name,
+            envs,
+            description,
+            timeout,
+            ..
+        }
+        | TransportConfig::StreamableHttp {
+            name,
+            envs,
+            description,
+            timeout,
+            ..
+        } => (name, envs, description, timeout),
     };
     if *envs != Envs::default() {
         return None;
     }
-    let configured = get_extension_by_name_with_config(config, name)?;
-    // Local values belong to the configured transport, including its command or endpoint.
-    if configured.clone().without_literal_envs() != *selection {
+    let ExtensionConfig::External(mut transport) = get_extension_by_name_with_config(config, name)?
+    else {
+        return None;
+    };
+    let (local_description, local_timeout) = match &mut transport {
+        TransportConfig::Stdio {
+            description,
+            timeout,
+            ..
+        }
+        | TransportConfig::StreamableHttp {
+            description,
+            timeout,
+            ..
+        } => (description, timeout),
+    };
+    // Keep the session's metadata while limiting local envs to the same transport.
+    local_description.clone_from(description);
+    *local_timeout = *timeout;
+    if ExtensionConfig::External(transport.clone()).without_literal_envs() != *selection {
         return None;
     }
-    match configured {
-        ExtensionConfig::External(transport) => Some(transport),
-        _ => None,
-    }
+    Some(transport)
 }
 
 pub fn set_extension(entry: ExtensionEntry) {
@@ -498,6 +524,29 @@ mod tests {
         let config =
             Config::new_with_file_secrets(config_file.path(), secrets_file.path()).unwrap();
         (config, config_file, secrets_file)
+    }
+
+    #[test_case::test_case("uri", "https://other.example.invalid/mcp"; "different endpoint")]
+    #[test_case::test_case("socket", "/tmp/other.sock"; "different socket")]
+    #[test_case::test_case("headers", "{Authorization: 'other ${TOKEN}'}"; "different headers")]
+    fn configured_http_envs_require_matching_connection_settings(field: &str, value: &str) {
+        let _env = env_lock::lock_env([("EXTENSIONS", None::<&str>)]);
+        let (config, _file, _secrets) = test_config(
+            r#"
+extensions:
+  fixture:
+    enabled: true
+    type: streamable_http
+    uri: https://example.invalid/mcp
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    envs: {TOKEN: dummy-value}
+"#,
+        );
+        let configured = get_extension_by_name_with_config(&config, "fixture").unwrap();
+        let mut selection = serde_yaml::to_value(configured.without_literal_envs()).unwrap();
+        selection[field] = serde_yaml::from_str(value).unwrap();
+        let selection = serde_yaml::from_value::<ExtensionConfig>(selection).unwrap();
+        assert!(configured_transport(&config, &selection).is_none());
     }
 
     #[test]
