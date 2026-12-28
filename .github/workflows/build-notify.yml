@@ -6,14 +6,24 @@ on:
       - CI
       - Release
       - Canary
-    types: [completed]
-    branches-ignore:
-      - "release/**"
+    types: [requested, completed]
 
+permissions: {}
 
 jobs:
+  quarantine:
+    if: >-
+      github.event.action == 'requested' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      vars.QUARANTINED_USERS != ''
+    permissions:
+      pull-requests: write # The called workflow closes listed authors' PRs.
+    uses: ./.github/workflows/quarantine.yml
+
   notify:
     if: >
+      github.event.action == 'completed' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.conclusion == 'failure' &&
       (
@@ -26,14 +36,17 @@ jobs:
       - name: Notify Discord
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_GOOSE_STATUS }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
+          # Only notifications exclude release branches. Fork PRs can use any branch name.
+          if [[ "$HEAD_BRANCH" == release/* ]]; then exit 0; fi
+          payload=$(jq -c '.workflow_run | {
+            embeds: [{
+              title: "❌ Build Failed",
+              description: "**Workflow:** \(.name)\n**Branch:** \(.head_branch)\n**Commit:** \(.head_sha)",
+              url: .html_url,
+              color: 15158332
+            }]
+          }' "$GITHUB_EVENT_PATH")
           curl -sS --fail-with-body -H "Content-Type: application/json" \
-            -d '{
-              "embeds": [{
-                "title": "❌ Build Failed",
-                "description": "**Workflow:** ${{ github.event.workflow_run.name }}\n**Branch:** ${{ github.event.workflow_run.head_branch }}\n**Commit:** ${{ github.event.workflow_run.head_sha }}",
-                "url": "${{ github.event.workflow_run.html_url }}",
-                "color": 15158332
-              }]
-            }' \
-            "$DISCORD_WEBHOOK_URL"
+            -d "$payload" "$DISCORD_WEBHOOK_URL"

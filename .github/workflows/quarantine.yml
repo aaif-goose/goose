@@ -1,18 +1,11 @@
 name: Quarantine check
 
-on:
-  workflow_run:
-    workflows: [CI]
-    types: [requested]
+on: workflow_call
 
 permissions: {}
 
 jobs:
   check-quarantined:
-    if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
-      vars.QUARANTINED_USERS != ''
     permissions:
       pull-requests: write # Close a matching PR and post the contact instructions.
     runs-on: ubuntu-latest
