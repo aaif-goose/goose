@@ -93,7 +93,13 @@ pub(crate) fn custom_command_operations(
 fn resolve_custom_commands(
     commands: Vec<Command<'_, Session, GooseEffect>>,
 ) -> Vec<CustomSlashCommand> {
-    let recipe_paths: HashMap<String, PathBuf> = runnable_recipes().into_iter().collect();
+    // Keep the FIRST mapping per name: dispatch takes the first matching
+    // command, and duplicate names are possible because
+    // `set_recipe_slash_command` dedupes by path rather than by name.
+    let mut recipe_paths: HashMap<String, PathBuf> = HashMap::new();
+    for (name, path) in runnable_recipes() {
+        recipe_paths.entry(name).or_insert(path);
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut resolved = Vec::new();
     for command in commands {
@@ -207,5 +213,61 @@ mod tests {
         let resolved = resolve_custom_commands(commands);
         let names: Vec<&str> = resolved.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["healthy-cmd"]);
+    }
+
+    fn mappings(mappings: &[(&str, &std::path::Path)]) -> String {
+        serde_json::to_string(
+            &mappings
+                .iter()
+                .map(|(command, path)| {
+                    serde_json::json!({
+                        "command": command,
+                        "recipe_path": path.to_string_lossy(),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn duplicate_name_first_valid_is_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let valid = tmp.path().join("dup-first.yaml");
+        let malformed = tmp.path().join("dup-second.yaml");
+        std::fs::write(
+            &valid,
+            "version: 1.0.0\ntitle: Dup\ndescription: Dup recipe\nprompt: Do the thing\n",
+        )
+        .unwrap();
+        std::fs::write(&malformed, "not: [a valid recipe").unwrap();
+        let env = mappings(&[("zzz-dup-cmd", &valid), ("zzz-dup-cmd", &malformed)]);
+        let _guard = env_lock::lock_env([("SLASH_COMMANDS", Some(env.as_str()))]);
+
+        // Dispatch runs the first mapping, which is valid, so the malformed
+        // shadow must not drop the command from the listing.
+        let resolved = resolve_custom_commands(vec![dummy_command("zzz-dup-cmd", "first")]);
+        let names: Vec<&str> = resolved.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["zzz-dup-cmd"]);
+    }
+
+    #[test]
+    fn duplicate_name_first_invalid_is_skipped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let malformed = tmp.path().join("dup-first.yaml");
+        let valid = tmp.path().join("dup-second.yaml");
+        std::fs::write(&malformed, "not: [a valid recipe").unwrap();
+        std::fs::write(
+            &valid,
+            "version: 1.0.0\ntitle: Dup\ndescription: Dup recipe\nprompt: Do the thing\n",
+        )
+        .unwrap();
+        let env = mappings(&[("zzz-dup-cmd", &malformed), ("zzz-dup-cmd", &valid)]);
+        let _guard = env_lock::lock_env([("SLASH_COMMANDS", Some(env.as_str()))]);
+
+        // Dispatch runs the first mapping, which fails validation, so the
+        // command must not be advertised even though a later one parses.
+        let resolved = resolve_custom_commands(vec![dummy_command("zzz-dup-cmd", "first")]);
+        assert!(resolved.is_empty());
     }
 }
