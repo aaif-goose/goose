@@ -92,7 +92,21 @@ fn normalize_smart_quotes(s: &str) -> String {
                 }
             }
             QuoteMode::Smart => {
-                if c == '\u{201d}' {
+                if escape_next {
+                    escape_next = false;
+                    // A backslash-escaped typographic quote is content: emit it
+                    // as a valid JSON escape instead of ending the string.
+                    if matches!(c, '\u{201c}' | '\u{201d}') {
+                        out.push('"');
+                    } else {
+                        out.push(c);
+                    }
+                } else if c == '\\' {
+                    escape_next = true;
+                    out.push(c);
+                } else if c == '\u{201d}' || c == '"' {
+                    // Accept an ASCII quote as the closer when the string was
+                    // opened with a smart quote.
                     mode = QuoteMode::None;
                     out.push('"');
                 } else {
@@ -484,6 +498,29 @@ mod tests {
         assert_eq!(outer_quotes, json!({"a": 1}));
         let outer_smart_quotes = safely_parse_json("“{\"a\": 1}”").unwrap();
         assert_eq!(outer_smart_quotes, json!({"a": 1}));
+    }
+
+    #[test]
+    fn test_safely_parse_json_smart_quoted_string_escapes() {
+        // Backslash-escaped smart closing quotes inside a smart-quoted string
+        // are content, not the end of the string.
+        let escaped_smart = safely_parse_json("{“a”: “say \\”hi\\””}").unwrap();
+        assert_eq!(escaped_smart, json!({"a": "say \"hi\""}));
+
+        // Escaped smart opening quotes are content too.
+        let escaped_open = safely_parse_json("{“a”: “say \\“hi\\“”}").unwrap();
+        assert_eq!(escaped_open, json!({"a": "say \"hi\""}));
+
+        // Escaped ASCII quotes inside a smart-quoted string stay content.
+        let escaped_ascii = safely_parse_json("{“a”: “say \\\"hi\\\"”}").unwrap();
+        assert_eq!(escaped_ascii, json!({"a": "say \"hi\""}));
+    }
+
+    #[test]
+    fn test_safely_parse_json_mixed_smart_open_ascii_close() {
+        // A string opened with a smart quote may be closed with an ASCII one.
+        let mixed_closer = safely_parse_json("{“a”: “value\", “b”: 2}").unwrap();
+        assert_eq!(mixed_closer, json!({"a": "value", "b": 2}));
     }
 
     #[test]
