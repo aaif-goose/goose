@@ -274,7 +274,11 @@ where
                         };
                         effects.extend(usage.map(|usage| {
                             let usage = ProviderUsage::new(self.model.clone(), usage);
-                            E::record_usage(usage.with_stats(stats))
+                            E::record_request_usage(
+                                usage.with_stats(stats),
+                                &self.name,
+                                &self.model,
+                            )
                         }));
                         effects.extend(completed(&ids, &stop_reason));
                         return applied(effects);

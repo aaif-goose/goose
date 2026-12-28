@@ -28,30 +28,21 @@ pub fn estimate_model_cost(provider: &str, model: &str, usage: &Usage) -> Option
     resolve_pricing(provider, model).and_then(|pricing| pricing.estimate_cost(usage))
 }
 
-/// Resolve the cost of a provider-reported usage chunk: the provider's own
-/// figure when present, otherwise a public-price estimate for the model, or
-/// nothing when the model cannot be priced. Both agent loops call this so
-/// estimated and provider-reported costs behave identically on either path.
-pub(crate) fn resolve_usage_cost(
-    provider: Option<&str>,
-    selected_model: Option<&str>,
-    usage: &ProviderUsage,
-) -> (Option<f64>, Option<CostSource>) {
-    if let Some(cost) = usage.cost {
-        return (Some(cost), Some(CostSource::ProviderReported));
+/// Price a request using its original selection for overrides and the reported
+/// model for catalog pricing.
+pub(crate) fn price_usage(
+    provider: &str,
+    selected_model: &str,
+    mut usage: ProviderUsage,
+) -> ProviderUsage {
+    if usage.cost.is_some() {
+        usage.cost_source = Some(CostSource::ProviderReported);
+    } else {
+        usage.cost = resolve_pricing_for_request(provider, selected_model, &usage.model)
+            .and_then(|pricing| pricing.estimate_cost(&usage.usage));
+        usage.cost_source = usage.cost.map(|_| CostSource::Estimated);
     }
-    let estimated = provider.and_then(|provider| {
-        resolve_pricing_for_request(
-            provider,
-            selected_model.unwrap_or(&usage.model),
-            &usage.model,
-        )
-        .and_then(|pricing| pricing.estimate_cost(&usage.usage))
-    });
-    match estimated {
-        Some(cost) => (Some(cost), Some(CostSource::Estimated)),
-        None => (None, None),
-    }
+    usage
 }
 
 /// Resolve the pricing for a provider/model honoring the precedence described
@@ -191,10 +182,9 @@ mod tests {
         )
         .with_cost(7.0, CostSource::ProviderReported);
 
-        assert_eq!(
-            resolve_usage_cost(Some("chatgpt_codex"), None, &usage),
-            (Some(7.0), Some(CostSource::ProviderReported))
-        );
+        let usage = price_usage("chatgpt_codex", "gpt-5.6-sol", usage);
+        assert_eq!(usage.cost, Some(7.0));
+        assert_eq!(usage.cost_source, Some(CostSource::ProviderReported));
     }
 
     #[test]

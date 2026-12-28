@@ -7,6 +7,7 @@ use crate::conversation::Conversation;
 use crate::providers::base::Provider;
 #[cfg(test)]
 use crate::providers::base::{stream_from_single_message, MessageStream};
+use crate::providers::canonical_cost::price_usage;
 use crate::{config::Config, token_counter::create_token_counter};
 use anyhow::Result;
 use indoc::indoc;
@@ -180,13 +181,21 @@ impl oi_kit_context_management::CompactionModel for GooseCompactionModel {
         )
         .instrument(span.clone())
         .await;
-        match &result {
-            Ok((_, usage)) => oi_kit_agent::inference::record_chat_usage(&span, usage),
+        match result {
+            Ok((message, usage)) => {
+                oi_kit_agent::inference::record_chat_usage(&span, &usage);
+                let usage = price_usage(
+                    self.provider.get_name(),
+                    &self.model_config.model_name,
+                    usage,
+                );
+                Ok((message, usage))
+            }
             Err(error) => {
                 span.record("error.type", error.telemetry_type());
+                Err(error)
             }
         }
-        result
     }
 }
 

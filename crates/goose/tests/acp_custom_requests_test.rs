@@ -2702,6 +2702,118 @@ fn canonical_model_info_uses_unpriced_custom_context_with_an_output_override() {
 
 #[test]
 #[serial]
+fn model_switch_during_tool_turn_keeps_request_pricing() {
+    use axum::{routing::post, Json, Router};
+    use goose::config::Config;
+    use goose::session::SessionManager;
+    use serde_json::Value;
+    use std::sync::Mutex;
+    use tokio::sync::Notify;
+
+    const ORIGINAL_MODEL: &str = "gpt-4o";
+    const NEXT_MODEL: &str = "gpt-4o-mini";
+    const TOOL_CALL: &str = concat!(
+        r#"data: {"id":"first","model":"provider-reported-model-id","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"get-code","type":"function","function":{"name":"mcp-fixture__get_code","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}"#,
+        "\n\ndata: [DONE]\n\n"
+    );
+    const ANSWER: &str = concat!(
+        r#"data: {"id":"answer","model":"provider-reported-model-id","choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}"#,
+        "\n\ndata: [DONE]\n\n"
+    );
+
+    let _env = env_lock::lock_env([
+        ("OPENAI_API_KEY", Some("test-key")),
+        ("OPENAI_HOST", None),
+        (
+            "GOOSE_MODEL_OVERRIDES",
+            Some(
+                r#"{"openai":{"gpt-4o":{"pricing":{"input_token_cost":0.125,"output_token_cost":0.25}},"gpt-4o-mini":{"pricing":{"input_token_cost":0,"output_token_cost":0}}}}"#,
+            ),
+        ),
+    ]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        let router = Router::new().route(
+            "/v1/chat/completions",
+            post({
+                let (requests, started, resume) =
+                    (requests.clone(), started.clone(), resume.clone());
+                move |Json(body): Json<Value>| async move {
+                    let request = {
+                        let mut requests = requests.lock().unwrap();
+                        requests.push(body["model"].as_str().unwrap().to_owned());
+                        requests.len()
+                    };
+                    let response = if request == 1 {
+                        started.notify_one();
+                        resume.notified().await;
+                        TOOL_CALL
+                    } else {
+                        if request == 2 {
+                            assert!(body["messages"].to_string().contains(FAKE_CODE));
+                        }
+                        ANSWER
+                    };
+                    ([("content-type", "text/event-stream")], response)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mcp = McpFixture::new().await;
+        let mut conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                current_model: ORIGINAL_MODEL.into(),
+                mcp_servers: vec![McpServer::Http(McpServerHttp::new("mcp-fixture", &mcp.url))],
+                goose_mode: goose::config::GooseMode::Auto,
+                ..Default::default()
+            },
+            OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await,
+        )
+        .await;
+        Config::global().set_param("OPENAI_HOST", &host).unwrap();
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        let id = session.session_id().0.clone();
+        let prompt = session.prompt("Use the get_code tool", PermissionDecision::Cancel);
+        let switch = async {
+            started.notified().await;
+            conn.set_model(&id, NEXT_MODEL).await.unwrap();
+            resume.notify_one();
+        };
+        let (reply, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(prompt, switch)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply.unwrap().text, "Done");
+        assert_eq!(*requests.lock().unwrap(), [ORIGINAL_MODEL; 2]);
+
+        let sessions = SessionManager::new(conn.data_root());
+        let totals = sessions.get_session_usage_totals(&id).await.unwrap();
+        assert_eq!(totals.accumulated_cost, Some(4.0));
+
+        let reply = session
+            .prompt("Continue with the new model", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert_eq!(reply.text, "Done");
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [ORIGINAL_MODEL, ORIGINAL_MODEL, NEXT_MODEL]
+        );
+        let totals = sessions.get_session_usage_totals(&id).await.unwrap();
+        assert_eq!(totals.accumulated_cost, Some(4.0));
+        server.abort();
+    });
+}
+
+#[test]
+#[serial]
 fn model_overrides_follow_the_selection_and_are_reloaded_on_resume() {
     use goose::config::Config;
     use goose::session::SessionManager;

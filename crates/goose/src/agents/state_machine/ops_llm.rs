@@ -15,6 +15,7 @@ use oi_kit_providers::model::ModelConfig;
 
 use crate::agents::extension_manager::{get_tool_owner, recover_mangled_tool_name};
 use crate::agents::state_machine::GooseEffect;
+use crate::providers::canonical_cost::price_usage;
 
 pub(super) use oi_kit_agent::inference::chat_span;
 
@@ -31,6 +32,10 @@ impl GooseInferenceProvider {
 impl InferenceEffect for GooseEffect {
     fn record_usage(usage: ProviderUsage) -> Self {
         GooseEffect::RecordUsage(Box::new(usage))
+    }
+
+    fn record_request_usage(usage: ProviderUsage, provider: &str, model: &str) -> Self {
+        Self::record_usage(price_usage(provider, model, usage))
     }
 }
 
