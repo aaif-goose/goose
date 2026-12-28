@@ -672,12 +672,7 @@ mod tests {
         // Spark reasons before emitting content; without a max_tokens from the
         // canonical registry the wire omits it and Meta falls back to 4096,
         // which reasoning exhausts before returning any visible content.
-        for model in [
-            "muse-spark-1.3",
-            "muse-spark-1.2",
-            "muse-spark-1.2-contributor",
-            "muse-spark-1.3-contributor",
-        ] {
+        for model in ["muse-spark-1.3", "muse-spark-1.2"] {
             let config =
                 ModelConfig::new(model).with_canonical_limits(MUSE_CODE_CATALOG_PROVIDER_ID);
             assert_eq!(

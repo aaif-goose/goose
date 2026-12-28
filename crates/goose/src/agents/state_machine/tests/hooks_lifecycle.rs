@@ -43,7 +43,7 @@ impl HookTestEnv {
         }])
     }
 
-    fn invocations(&self) -> usize {
+    pub(in crate::agents::state_machine) fn invocations(&self) -> usize {
         std::fs::read_to_string(self.plugin_dir.join("hook.log"))
             .unwrap_or_default()
             .lines()
