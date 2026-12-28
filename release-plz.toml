@@ -47,6 +47,11 @@ release = true
 version_group = "oi-kit"
 
 [[package]]
+name = "oi-kit-acp"
+release = true
+version_group = "oi-kit"
+
+[[package]]
 name = "oi-kit-bindings"
 release = true
 version_group = "oi-kit"

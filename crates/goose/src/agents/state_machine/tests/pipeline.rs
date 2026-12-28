@@ -10,6 +10,7 @@ use super::calculator_extension::CalculatorExtension;
 use super::dummy_api::{DummyApi, ProviderFeatures};
 use crate::action_required_manager::ElicitationOutcome;
 use crate::agents::extension::ExtensionConfig;
+use crate::agents::provider_manager::Backend;
 use crate::agents::state_machine::tool_hooks::{fire_post_tool_hooks, fire_pre_tool_hooks};
 use crate::agents::state_machine::{
     messages_since_kickoff, Emitter, GooseEffect, Operation, RunStatus, StateMachine,
@@ -168,7 +169,7 @@ impl TestPipeline {
                 let services = StateMachineServices::with_config(config);
                 services
                     .providers
-                    .set_provider(&self.session_id, self.provider.clone())
+                    .set_backend(&self.session_id, Backend::Provider(self.provider.clone()))
                     .await;
                 enable_session_extensions(&services, &self.session, &self.calculator)
                     .await
@@ -862,8 +863,7 @@ async fn test_pipeline_with_components(
             GooseMode::Auto,
         )
         .await?;
-    let model_config = ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-        .with_canonical_limits("openai");
+    let model_config = ModelConfig::new("gpt-6.1-sol").with_canonical_limits("openai");
     session_manager
         .update(&session.id)
         .provider_name("openai")

@@ -195,7 +195,6 @@ fs2 = { workspace = true }
 tokio-stream = { workspace = true, features = ["io-util"] }
 tempfile = { workspace = true }
 tokio-util = { workspace = true, features = ["compat", "rt"] }
-agent-client-protocol-schema = { workspace = true }
 agent-client-protocol = { workspace = true, features = [
     "unstable_end_turn_token_usage",
     "unstable_session_fork",
@@ -248,6 +247,7 @@ subtle = { version = "2.5", default-features = false, features = ["std"] }
 gethostname = "1.1.0"
 boa_engine = { version = "0.22", default-features = false, optional = true, features = ["fuzz"] }
 psl = { version = "2.1.275", optional = true }
+oi-kit-acp = { path = "../oi-kit-acp" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winapi = { workspace = true, features = ["accctrl", "aclapi", "fileapi", "handleapi", "jobapi2", "minwinbase", "processthreadsapi", "sddl", "securitybaseapi", "synchapi", "winbase", "winerror"] }
@@ -287,6 +287,7 @@ dtor = { version = "1.0.5", default-features = false, features = ["proc_macro"] 
 tower = { version = "0.5.2", default-features = false, features = ["util"] }
 pkcs8 = { version = "0.11", default-features = false, features = ["alloc", "std"] }
 oi-kit-agent = { path = "../oi-kit-agent", default-features = false, features = ["test-support"] }
+oi-kit-acp = { path = "../oi-kit-acp", features = ["test-support"] }
 
 [[example]]
 name = "agent"

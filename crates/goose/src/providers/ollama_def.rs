@@ -7,7 +7,8 @@ use url::Url;
 use crate::{
     config::{declarative_providers::DeclarativeProviderConfig, Config},
     providers::{
-        base::ProviderDef, command_auth::CommandAuthProvider,
+        base::ProviderDef,
+        command_auth::{restrict_redirects_if_custom_header, CommandAuthProvider},
         custom_provider_config::ConfigKeyResolver,
     },
     session_context::{
@@ -107,19 +108,21 @@ pub fn from_custom_config(
         config.session_id_header_override.as_deref(),
     )?;
     ollama::from_declarative_config(config, tls_config, ConfigKeyResolver::new(Config::global()))
-        .map(|builder| {
+        .and_then(|builder| {
             builder
-                .map_api_client(|api_client| {
+                .try_map_api_client(|api_client| {
                     let api_client = api_client.with_request_builder(request_builder);
                     match auth_override {
-                        Some(auth_config) => api_client.with_auth(AuthMethod::Custom(Box::new(
-                            CommandAuthProvider::new(&auth_config, "Authorization", "Bearer "),
-                        ))),
-                        None => api_client,
+                        Some(auth_config) => restrict_redirects_if_custom_header(
+                            api_client.with_auth(AuthMethod::Custom(Box::new(
+                                CommandAuthProvider::new(&auth_config, "Authorization", "Bearer "),
+                            ))),
+                            &auth_config,
+                        ),
+                        None => Ok(api_client),
                     }
                 })
-                .options(options_from_config())
-                .build()
+                .map(|builder| builder.options(options_from_config()).build())
         })
 }
 

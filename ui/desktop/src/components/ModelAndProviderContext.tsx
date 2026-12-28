@@ -47,9 +47,9 @@ interface ModelAndProviderContextType {
   currentModel: string | null;
   currentProvider: string | null;
   changeModel: (sessionId: string | null, model: Model) => Promise<boolean>;
-  getCurrentModelAndProvider: () => Promise<{ model: string; provider: string }>;
+  getCurrentModelAndProvider: () => Promise<{ model: string | null; provider: string }>;
   getFallbackModelAndProvider: () => Promise<{ model: string; provider: string }>;
-  getCurrentModelAndProviderForDisplay: () => Promise<{ model: string; provider: string }>;
+  getCurrentModelAndProviderForDisplay: () => Promise<{ model: string | null; provider: string }>;
   getCurrentModelDisplayName: () => Promise<string>;
   getCurrentProviderDisplayName: () => Promise<string>; // Gets provider display name from subtext
   refreshCurrentModelAndProvider: () => Promise<void>;
@@ -75,12 +75,12 @@ function patchAcpSessionProviderModel(
   acpChatSessionActions.setSessionMetadata(sessionId, {
     ...currentSession,
     provider_name: providerId ?? currentSession.provider_name,
-    model_config: modelId
-      ? {
-          ...(currentSession.model_config ?? { toolshim: false }),
-          model_name: modelId,
-        }
-      : currentSession.model_config,
+    model_config:
+      modelId === undefined
+        ? currentSession.model_config
+        : modelId === ''
+          ? { toolshim: false, model_name: '' }
+          : { ...(currentSession.model_config ?? { toolshim: false }), model_name: modelId },
   });
 }
 
@@ -101,7 +101,8 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
             sessionId,
             providerName,
             modelName,
-            model.request_params?.thinking_effort ?? null
+            model.request_params?.thinking_effort ?? null,
+            (partial) => patchAcpSessionProviderModel(sessionId, partial)
           );
           patchAcpSessionProviderModel(sessionId, applied);
         }
@@ -167,7 +168,7 @@ export const ModelAndProviderProvider: React.FC<ModelAndProviderProviderProps> =
       console.error(`Failed to read default model or provider`);
       throw new Error('Failed to read default model or provider');
     }
-    if (!model || !provider) {
+    if (!provider) {
       return getFallbackModelAndProvider();
     }
     return { model: model, provider: provider };

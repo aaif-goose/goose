@@ -506,7 +506,7 @@ export default function BaseChat({
 
             {messages.length > 0 || recipe ? (
               <>
-                <SearchView key={sessionId}>
+                <SearchView key={sessionId} className="mx-auto w-full max-w-3xl">
                   <div ref={conversationRef}>
                     <MessageList
                       messages={messages}
@@ -567,7 +567,7 @@ export default function BaseChat({
         ) : (
           <ChatInputCard
             className={cn(
-              'relative z-30 mx-4 mb-4',
+              'relative z-30 mx-auto mb-4 w-[calc(100%-2rem)] max-w-3xl',
               !disableAnimation && 'animate-[fadein_400ms_ease-in_forwards]'
             )}
           >

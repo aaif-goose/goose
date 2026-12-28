@@ -98,8 +98,7 @@ async fn agent_with(
     services
         .update_provider(
             provider,
-            ModelConfig::new(oi_kit_providers::openai::OPEN_AI_DEFAULT_MODEL)
-                .with_canonical_limits("openai"),
+            ModelConfig::new("gpt-6.1-sol").with_canonical_limits("openai"),
             &session.id,
         )
         .await?;

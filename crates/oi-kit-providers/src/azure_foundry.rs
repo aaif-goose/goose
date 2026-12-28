@@ -21,28 +21,11 @@ use crate::openai_compatible::{handle_response_openai_compat, OpenAiCompatiblePr
 
 pub const AZURE_FOUNDRY_PROVIDER_NAME: &str = "azure_foundry";
 const AZURE_FOUNDRY_CATALOG_PROVIDER_ID: &str = "azure";
-pub const AZURE_FOUNDRY_DEFAULT_MODEL: &str = "Phi-4";
 pub const AZURE_FOUNDRY_DOC_URL: &str =
     "https://learn.microsoft.com/azure/ai-foundry/foundry-models/how-to/inference";
 
 const DEPLOYMENT_METADATA_TIMEOUT_SECS: u64 = 5;
 const DEPLOYMENT_METADATA_TTL_SECS: u64 = 60;
-
-pub const AZURE_FOUNDRY_KNOWN_MODELS: &[&str] = &[
-    "Phi-4",
-    "Phi-4-mini",
-    "Meta-Llama-3.3-70B-Instruct",
-    "Mistral-large-2411",
-    "Cohere-command-r-plus-08-2024",
-    "AI21-Jamba-1.5-Large",
-    "DeepSeek-V3",
-    "glm-4.7",
-    "Kimi-K2-Instruct",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6",
-    "gpt-5",
-    "o3",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndpointKind {
@@ -169,8 +152,6 @@ impl ProviderDescriptor for AzureFoundryProvider {
             AZURE_FOUNDRY_PROVIDER_NAME,
             "Azure AI Foundry",
             "OpenAI, Anthropic, and partner models deployed through Azure AI Foundry",
-            AZURE_FOUNDRY_DEFAULT_MODEL,
-            AZURE_FOUNDRY_KNOWN_MODELS.to_vec(),
             AZURE_FOUNDRY_DOC_URL,
             vec![
                 ConfigKey::new("AZURE_FOUNDRY_ENDPOINT", true, false, None, true),
@@ -488,10 +469,9 @@ impl Provider for AzureFoundryProvider {
             return Ok(vec![model.clone()]);
         }
         if !is_project_endpoint(&self.endpoint) {
-            return Ok(AZURE_FOUNDRY_KNOWN_MODELS
-                .iter()
-                .map(ToString::to_string)
-                .collect());
+            return Ok(crate::canonical::catalog_model_names(
+                self.catalog_provider_id(),
+            ));
         }
         let (models, deployments) = self.fetch_deployments().await?;
         *self
@@ -510,10 +490,12 @@ impl Provider for AzureFoundryProvider {
             return Ok(vec![model_info_for_deployment(model, model)]);
         }
         if !is_project_endpoint(&self.endpoint) {
-            return Ok(AZURE_FOUNDRY_KNOWN_MODELS
-                .iter()
-                .map(|model| model_info_for_deployment(model, model))
-                .collect());
+            return Ok(
+                crate::canonical::catalog_model_names(self.catalog_provider_id())
+                    .iter()
+                    .map(|model| model_info_for_deployment(model, model))
+                    .collect(),
+            );
         }
         let (models, deployments) = self.fetch_deployments().await?;
         let model_info = models

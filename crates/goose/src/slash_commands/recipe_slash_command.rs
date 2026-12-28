@@ -32,29 +32,28 @@ pub fn list_commands() -> Vec<SlashCommandMapping> {
         })
 }
 
-fn save_slash_commands(commands: Vec<SlashCommandMapping>) -> Result<()> {
-    Config::global()
-        .set_param(SLASH_COMMANDS_CONFIG_KEY, &commands)
-        .map_err(|e| anyhow::anyhow!("Failed to save slash commands: {}", e))
-}
-
 pub fn set_recipe_slash_command(recipe_path: PathBuf, command: Option<String>) -> Result<()> {
     let recipe_path_str = recipe_path.to_string_lossy().to_string();
-
-    let mut commands = list_commands();
-    commands.retain(|mapping| mapping.recipe_path != recipe_path_str);
-
-    if let Some(cmd) = command {
-        let normalized_cmd = cmd.trim_start_matches('/').to_lowercase();
-        if !normalized_cmd.is_empty() {
+    let config = Config::global();
+    config.update_write_config(|values| {
+        let mut commands: Vec<SlashCommandMapping> =
+            config.param_for_update(values, SLASH_COMMANDS_CONFIG_KEY);
+        commands.retain(|mapping| mapping.recipe_path != recipe_path_str);
+        if let Some(command) = command
+            .map(|command| command.trim_start_matches('/').to_lowercase())
+            .filter(|command| !command.is_empty())
+        {
             commands.push(SlashCommandMapping {
-                command: normalized_cmd,
+                command,
                 recipe_path: recipe_path_str,
             });
         }
-    }
-
-    save_slash_commands(commands)
+        values.insert(
+            SLASH_COMMANDS_CONFIG_KEY.into(),
+            serde_yaml::to_value(commands)?,
+        );
+        Ok(())
+    })
 }
 
 pub fn runnable_recipes() -> Vec<(String, PathBuf)> {

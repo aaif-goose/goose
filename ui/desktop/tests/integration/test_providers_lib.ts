@@ -149,7 +149,7 @@ function getProviders(): ProviderConfig[] {
     },
     {
       provider: 'cursor-agent',
-      models: ['auto'],
+      models: ['current'],
       agentic: true,
       available: () => hasCmd('cursor-agent'),
     },

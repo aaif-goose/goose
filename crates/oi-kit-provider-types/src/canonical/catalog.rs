@@ -164,7 +164,6 @@ pub struct ProviderSetupCatalogEntry {
     pub provider_id: String,
     pub display_name: String,
     pub category: ProviderSetupCategory,
-    pub acp: bool,
     pub description: String,
     pub setup_method: ProviderSetupMethod,
     pub docs_url: Option<String>,
@@ -182,8 +181,6 @@ pub struct ProviderSetupCatalogEntry {
 #[serde(deny_unknown_fields)]
 pub struct ProviderSetupMetadata {
     pub category: ProviderSetupCategory,
-    #[serde(default)]
-    pub acp: bool,
     pub setup_method: ProviderSetupMethod,
     pub group: ProviderSetupGroup,
     #[serde(default)]
@@ -220,7 +217,6 @@ impl ProviderSetupMetadata {
     ) -> Self {
         Self {
             category,
-            acp: false,
             setup_method,
             group,
             docs_url: None,
@@ -277,11 +273,6 @@ impl ProviderSetupMetadata {
             auth,
             auth_status,
         };
-        self
-    }
-
-    pub fn with_acp(mut self) -> Self {
-        self.acp = true;
         self
     }
 
@@ -375,7 +366,6 @@ fn setup_entry_from_metadata(metadata: ProviderMetadata) -> Option<ProviderSetup
         provider_id: metadata.name,
         display_name: metadata.display_name,
         category: setup.category,
-        acp: setup.acp,
         description: metadata.description,
         setup_method: setup.setup_method,
         docs_url: setup
@@ -462,7 +452,6 @@ pub fn get_setup_catalog_entries(
         provider_id: "goose".to_string(),
         display_name: "Goose".to_string(),
         category: ProviderSetupCategory::Agent,
-        acp: false,
         description: "Block's open-source coding agent".to_string(),
         setup_method: ProviderSetupMethod::None,
         docs_url: None,
@@ -517,15 +506,8 @@ pub fn get_provider_template(provider_id: &str) -> Option<ProviderTemplate> {
                 .get_all_models_for_provider(provider_id)
                 .into_iter()
                 .map(|model| {
-                    // Extract just the model ID (without provider prefix)
-                    let model_id = model
-                        .id
-                        .strip_prefix(&format!("{}/", provider_id))
-                        .unwrap_or(&model.id)
-                        .to_string();
-
                     ModelTemplate {
-                        id: model_id,
+                        id: model.wire_id().to_string(),
                         name: model.name.clone(),
                         context_limit: model.limit.context,
                         capabilities: ModelCapabilities {
@@ -564,7 +546,7 @@ mod tests {
         category: ProviderSetupCategory,
         group: ProviderSetupGroup,
     ) -> ProviderMetadata {
-        ProviderMetadata::new(name, display_name, "", "", vec![], "", vec![]).with_setup(
+        ProviderMetadata::new(name, display_name, "", "", vec![]).with_setup(
             ProviderSetupMetadata::new(category, ProviderSetupMethod::ConfigFields, group),
         )
     }
@@ -608,8 +590,6 @@ mod tests {
             "Example",
             "",
             "",
-            vec![],
-            "",
             vec![ConfigKey::new("EXAMPLE_TOKEN", true, true, None, true)],
         )
         .with_setup(ProviderSetupMetadata::api_key(ProviderSetupGroup::Default));
@@ -628,8 +608,6 @@ mod tests {
             "example",
             "Example",
             "",
-            "",
-            vec![],
             "",
             vec![ConfigKey::new("EXAMPLE_TOKEN", true, true, None, true)],
         )

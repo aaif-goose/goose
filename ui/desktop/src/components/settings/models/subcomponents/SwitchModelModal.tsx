@@ -14,6 +14,7 @@ import { Button } from '../../../ui/button';
 import { QUICKSTART_GUIDE_URL } from '../../providers/modal/constants';
 import { Input } from '../../../ui/input';
 import { Select } from '../../../ui/Select';
+import { selectedModelOption } from './selectedModelOption';
 import {
   acpListProviderDetails,
   acpReadThinkingEffort,
@@ -923,9 +924,7 @@ export const SwitchModelModal = ({
                                 label: intl.formatMessage(i18n.loadingModels),
                                 isDisabled: true,
                               }
-                            : model
-                              ? { value: model, label: model }
-                              : null
+                            : selectedModelOption(filteredModelOptions, model)
                         }
                         placeholder={intl.formatMessage(i18n.selectModelPlaceholder)}
                         isClearable

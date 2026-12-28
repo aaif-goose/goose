@@ -18,10 +18,8 @@ const provider = (name: string, displayName: string, overrides = {}): ProviderDe
     name,
     display_name: displayName,
     description: '',
-    default_model: '',
     model_doc_link: '',
     config_keys: [],
-    known_models: [],
   },
   ...overrides,
 });

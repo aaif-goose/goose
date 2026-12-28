@@ -19,7 +19,7 @@ function HeroSection() {
         <p className={styles.heroSubtitle}>
           Your open source AI agent. Use goose on desktop or in the terminal, or
           build agents into your own applications with the{" "}
-          <Link to="/docs/oi-kit/">Open Intelligence Kit (oi-kit)</Link>.
+          <Link to="https://www.oi-kit.org/">Open Intelligence Kit (oi-kit)</Link>.
         </p>
         <div className={styles.heroActions}>
           <Link
@@ -120,7 +120,7 @@ function FeaturesSection() {
                 Build agents on oi-kit that run across native apps, servers, and
                 the browser, and resume from saved state. Use the runtime
                 components behind goose, with control over models, tools, and
-                agent behavior. <Link to="/docs/oi-kit/">Explore oi-kit</Link>.
+                agent behavior. <Link to="https://www.oi-kit.org/">Explore oi-kit</Link>.
               </p>
             }
           />

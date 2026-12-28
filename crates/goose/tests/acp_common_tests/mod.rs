@@ -1334,9 +1334,6 @@ pub async fn run_prompt_model_mismatch<C: Connection>() {
         ..Default::default()
     };
 
-    // Server starts on gpt-4o; client is configured with TEST_MODEL.
-    // If session_model is seeded from the response, stream() detects the
-    // mismatch and sends set_model(TEST_MODEL) before prompting.
     drop(new_basic_session::<C>(config).await);
 }
 

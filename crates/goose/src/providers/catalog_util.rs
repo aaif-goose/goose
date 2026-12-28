@@ -76,8 +76,7 @@ mod tests {
         let metadata = zai.metadata();
         assert_eq!(metadata.display_name, "Z.AI");
         assert!(
-            !metadata.known_models.is_empty(),
-            "z.ai should have known models"
+            !super::super::canonical::catalog_model_names(zai.catalog_provider_id()).is_empty()
         );
         assert!(
             metadata
@@ -127,7 +126,7 @@ mod tests {
             .find(|entry| entry.provider_id == "goose")
             .expect("setup catalog should include synthetic goose");
         assert_eq!(goose.category, ProviderSetupCategory::Agent);
-        assert!(!goose.acp);
+        assert!(!crate::providers::is_acp_provider(&goose.provider_id));
         assert_eq!(goose.setup_method, ProviderSetupMethod::None);
         assert!(goose.fields.is_empty());
 
@@ -136,14 +135,14 @@ mod tests {
             .find(|entry| entry.provider_id == "cursor-agent")
             .expect("setup catalog should include cursor-agent");
         assert_eq!(cursor.category, ProviderSetupCategory::Agent);
-        assert!(!cursor.acp);
+        assert!(crate::providers::is_acp_provider(&cursor.provider_id));
 
         let claude = entries
             .iter()
             .find(|entry| entry.provider_id == "claude-acp")
             .expect("setup catalog should include claude-acp");
         assert_eq!(claude.category, ProviderSetupCategory::Agent);
-        assert!(claude.acp);
+        assert!(crate::providers::is_acp_provider(&claude.provider_id));
 
         let ollama = entries
             .iter()

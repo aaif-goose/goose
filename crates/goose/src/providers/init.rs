@@ -7,17 +7,15 @@ use super::local_inference::LocalInferenceProvider;
 #[cfg(feature = "aws-providers")]
 use super::sagemaker_tgi::SageMakerTgiProvider;
 use super::{
-    amp_acp::AmpAcpProvider,
+    amp_acp,
     avian::AvianProvider,
     azure::AzureProvider,
     base::{Provider, ProviderMetadata},
     chatgpt_codex::ChatGptCodexProvider,
-    claude_acp::ClaudeAcpProvider,
+    claude_acp,
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
-    codex_acp::CodexAcpProvider,
-    copilot_acp::CopilotAcpProvider,
-    cursor_agent::CursorAgentProvider,
+    codex_acp, copilot_acp, cursor_agent,
     gcpvertexai::GcpVertexAIProvider,
     gemini_cli::GeminiCliProvider,
     gemini_oauth::GeminiOAuthProvider,
@@ -27,7 +25,7 @@ use super::{
     kimicode::KimiCodeProvider,
     litellm::LiteLLMProvider,
     nanogpt::NanoGptProvider,
-    pi_acp::PiAcpProvider,
+    pi_acp,
     provider_registry::ProviderRegistry,
     snowflake_def::SnowflakeProviderDef,
     tetrate::TetrateProvider,
@@ -55,22 +53,28 @@ use std::sync::LazyLock;
 static REGISTRY: LazyLock<RwLock<ProviderRegistry>> = LazyLock::new(init_registry);
 
 fn init_registry() -> RwLock<ProviderRegistry> {
+    oi_kit_providers::api_client::set_user_agent(reqwest::header::HeaderValue::from_static(
+        concat!("goose/", env!("CARGO_PKG_VERSION")),
+    ));
     let tls_config =
         crate::config::tls::provider_tls_config_from_config(crate::config::Config::global())
             .expect("failed to load provider TLS config");
     let mut registry = ProviderRegistry::new(tls_config).with_providers(|registry| {
         use super::inventory::registrations;
 
-        registry.register_with_inventory::<AmpAcpProvider>(
-            false,
-            Some(registrations::amp_acp_inventory()),
+        registry.register_agent(
+            amp_acp::metadata(),
+            registrations::amp_acp_inventory(),
+            amp_acp::agent_config,
         );
         registry.register_with_inventory::<AnthropicProviderDef>(
             true,
             Some(registrations::anthropic_inventory()),
         );
-        registry.register::<AvianProvider>(false);
-        registry.register::<AzureProvider>(false);
+        registry
+            .register_with_inventory::<AvianProvider>(false, Some(registrations::refresh_only()));
+        registry
+            .register_with_inventory::<AzureProvider>(false, Some(registrations::refresh_only()));
         registry.register_with_inventory::<AzureFoundryProviderDef>(
             true,
             Some(registrations::azure_foundry_inventory()),
@@ -83,23 +87,30 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             true,
             Some(registrations::chatgpt_codex_inventory()),
         );
-        registry.register_with_inventory::<ClaudeAcpProvider>(
-            false,
-            Some(registrations::claude_acp_inventory()),
+        registry.register_agent(
+            claude_acp::metadata(),
+            registrations::claude_acp_inventory(),
+            claude_acp::agent_config,
         );
-        registry.register::<ClaudeCodeProvider>(false);
-        registry.register_with_inventory::<CodexAcpProvider>(
-            false,
-            Some(registrations::codex_acp_inventory()),
-        );
-        registry.register_with_inventory::<CopilotAcpProvider>(
-            false,
-            Some(registrations::copilot_acp_inventory()),
-        );
-        registry.register::<CodexProvider>(false);
-        registry.register_with_inventory::<CursorAgentProvider>(
+        registry.register_with_inventory::<ClaudeCodeProvider>(
             false,
             Some(registrations::refresh_only()),
+        );
+        registry.register_agent(
+            codex_acp::metadata(),
+            registrations::codex_acp_inventory(),
+            codex_acp::agent_config,
+        );
+        registry.register_agent(
+            copilot_acp::metadata(),
+            registrations::copilot_acp_inventory(),
+            copilot_acp::agent_config,
+        );
+        registry.register::<CodexProvider>(false);
+        registry.register_agent(
+            cursor_agent::metadata(),
+            registrations::cursor_agent_inventory(),
+            cursor_agent::agent_config,
         );
         registry.register_with_inventory::<DatabricksProviderDef>(
             true,
@@ -122,7 +133,8 @@ fn init_registry() -> RwLock<ProviderRegistry> {
             true,
             Some(registrations::refresh_only()),
         );
-        registry.register::<GondolaProvider>(false);
+        registry
+            .register_with_inventory::<GondolaProvider>(false, Some(registrations::refresh_only()));
         registry.register_with_inventory::<GoogleProviderDef>(
             true,
             Some(registrations::google_inventory()),
@@ -170,12 +182,16 @@ fn init_registry() -> RwLock<ProviderRegistry> {
                     .is_ok()
             })),
         );
-        registry.register_with_inventory::<PiAcpProvider>(
-            false,
-            Some(registrations::pi_acp_inventory()),
+        registry.register_agent(
+            pi_acp::metadata(),
+            registrations::pi_acp_inventory(),
+            pi_acp::agent_config,
         );
         #[cfg(feature = "aws-providers")]
-        registry.register::<SageMakerTgiProvider>(false);
+        registry.register_with_inventory::<SageMakerTgiProvider>(
+            false,
+            Some(registrations::refresh_only()),
+        );
         registry.register::<SnowflakeProviderDef>(false);
         registry
             .register_with_inventory::<TetrateProvider>(true, Some(registrations::refresh_only()));
@@ -235,6 +251,15 @@ fn load_custom_providers_into_registry(registry: &mut ProviderRegistry) -> Resul
 
 async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     &REGISTRY
+}
+
+pub(crate) fn maps_all_responses_efforts(provider_name: &str) -> bool {
+    REGISTRY
+        .read()
+        .unwrap()
+        .entries
+        .get(provider_name)
+        .is_some_and(|entry| entry.maps_all_responses_efforts)
 }
 
 pub fn catalog_provider_id(provider_name: &str) -> String {
@@ -358,7 +383,6 @@ mod tests {
 
         assert!(meta.featured);
         assert_eq!(meta.display_name, "Hugging Face");
-        assert_eq!(meta.default_model, "Qwen/Qwen3-Coder-480B-A35B-Instruct");
         assert!(meta
             .config_keys
             .iter()
@@ -374,7 +398,6 @@ mod tests {
 
         assert_eq!(meta.name, "aimlapi");
         assert_eq!(meta.display_name, "AI/ML API");
-        assert_eq!(meta.default_model, "openai/gpt-5-5");
         assert!(meta
             .config_keys
             .iter()
@@ -404,7 +427,6 @@ mod tests {
         let meta = gondola.metadata();
 
         assert_eq!(meta.name, "gondola");
-        assert_eq!(meta.default_model, "deepseek-v4-flash");
         assert!(meta
             .config_keys
             .iter()
@@ -420,7 +442,6 @@ mod tests {
 
         assert_eq!(meta.name, "lemonade");
         assert_eq!(meta.display_name, "Lemonade");
-        assert!(meta.default_model.is_empty());
         assert!(meta
             .config_keys
             .iter()
@@ -553,7 +574,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_goose_context_limit_overrides_known_models_and_defaults() {
+    async fn test_goose_context_limit_overrides_catalog_and_defaults() {
         let _guard = env_lock::lock_env([
             ("GOOSE_PATH_ROOT", None::<&str>),
             ("GOOSE_CONTEXT_LIMIT", Some("1000000")),

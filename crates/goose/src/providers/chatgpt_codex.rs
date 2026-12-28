@@ -48,7 +48,6 @@ const HTML_AUTO_CLOSE_TIMEOUT_MS: u64 = 2000;
 
 const CHATGPT_CODEX_PROVIDER_NAME: &str = "chatgpt_codex";
 const CHATGPT_CODEX_CATALOG_PROVIDER_ID: &str = "openai";
-pub const CHATGPT_CODEX_DEFAULT_MODEL: &str = "gpt-5.5";
 
 #[derive(Debug)]
 pub struct ChatGptCodexModelAttrs {
@@ -57,7 +56,7 @@ pub struct ChatGptCodexModelAttrs {
     pub context_limit: Option<usize>,
 }
 
-pub const CHATGPT_CODEX_KNOWN_MODELS: &[ChatGptCodexModelAttrs] = &[
+pub const CODEX_REASONING_OVERRIDES: &[ChatGptCodexModelAttrs] = &[
     ChatGptCodexModelAttrs {
         name: "gpt-6.2-sol",
         reasoning_levels: &["low", "medium", "high", "xhigh"],
@@ -130,15 +129,11 @@ const CHATGPT_CODEX_DOC_URL: &str = "https://openai.com/chatgpt";
 const DEFAULT_REASONING_LEVELS: &[&str] = &["low", "medium", "high"];
 
 pub fn reasoning_levels_for_model(model_name: &str) -> &'static [&'static str] {
-    CHATGPT_CODEX_KNOWN_MODELS
+    CODEX_REASONING_OVERRIDES
         .iter()
         .find(|m| m.name == model_name)
         .map(|m| m.reasoning_levels)
         .unwrap_or(DEFAULT_REASONING_LEVELS)
-}
-
-fn known_model_names() -> Vec<&'static str> {
-    CHATGPT_CODEX_KNOWN_MODELS.iter().map(|m| m.name).collect()
 }
 
 #[derive(Debug)]
@@ -1168,8 +1163,6 @@ impl oi_kit_providers::base::ProviderDescriptor for ChatGptCodexProvider {
             CHATGPT_CODEX_PROVIDER_NAME,
             "ChatGPT Codex",
             "Use your ChatGPT Plus/Pro subscription for GPT-5 Codex models via OAuth",
-            CHATGPT_CODEX_DEFAULT_MODEL,
-            known_model_names(),
             CHATGPT_CODEX_DOC_URL,
             vec![ConfigKey::new_oauth(
                 "CHATGPT_CODEX_TOKEN",
@@ -1290,18 +1283,13 @@ impl Provider for ChatGptCodexProvider {
         Ok(())
     }
 
-    async fn fetch_supported_models(&self) -> Result<Vec<String>, ProviderError> {
-        Ok(known_model_names().into_iter().map(String::from).collect())
-    }
-
     async fn get_context_limit(&self, model: &str, override_limit: Option<usize>) -> usize {
-        let known_limit = CHATGPT_CODEX_KNOWN_MODELS
+        let codex_limit = CODEX_REASONING_OVERRIDES
             .iter()
             .find(|m| m.name == model)
             .and_then(|m| m.context_limit);
         oi_kit_providers::context_limit::ContextLimitResolver::new(self.catalog_provider_id())
-            .resolve(model, override_limit, || async { Ok(known_limit) })
-            .await
+            .resolve_local(model, override_limit.or(codex_limit))
     }
 }
 
@@ -2008,16 +1996,6 @@ mod tests {
     #[test_case("unknown-model", &["low", "medium", "high"]; "unknown model gets default reasoning levels")]
     fn test_reasoning_levels_for_model(model: &str, expected: &[&str]) {
         assert_eq!(reasoning_levels_for_model(model), expected);
-    }
-
-    #[test]
-    fn test_known_model_names_include_gpt_5_6_models() {
-        let names = known_model_names();
-
-        assert!(names.contains(&"gpt-5.6-sol"));
-        assert!(names.contains(&"gpt-5.6-terra"));
-        assert!(names.contains(&"gpt-5.6-luna"));
-        assert!(names.contains(&"gpt-5.6"));
     }
 
     #[test_case("gpt-5.4", false)]

@@ -2,8 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::SourceEntry;
-use oi_kit_agent::skills::SkillSource;
+use oi_kit_agent::skills::{Skill, SkillSource};
 
 use crate::session::Session;
 
@@ -17,15 +16,11 @@ pub(crate) struct GooseSkillSource;
 
 #[async_trait]
 impl SkillSource<Session> for GooseSkillSource {
-    async fn skills(&self, session: &Session) -> Result<Vec<SourceEntry>> {
+    async fn skills(&self, session: &Session) -> Result<Vec<Skill>> {
         crate::skills::skills_for_session(&session.working_dir)
     }
 
-    async fn read_supporting_file(
-        &self,
-        skill: &SourceEntry,
-        relative_path: &Path,
-    ) -> Result<String> {
+    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String> {
         let skill_dir = Path::new(&skill.path).canonicalize()?;
         let name = format!(
             "{}/{}",
@@ -43,12 +38,12 @@ impl SkillSource<Session> for GooseSkillSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use goose_acp_types::custom_requests::SourceType;
+    use oi_kit_agent::skills::SkillKind;
     use std::collections::HashMap;
 
-    fn skill_at(skill_dir: &Path, file: &Path) -> SourceEntry {
-        SourceEntry {
-            source_type: SourceType::Skill,
+    fn skill_at(skill_dir: &Path, file: &Path) -> Skill {
+        Skill {
+            kind: SkillKind::Filesystem,
             name: "test-skill".to_string(),
             description: String::new(),
             content: String::new(),

@@ -186,8 +186,6 @@ impl goose::providers::base::ProviderDescriptor for MockCompactionProvider {
             name: "mock".to_string(),
             display_name: "Mock Compaction Provider".to_string(),
             description: "Mock provider for compaction testing".to_string(),
-            default_model: "mock-model".to_string(),
-            known_models: vec![],
             model_doc_link: "".to_string(),
             config_keys: vec![],
             setup_steps: vec![],

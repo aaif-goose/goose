@@ -26,7 +26,6 @@ use rmcp::model::Tool;
 
 const LITELLM_PROVIDER_NAME: &str = "litellm";
 const LITELLM_DEFAULT_HOST: &str = "http://localhost:4000";
-pub const LITELLM_DEFAULT_MODEL: &str = "gpt-4o-mini";
 pub const LITELLM_DOC_URL: &str = "https://docs.litellm.ai/docs/";
 
 const MODEL_INFO_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -221,8 +220,6 @@ impl oi_kit_providers::base::ProviderDescriptor for LiteLLMProvider {
             LITELLM_PROVIDER_NAME,
             "LiteLLM",
             "LiteLLM proxy supporting multiple models with automatic prompt caching",
-            LITELLM_DEFAULT_MODEL,
-            vec![],
             LITELLM_DOC_URL,
             vec![
                 ConfigKey::new("LITELLM_API_KEY", true, true, None, true),

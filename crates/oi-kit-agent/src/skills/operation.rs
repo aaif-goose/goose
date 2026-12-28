@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
 use oi_kit_provider_types::conversation::Conversation;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
@@ -14,7 +13,7 @@ use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool};
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 
-use super::{loaded_skill_context, skill_content_with_args};
+use super::{loaded_skill_context, skill_content_with_args, Skill, SkillKind};
 use crate::command::Command;
 use crate::operation::{
     applied, messages_since_kickoff, not_applicable, yielded_with, ConversationEffect, Emitter,
@@ -27,14 +26,10 @@ pub const LOAD_SKILL_TOOL_NAME: &str = "load_skill";
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 pub trait SkillSource<S>: MaybeSend + MaybeSync {
-    async fn skills(&self, session: &S) -> Result<Vec<SourceEntry>>;
+    async fn skills(&self, session: &S) -> Result<Vec<Skill>>;
 
     /// `relative_path` is one of `skill.supporting_files`, relative to `skill.path`.
-    async fn read_supporting_file(
-        &self,
-        skill: &SourceEntry,
-        relative_path: &Path,
-    ) -> Result<String>;
+    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String>;
 }
 
 pub struct SkillOperation<'a, S> {
@@ -55,19 +50,19 @@ impl<'a, S> SkillOperation<'a, S> {
         self
     }
 
-    async fn sorted_skills(&self, session: &S) -> Result<Vec<SourceEntry>> {
+    async fn sorted_skills(&self, session: &S) -> Result<Vec<Skill>> {
         let mut skills = self.source.skills(session).await?;
         skills.sort_by(|a, b| (&a.name, &a.path).cmp(&(&b.name, &b.path)));
         Ok(skills)
     }
 
-    fn installed_skills(&self, skills: &[SourceEntry]) -> String {
+    fn installed_skills(&self, skills: &[Skill]) -> String {
         if skills.is_empty() {
             return self.no_skills_help.clone();
         }
         let mut output = format!("**Installed skills ({}):**\n\n", skills.len());
         for skill in skills {
-            let builtin = if skill.source_type == SourceType::BuiltinSkill {
+            let builtin = if skill.kind == SkillKind::Builtin {
                 " *(builtin)*"
             } else {
                 ""
@@ -123,7 +118,7 @@ impl<'a, S> SkillOperation<'a, S> {
 
     async fn load_supporting_file(
         &self,
-        skill: &SourceEntry,
+        skill: &Skill,
         name: &str,
         relative_path: &str,
     ) -> Result<String> {
@@ -233,7 +228,7 @@ where
 }
 
 fn run_skill_command<E>(
-    skill: &SourceEntry,
+    skill: &Skill,
     arguments: &str,
     conversation: &Conversation,
     emit: &Emitter,

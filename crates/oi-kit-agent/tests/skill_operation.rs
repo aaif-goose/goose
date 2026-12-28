@@ -6,9 +6,8 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
-use goose_acp_types::custom_requests::{SourceEntry, SourceType};
 use oi_kit_agent::operation::{ConversationEffect, Emitter, Operation, OperationResult};
-use oi_kit_agent::skills::{SkillOperation, SkillSource, LOAD_SKILL_TOOL_NAME};
+use oi_kit_agent::skills::{Skill, SkillKind, SkillOperation, SkillSource, LOAD_SKILL_TOOL_NAME};
 use oi_kit_agent::slash_command::SlashCommandOperation;
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::Conversation;
@@ -21,9 +20,9 @@ struct Skills;
 
 #[async_trait]
 impl SkillSource<()> for Skills {
-    async fn skills(&self, _session: &()) -> Result<Vec<SourceEntry>> {
-        Ok(vec![SourceEntry {
-            source_type: SourceType::Skill,
+    async fn skills(&self, _session: &()) -> Result<Vec<Skill>> {
+        Ok(vec![Skill {
+            kind: SkillKind::Filesystem,
             name: "review".to_string(),
             description: "Review a component".to_string(),
             content: "Review $component against $standard.".to_string(),
@@ -38,11 +37,7 @@ impl SkillSource<()> for Skills {
         }])
     }
 
-    async fn read_supporting_file(
-        &self,
-        skill: &SourceEntry,
-        relative_path: &Path,
-    ) -> Result<String> {
+    async fn read_supporting_file(&self, skill: &Skill, relative_path: &Path) -> Result<String> {
         match relative_path.to_str() {
             Some("references/guide.md") => Ok(format!("{} guide body", skill.name)),
             _ => Err(anyhow!("unexpected read of {}", relative_path.display())),
@@ -177,5 +172,24 @@ async fn lists_skills_in_the_prompt_and_runs_them_as_commands() -> Result<()> {
     assert!(prompt
         .as_concat_text()
         .contains("Review Card against a11y."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn loaded_skill_titles_preserve_kind_labels() -> Result<()> {
+    let mut skill = Skills.skills(&()).await?.remove(0);
+    skill.supporting_files.clear();
+    for (kind, label) in [
+        (SkillKind::Filesystem, "skill"),
+        (SkillKind::Builtin, "builtin skill"),
+    ] {
+        skill.kind = kind;
+        assert_eq!(
+            oi_kit_agent::skills::loaded_skill_context(&skill, "Body"),
+            format!(
+                "# Loaded Skill: review ({label})\n\nReview a component\n\n## Content\n\nBody\n"
+            )
+        );
+    }
     Ok(())
 }

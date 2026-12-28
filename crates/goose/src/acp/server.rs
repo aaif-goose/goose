@@ -1,3 +1,4 @@
+use crate::acp::agent_session::effort_support;
 use crate::acp::custom_notifications::*;
 use crate::acp::custom_requests::*;
 pub(super) use crate::acp::response_builder::{
@@ -8,10 +9,11 @@ pub(super) use crate::acp::response_builder::{
     session_response_meta, should_refresh_inventory_for_session_init,
 };
 use crate::acp::tool_call_notifier::ToolCallNotifier;
-use crate::acp::{PermissionDecision, ACP_CURRENT_MODEL};
+use crate::acp::PermissionDecision;
 use crate::agents::extension::{Envs, PLATFORM_EXTENSIONS};
 use crate::agents::extension_config::hold_client_secret;
 use crate::agents::extension_manager::client_context;
+use crate::agents::provider_manager::Backend;
 use crate::agents::state_machine::{
     has_unapplied_tool_confirmation_response, pending_tool_confirmations,
 };
@@ -133,7 +135,7 @@ mod tool_notifications;
 mod tools;
 
 pub type AcpProviderFactory =
-    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Arc<dyn Provider>>> + Send + Sync>;
+    Arc<dyn Fn(String) -> BoxFuture<'static, Result<Backend>> + Send + Sync>;
 
 const ACP_VISIBLE_SESSION_TYPES: [SessionType; 3] =
     [SessionType::User, SessionType::Scheduled, SessionType::Acp];
@@ -209,6 +211,7 @@ async fn resume_saved_provider_session(
     }
 }
 
+pub(super) const UNSET_MODEL_ID: &str = "unset";
 pub(super) const DEFAULT_PROVIDER_ID: &str = "goose";
 pub(super) const DEFAULT_PROVIDER_LABEL: &str = "Goose (Default)";
 const PROVIDER_CONFIG_STATUS_CHECK_CONCURRENCY: usize = 16;
@@ -315,6 +318,8 @@ static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 pub struct AcpConnection {
     live_voice: Arc<LiveVoiceService>,
     closed_session_ids: Arc<Mutex<HashSet<String>>>,
+    pending_providers: Mutex<HashMap<String, String>>,
+    config_locks: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     services: Arc<StateMachineServices>,
     provider_factory: AcpProviderFactory,
     builtin_selection: AcpBuiltinSelection,
@@ -687,9 +692,11 @@ fn resolve_default_provider_model_config(
         agent_client_protocol::Error::internal_error()
             .data(format!("Failed to resolve provider: {}", error))
     })?;
-    let resolved_model = config.get_goose_model().map_err(|error| {
-        agent_client_protocol::Error::internal_error()
-            .data(format!("Failed to resolve model: {}", error))
+    let resolved_model = crate::config::configured_model_for_provider(config, &resolved_provider)
+        .ok_or_else(|| {
+        agent_client_protocol::Error::internal_error().data(format!(
+            "No model configured for provider '{resolved_provider}'; select a model in settings"
+        ))
     })?;
     let resolved_model_config =
         crate::model_config::model_config_from_user_config(&resolved_provider, &resolved_model)
@@ -946,32 +953,32 @@ impl AcpConnection {
                 })?;
             let provider_name = session.provider_name.clone();
             self.open_session(session_id).await?;
-            let provider = self
+            let backend = self
                 .services
-                .provider(session_id)
+                .backend(session_id)
                 .await
                 .internal_err_ctx("Failed to resolve session provider")?;
-            let context_limit =
-                crate::context_limit::get_context_limit(provider.as_ref(), &model_name)
-                    .await
-                    .internal_err_ctx("Failed to resolve context limit")?;
+            let context_limit = backend
+                .context_limit(&model_name)
+                .await
+                .internal_err_ctx("Failed to resolve context limit")?;
             let session = self
                 .services
                 .session_manager
                 .get_session(session_id, false)
                 .await
                 .internal_err_ctx("Failed to refresh session for setup notifications")?;
-            let current_provider = self
+            let current_backend = self
                 .services
-                .provider(session_id)
+                .backend(session_id)
                 .await
                 .internal_err_ctx("Failed to refresh session provider")?;
             let refreshed_model_name = session
                 .model_config
                 .as_ref()
                 .map(|model| model.model_name.as_str());
-            if provider_name.as_deref() != Some(provider.get_name())
-                || !Arc::ptr_eq(&provider, &current_provider)
+            if provider_name.as_deref() != Some(backend.name())
+                || !backend.ptr_eq(&current_backend)
                 || session.provider_name != provider_name
                 || refreshed_model_name != Some(model_name.as_str())
             {
@@ -1017,6 +1024,8 @@ impl AcpConnection {
         Ok(Self {
             live_voice: options.live_voice,
             closed_session_ids: Arc::new(Mutex::new(HashSet::new())),
+            pending_providers: Mutex::new(HashMap::new()),
+            config_locks: Mutex::default(),
             services,
             provider_factory: options.provider_factory,
             builtin_selection: options.builtin_selection,
@@ -1042,7 +1051,7 @@ impl AcpConnection {
         Ok(Config::global())
     }
 
-    async fn create_provider(&self, provider_name: &str) -> Result<Arc<dyn Provider>> {
+    async fn create_backend(&self, provider_name: &str) -> Result<Backend> {
         (self.provider_factory)(provider_name.to_string()).await
     }
 
@@ -1061,7 +1070,7 @@ impl AcpConnection {
         let services = self.services.clone();
         let session_id = goose_session.id.clone();
         tokio::spawn(async move {
-            let Some(mut inventory) = inventory_service
+            let Some(inventory) = inventory_service
                 .find_entry_for_provider(&provider_name)
                 .await
             else {
@@ -1070,8 +1079,8 @@ impl AcpConnection {
             if !should_refresh_inventory_for_session_init(&inventory) {
                 return;
             }
-            let provider = match services.provider(&session_id).await {
-                Ok(provider) => provider,
+            let backend = match services.backend(&session_id).await {
+                Ok(backend) => backend,
                 Err(error) => {
                     warn!(
                         provider = %provider_name,
@@ -1083,7 +1092,9 @@ impl AcpConnection {
                 }
             };
             inventory_service
-                .refresh_with_provider(&provider_name, &provider, &mut inventory, "session init")
+                .refresh_with(&provider_name, "session init", |toolshim| {
+                    backend.recommended_models(toolshim)
+                })
                 .await;
         });
     }
@@ -1225,21 +1236,41 @@ impl AcpConnection {
     }
 
     async fn subscribe_thinking_effort_updates(&self, session_id: &str) {
-        let Ok(provider) = self.services.provider(session_id).await else {
-            return;
-        };
-        let Some(mut updates) = provider.subscribe_thinking_effort_support() else {
+        let Ok(backend) = self.services.backend(session_id).await else {
             return;
         };
         let session_id = session_id.to_string();
         let tx = self.thinking_effort_update_tx.clone();
-        tokio::spawn(async move {
-            while updates.changed().await.is_ok() {
-                if tx.send(session_id.clone()).is_err() {
-                    break;
-                }
+        match backend {
+            Backend::Provider(provider) => {
+                let Some(mut updates) = provider.subscribe_thinking_effort_support() else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    while updates.changed().await.is_ok() {
+                        if tx.send(session_id.clone()).is_err() {
+                            break;
+                        }
+                    }
+                });
             }
-        });
+            Backend::Agent(agent) => {
+                let mut snapshots = agent.agent.subscribe();
+                let mut support = effort_support(&snapshots.borrow_and_update().config_options);
+                tokio::spawn(async move {
+                    while snapshots.changed().await.is_ok() {
+                        let latest = effort_support(&snapshots.borrow_and_update().config_options);
+                        if latest == support {
+                            continue;
+                        }
+                        support = latest;
+                        if tx.send(session_id.clone()).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
     }
 
     async fn start_thinking_effort_update_forwarder(self: &Arc<Self>, cx: &ConnectionTo<Client>) {
@@ -1253,6 +1284,7 @@ impl AcpConnection {
                 let Some(services) = services.upgrade() else {
                     break;
                 };
+                let _config = services.lock_config(&session_id).await;
                 if services
                     .closed_session_ids
                     .lock()
@@ -1876,6 +1908,7 @@ impl AcpConnection {
         run_id: String,
         cancel_token: CancellationToken,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         if self.closed_session_ids.lock().await.contains(session_id) {
             return Err(agent_client_protocol::Error::resource_not_found(Some(
                 session_id.to_string(),
@@ -2029,14 +2062,15 @@ impl AcpConnection {
         session: &Session,
         services: &Arc<StateMachineServices>,
     ) -> Result<usize, agent_client_protocol::Error> {
-        let provider = services
-            .provider(&session.id)
+        let backend = services
+            .backend(&session.id)
             .await
             .internal_err_ctx("Failed to resolve session provider")?;
         let model = session.model_config.as_ref().ok_or_else(|| {
             agent_client_protocol::Error::internal_error().data("Session has no model")
         })?;
-        crate::context_limit::get_context_limit(provider.as_ref(), &model.model_name)
+        backend
+            .context_limit(&model.model_name)
             .await
             .internal_err_ctx("Failed to resolve context limit")
     }
@@ -2277,9 +2311,12 @@ impl AcpConnection {
         let run_id = format!("run_{}", Uuid::new_v4());
         let cancel_token = CancellationToken::new();
 
-        self.open_session(&session_id).await?;
-        self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
-            .await?;
+        {
+            let _config = self.lock_config(&session_id).await;
+            self.open_session(&session_id).await?;
+            self.start_active_run(&session_id, run_id.clone(), cancel_token.clone())
+                .await?;
+        }
 
         // Frees the run if this future is dropped mid-prompt (e.g. the roaming
         // connection carrying it is revoked or lost); a normal completion's
@@ -2422,36 +2459,30 @@ impl AcpConnection {
         Ok(())
     }
 
-    async fn on_set_model(
+    // Keep each change and its published snapshot together, but never hold the
+    // session lock while discovering models or running a turn.
+    async fn lock_config(&self, session_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.config_locks.lock().await;
+            locks.retain(|_, lock| lock.strong_count() != 0);
+            let slot = locks.entry(session_id.to_owned()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let lock = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&lock);
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+
+    async fn require_selected_model(
         &self,
         session_id: &str,
-        model_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
-        self.open_session(session_id).await?;
-        let current_provider = self
-            .services
-            .provider(session_id)
-            .await
-            .internal_err_ctx("Failed to get provider")?;
-        let provider_name = current_provider.get_name().to_string();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let model_config =
-            crate::model_config::model_config_from_user_config_with_session_settings(
-                &provider_name,
-                model_id,
-                Some(&current_model_config),
-                None,
-                None,
-            )
-            .invalid_params_err_ctx("Invalid model config")?;
-        self.services
-            .switch_provider(session_id, &provider_name, model_config)
-            .await
-            .internal_err_ctx("Failed to switch provider")?;
+        if let Some(provider) = self.pending_providers.lock().await.get(session_id) {
+            return Err(agent_client_protocol::Error::invalid_params()
+                .data(format!("Select a model for {provider} first")));
+        }
         Ok(())
     }
 
@@ -2466,44 +2497,49 @@ impl AcpConnection {
             .await
             .internal_err()?;
         self.open_session(&session_id.0).await?;
-        let provider = self
+        let backend = self
             .services
-            .provider(&session_id.0)
+            .backend(&session_id.0)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let provider_name = provider.get_name().to_string();
+        let pending = self
+            .pending_providers
+            .lock()
+            .await
+            .get(session_id.0.as_ref())
+            .cloned();
+        let provider_name = pending.as_deref().unwrap_or_else(|| backend.name());
         let current_model_config = self
             .services
             .model_config_for_session(&session_id.0)
             .await
             .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let goose_mode = self
-            .services
-            .session_manager
-            .get_session(&session_id.0, false)
-            .await
-            .internal_err_ctx("Failed to read goose mode")?
-            .goose_mode;
+        let current_model = if pending.is_some() {
+            UNSET_MODEL_ID
+        } else {
+            &current_model_config.model_name
+        };
         let inventory = self
             .provider_inventory
-            .entry_for_provider(&provider_name)
+            .entry_for_provider(provider_name)
             .await
             .internal_err()?;
         let Some(inventory) = inventory else {
             return Err(agent_client_protocol::Error::internal_error()
                 .data(format!("Unknown provider inventory: {}", provider_name)));
         };
-        let model_state = build_model_state(current_model.as_str(), &inventory);
-        let mode_state = build_mode_state(goose_mode)?;
-        let provider_options = build_provider_options(Some(&provider_name)).await;
+        let model_state = build_model_state(current_model, &inventory);
+        let mode_state = build_mode_state(session.goose_mode)?;
+        let provider_options = build_provider_options(Some(provider_name)).await;
         let config_options = build_config_options(
             &mode_state,
             &model_state,
             &current_model_config,
-            session_provider_selection(&session),
+            pending
+                .as_deref()
+                .unwrap_or_else(|| session_provider_selection(&session)),
             provider_options,
-            &provider.thinking_effort_support(),
+            &backend.thinking_effort_support(),
         );
         let notification = SessionNotification::new(
             session_id.clone(),
@@ -2538,6 +2574,7 @@ impl AcpConnection {
         session_id: &str,
         effort_id: &str,
     ) -> Result<(), agent_client_protocol::Error> {
+        self.require_selected_model(session_id).await?;
         self.open_session(session_id).await?;
         self.services
             .update_thinking_effort(session_id, effort_id)
@@ -2550,66 +2587,76 @@ impl AcpConnection {
     async fn update_provider(
         &self,
         session_id: &str,
-        provider_name: &str,
-        model_name: Option<&str>,
-        context_limit: Option<usize>,
-        request_params: Option<std::collections::HashMap<String, serde_json::Value>>,
+        provider: Option<&str>,
+        model: Option<&str>,
     ) -> Result<(), agent_client_protocol::Error> {
-        let config = self.config()?;
         self.open_session(session_id).await?;
-        let current_provider = self
+        let current = self
             .services
-            .provider(session_id)
+            .backend(session_id)
             .await
             .internal_err_ctx("Failed to get provider")?;
-        let current_provider_name = current_provider.get_name();
-        let current_model_config = self
-            .services
-            .model_config_for_session(session_id)
-            .await
-            .internal_err_ctx("Failed to resolve model config")?;
-        let current_model = current_model_config.model_name.clone();
-        let use_default_provider = provider_name == DEFAULT_PROVIDER_ID;
-        let resolved_provider_name = if use_default_provider {
+        let pending = self.pending_providers.lock().await.get(session_id).cloned();
+        let use_default = provider == Some(DEFAULT_PROVIDER_ID);
+        let config = self.config()?;
+        let target = if use_default {
             config
                 .get_goose_provider()
                 .internal_err_ctx("Failed to resolve default provider from config")?
         } else {
-            provider_name.to_string()
+            provider
+                .or(pending.as_deref())
+                .unwrap_or_else(|| current.name())
+                .to_owned()
         };
-        let is_changing_provider = resolved_provider_name != current_provider_name;
-        let default_model = if let Some(model_name) = model_name {
-            model_name.to_string()
-        } else if use_default_provider {
-            config
-                .get_goose_model()
-                .internal_err_ctx("Failed to resolve default model from config")?
-        } else if is_changing_provider {
-            crate::providers::get_from_registry(&resolved_provider_name)
-                .await
-                .ok()
-                .map(|entry| entry.metadata().default_model.clone())
-                .unwrap_or(ACP_CURRENT_MODEL.to_string())
+        let previous = self
+            .services
+            .model_config_for_session(session_id)
+            .await
+            .internal_err_ctx("Failed to resolve model config")?;
+        let selection = if let Some(id) = model {
+            if id == UNSET_MODEL_ID || !crate::config::model_is_selectable(&target, id) {
+                return Err(agent_client_protocol::Error::invalid_params()
+                    .data(format!("Select a model for {target}")));
+            }
+            Some(id.to_owned())
+        } else if !use_default && target == current.name() {
+            Some(previous.model_name.clone())
         } else {
-            current_model
+            crate::config::configured_model_for_provider(config, &target)
         };
-        let model = model_name.unwrap_or(&default_model);
+        let Some(selection) = selection else {
+            crate::providers::get_from_registry(&target)
+                .await
+                .invalid_params_err_ctx("Unknown provider")?;
+            // Only this client sees the unfinished selection. The session stays runnable elsewhere.
+            self.pending_providers
+                .lock()
+                .await
+                .insert(session_id.to_owned(), target);
+            return Ok(());
+        };
         let model_config =
             crate::model_config::model_config_from_user_config_with_session_settings(
-                &resolved_provider_name,
-                model,
-                Some(&current_model_config),
-                request_params,
-                context_limit,
+                &target,
+                selection,
+                Some(&previous),
+                None,
+                None,
             )
             .invalid_params_err_ctx("Invalid model config")?;
-
-        self.services.providers.release(session_id);
+        let switching = provider.is_some() || pending.is_some();
+        if switching {
+            self.services.providers.release(session_id);
+        }
         self.services
-            .switch_provider(session_id, &resolved_provider_name, model_config)
+            .switch_provider(session_id, &target, model_config)
             .await
             .internal_err_ctx("Failed to switch provider")?;
-        self.subscribe_thinking_effort_updates(session_id).await;
+        if switching {
+            self.pending_providers.lock().await.remove(session_id);
+            self.subscribe_thinking_effort_updates(session_id).await;
+        }
         Ok(())
     }
 
@@ -2625,6 +2672,7 @@ impl AcpConnection {
         &self,
         session_id: &str,
     ) -> Result<CloseSessionResponse, agent_client_protocol::Error> {
+        self.pending_providers.lock().await.remove(session_id);
         self.closed_session_ids
             .lock()
             .await
@@ -2723,12 +2771,15 @@ pub async fn run(builtins: Vec<String>, enable_scheduler: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acp::{AgentConfig, AgentSession};
     use crate::session::session_manager::SessionType;
     use agent_client_protocol::schema::v1::{
-        EmbeddedResource, EnvVariable, McpServer, McpServerHttp, McpServerSse, McpServerStdio,
-        PermissionOptionId, ResourceLink, Role as AcpRole, SelectedPermissionOutcome,
-        TextResourceContents,
+        ContentChunk, EmbeddedResource, EnvVariable, McpServer, McpServerHttp, McpServerSse,
+        McpServerStdio, PermissionOptionId, ResourceLink, Role as AcpRole,
+        SelectedPermissionOutcome, SessionConfigSelectOption, TextResourceContents,
     };
+    use oi_kit_acp::client::testing::{MockAgent, Step};
+    use oi_kit_acp::client::AcpAgent;
     use oi_kit_providers::conversation::token_usage::Usage as TokenUsage;
     use oi_kit_providers::thinking::{
         ThinkingEffortCapability, ThinkingEffortOption, ThinkingEffortSupport,
@@ -3865,12 +3916,10 @@ print(\"hello, world\")
         assert_eq!(error.code, agent_client_protocol::ErrorCode::InternalError);
     }
 
-    #[tokio::test]
-    async fn asynchronous_provider_effort_update_is_forwarded_to_client() {
-        let root = tempfile::tempdir().unwrap();
+    async fn effort_update_server(root: &Path) -> (Arc<AcpConnection>, Session) {
         let services = StateMachineServices::with_config(acp_services_config(
-            Arc::new(SessionManager::new(root.path().to_path_buf())),
-            root.path().to_path_buf(),
+            Arc::new(SessionManager::new(root.to_path_buf())),
+            root.to_path_buf(),
             true,
             GoosePlatform::GooseCli,
         ));
@@ -3882,7 +3931,7 @@ print(\"hello, world\")
             AcpConnection::new(AcpConnectionOptions {
                 provider_factory,
                 builtin_selection: AcpBuiltinSelection::default(),
-                config_dir: root.path().to_path_buf(),
+                config_dir: root.to_path_buf(),
                 services,
                 additional_source_roots: Vec::new(),
                 session_cwd: None,
@@ -3895,29 +3944,27 @@ print(\"hello, world\")
             .services
             .session_manager
             .create_session(
-                root.path().to_path_buf(),
+                root.to_path_buf(),
                 "Effort update test".to_string(),
                 SessionType::Acp,
                 GooseMode::Auto,
             )
             .await
             .unwrap();
-        let provider = Arc::new(AsyncEffortProvider::new());
-        server
-            .services
-            .update_provider(
-                provider.clone(),
-                oi_kit_providers::model::ModelConfig::new("gpt-4o").with_merged_request_params(
-                    HashMap::from([("thinking_effort".to_string(), serde_json::json!("xhigh"))]),
-                ),
-                &session.id,
-            )
-            .await
-            .unwrap();
+        (server, session)
+    }
+
+    async fn with_effort_updates_forwarded<F>(
+        server: Arc<AcpConnection>,
+        session_id: &str,
+        scenario: impl FnOnce(mpsc::UnboundedReceiver<SessionNotification>) -> F + Send,
+    ) where
+        F: std::future::Future<Output = ()> + Send,
+    {
         server
             .services
             .attach_session(
-                &session.id,
+                session_id,
                 server.connection_id,
                 Attachment {
                     client: client_context(&GoosePlatform::GooseCli, None),
@@ -3925,12 +3972,11 @@ print(\"hello, world\")
                 },
             )
             .await;
-        server.register_acp_session(session.id.clone()).await;
+        server.register_acp_session(session_id.to_string()).await;
 
         let (client_read, server_write) = tokio::io::duplex(64 * 1024);
         let (server_read, client_write) = tokio::io::duplex(64 * 1024);
-        let (notification_tx, mut notification_rx) =
-            mpsc::unbounded_channel::<SessionNotification>();
+        let (notification_tx, notification_rx) = mpsc::unbounded_channel::<SessionNotification>();
         let client = tokio::spawn(async move {
             Client
                 .builder()
@@ -3948,48 +3994,177 @@ print(\"hello, world\")
                 .await
         });
 
-        let session_id = SessionId::new(session.id);
-        let server_for_connection = server.clone();
         SacpAgent
             .builder()
             .name("effort-update-test")
             .connect_with(
                 ByteStreams::new(server_write.compat_write(), server_read.compat()),
                 async move |cx: ConnectionTo<Client>| {
-                    server_for_connection.client_cx.set(cx.clone()).unwrap();
-                    server_for_connection
-                        .start_thinking_effort_update_forwarder(&cx)
-                        .await;
-                    provider.update("xhigh", &["default", "high", "xhigh"]);
-
-                    let notification = tokio::time::timeout(
-                        std::time::Duration::from_secs(1),
-                        notification_rx.recv(),
-                    )
-                    .await
-                    .expect("timed out waiting for effort update")
-                    .expect("client notification channel closed");
-                    assert_eq!(notification.session_id, session_id);
-                    let SessionUpdate::ConfigOptionUpdate(update) = notification.update else {
-                        panic!("expected config option update");
-                    };
-                    let option = update
-                        .config_options
-                        .iter()
-                        .find(|option| option.id.0.as_ref() == "thinking_effort")
-                        .expect("thinking_effort option");
-                    let agent_client_protocol::schema::v1::SessionConfigKind::Select(select) =
-                        &option.kind
-                    else {
-                        panic!("thinking_effort should be a select option");
-                    };
-                    assert_eq!(select.current_value.0.as_ref(), "xhigh");
+                    server.client_cx.set(cx.clone()).unwrap();
+                    server.start_thinking_effort_update_forwarder(&cx).await;
+                    scenario(notification_rx).await;
                     Ok(())
                 },
             )
             .await
             .unwrap();
         client.await.unwrap().unwrap();
+    }
+
+    /// The current value and the choices of the thinking effort option the client is sent next.
+    async fn forwarded_thinking_effort(
+        notifications: &mut mpsc::UnboundedReceiver<SessionNotification>,
+        session_id: &str,
+    ) -> (String, Vec<String>) {
+        let notification = tokio::time::timeout(Duration::from_secs(1), notifications.recv())
+            .await
+            .expect("timed out waiting for effort update")
+            .expect("client notification channel closed");
+        assert_eq!(notification.session_id.0.as_ref(), session_id);
+        let SessionUpdate::ConfigOptionUpdate(update) = notification.update else {
+            panic!("expected config option update");
+        };
+        let option = update
+            .config_options
+            .iter()
+            .find(|option| option.id.0.as_ref() == "thinking_effort")
+            .expect("thinking_effort option");
+        let agent_client_protocol::schema::v1::SessionConfigKind::Select(select) = &option.kind
+        else {
+            panic!("thinking_effort should be a select option");
+        };
+        let agent_client_protocol::schema::v1::SessionConfigSelectOptions::Ungrouped(choices) =
+            &select.options
+        else {
+            panic!("thinking_effort choices should not be grouped");
+        };
+        (
+            select.current_value.0.to_string(),
+            choices
+                .iter()
+                .map(|choice| choice.value.0.to_string())
+                .collect(),
+        )
+    }
+
+    #[tokio::test]
+    async fn asynchronous_provider_effort_update_is_forwarded_to_client() {
+        let root = tempfile::tempdir().unwrap();
+        let (server, session) = effort_update_server(root.path()).await;
+        let provider = Arc::new(AsyncEffortProvider::new());
+        server
+            .services
+            .update_provider(
+                provider.clone(),
+                oi_kit_providers::model::ModelConfig::new("gpt-4o").with_merged_request_params(
+                    HashMap::from([("thinking_effort".to_string(), serde_json::json!("xhigh"))]),
+                ),
+                &session.id,
+            )
+            .await
+            .unwrap();
+
+        let session_id = &session.id;
+        with_effort_updates_forwarded(server, session_id, |mut notifications| async move {
+            provider.update("xhigh", &["default", "high", "xhigh"]);
+
+            let (current, _) = forwarded_thinking_effort(&mut notifications, session_id).await;
+            assert_eq!(current, "xhigh");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn effort_choices_an_agent_changes_are_forwarded_to_client() {
+        fn effort_option(values: &[&str]) -> SessionConfigOption {
+            SessionConfigOption::select(
+                "effort",
+                "Thinking",
+                values[0].to_string(),
+                values
+                    .iter()
+                    .map(|value| SessionConfigSelectOption::new(value.to_string(), *value))
+                    .collect::<Vec<_>>(),
+            )
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let (server, session) = effort_update_server(root.path()).await;
+        let (changes_effort, gate) = tokio::sync::oneshot::channel();
+        let (_mock, outgoing, incoming) = MockAgent {
+            config_options: vec![effort_option(&["default", "high"])],
+            prompts: vec![vec![
+                Step::Update(SessionUpdate::UsageUpdate(UsageUpdate::new(1_000, 200_000))),
+                Step::Update(SessionUpdate::AgentMessageChunk(ContentChunk::new(
+                    "working".into(),
+                ))),
+                Step::Gate(gate),
+                Step::Update(SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(
+                    vec![effort_option(&["default", "max"])],
+                ))),
+            ]],
+            ..Default::default()
+        }
+        .start();
+        // The name of a registered agent, because the config update lists that agent's models.
+        let agent = Arc::new(
+            AgentSession::open(
+                "claude-acp".to_string(),
+                GooseMode::Auto,
+                AgentConfig {
+                    command: PathBuf::new(),
+                    args: vec![],
+                    env_remove: vec![],
+                    work_dir: root.path().to_path_buf(),
+                    mcp_servers: vec![],
+                    session_config_options: vec![],
+                    model_config_option_id: None,
+                    mode_mapping: HashMap::new(),
+                },
+                AcpAgent::connect_with_streams(outgoing, incoming)
+                    .await
+                    .unwrap(),
+                None,
+            )
+            .await
+            .unwrap(),
+        );
+        server
+            .services
+            .providers
+            .set_backend(&session.id, Backend::Agent(agent.clone()))
+            .await;
+        server
+            .services
+            .switch_provider(
+                &session.id,
+                "claude-acp",
+                oi_kit_providers::model::ModelConfig::new(crate::acp::ACP_CURRENT_MODEL),
+            )
+            .await
+            .unwrap();
+
+        let session_id = &session.id;
+        with_effort_updates_forwarded(server, session_id, |mut notifications| async move {
+            let mut turn = agent
+                .agent
+                .prompt(&Message::user().with_text("think harder"))
+                .await
+                .unwrap();
+            turn.next().await.unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(200), notifications.recv())
+                    .await
+                    .is_err(),
+                "a usage update leaves the effort choices as they are, so the client is not told"
+            );
+
+            changes_effort.send(()).unwrap();
+            while turn.next().await.is_some() {}
+            let (_, choices) = forwarded_thinking_effort(&mut notifications, session_id).await;
+            assert_eq!(choices, ["default", "max"]);
+        })
+        .await;
     }
 
     #[tokio::test]

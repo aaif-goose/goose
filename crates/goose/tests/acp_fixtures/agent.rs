@@ -5,34 +5,28 @@ use super::{
 use agent_client_protocol::schema::v1::{
     ListSessionsResponse, McpServer, SessionUpdate, ToolCallStatus,
 };
-use agent_client_protocol::{Client, DynConnectTo};
 use async_trait::async_trait;
 use futures::StreamExt;
-use goose::acp::{AcpProvider, AcpProviderConfig};
+use goose::acp::{AgentConfig, AgentSession};
 use goose::config::{GooseMode, PermissionManager};
-use goose::conversation::message::{ActionRequiredData, Message, MessageContent};
-use goose::permission::permission_confirmation::PrincipalType;
-use goose::permission::{Permission, PermissionConfirmation};
-use goose::providers::base::Provider;
+use goose::conversation::message::{Message, MessageContent};
+use goose::permission::Permission;
 use goose_test_support::{ExpectedSessionId, IgnoreSessionId, TEST_MODEL};
-use oi_kit_providers::model::ModelConfig;
-use std::collections::HashMap;
+use oi_kit_acp::client::TurnEvent;
 use std::str::FromStr;
 use std::sync::Arc;
 use strum::VariantNames;
 use tokio::sync::Mutex;
 
 pub type NotificationSink = Arc<std::sync::Mutex<Vec<SessionUpdate>>>;
-type SessionModels = Arc<std::sync::Mutex<HashMap<String, ModelConfig>>>;
 
 #[allow(dead_code)]
-pub struct AcpProviderConnection {
+pub struct AcpAgentConnection {
     /// Option so close_session can trigger session/close via Drop.
-    provider: Arc<Mutex<Option<AcpProvider>>>,
+    agent: Arc<Mutex<Option<AgentSession>>>,
     permission_manager: Arc<PermissionManager>,
     session_counter: usize,
     notification_sink: NotificationSink,
-    session_models: SessionModels,
     work_dir: std::path::PathBuf,
     data_root: std::path::PathBuf,
     _openai: OpenAiFixture,
@@ -41,82 +35,70 @@ pub struct AcpProviderConnection {
 }
 
 #[allow(dead_code)]
-pub struct AcpProviderSession {
-    provider: Arc<Mutex<Option<AcpProvider>>>,
+pub struct AcpAgentSession {
+    agent: Arc<Mutex<Option<AgentSession>>>,
     session_id: agent_client_protocol::schema::v1::SessionId,
     notification_sink: NotificationSink,
-    session_models: SessionModels,
     work_dir: std::path::PathBuf,
 }
 
-impl std::fmt::Debug for AcpProviderSession {
+impl std::fmt::Debug for AcpAgentSession {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AcpProviderSession")
+        f.debug_struct("AcpAgentSession")
             .field("session_id", &self.session_id)
             .finish()
     }
 }
 
-impl AcpProviderSession {
+impl AcpAgentSession {
     #[allow(dead_code)]
     async fn send_message(
         &mut self,
         message: Message,
         decision: PermissionDecision,
     ) -> anyhow::Result<TestOutput> {
-        let session_id = self.session_id.0.clone();
-        let guard = self.provider.lock().await;
-        let provider = guard.as_ref().unwrap();
+        let guard = self.agent.lock().await;
+        let agent = &guard.as_ref().unwrap().agent;
         self.notification_sink.lock().unwrap().clear();
-        let model_config = self
-            .session_models
-            .lock()
-            .unwrap()
-            .get(session_id.as_ref())
-            .cloned()
-            .unwrap_or_else(|| ModelConfig::new(TEST_MODEL));
-        let mut stream = goose::session_context::with_session_id(
-            Some(session_id.to_string()),
-            provider.stream(&model_config, "", &[message], &[]),
-        )
-        .await?;
+        let mut events = agent.prompt(&message).await?;
         let mut text = String::new();
         let mut tool_error = false;
         let mut saw_tool = false;
 
-        while let Some(item) = stream.next().await {
-            let (msg, _) = item.unwrap();
-            if let Some(msg) = msg {
-                for content in msg.content {
-                    match content {
-                        MessageContent::Text(t) => {
-                            text.push_str(&t.text);
-                        }
-                        MessageContent::ToolResponse(resp) => {
-                            saw_tool = true;
-                            if let Ok(result) = resp.tool_result {
-                                tool_error |= result.is_error.unwrap_or(false);
+        while let Some(event) = events.next().await {
+            match event {
+                TurnEvent::Message(message) => {
+                    for content in message.content {
+                        match content {
+                            MessageContent::Text(t) => {
+                                text.push_str(&t.text);
                             }
-                        }
-                        MessageContent::ActionRequired(action) => {
-                            if let ActionRequiredData::ToolConfirmation { id, .. } = action.data {
+                            MessageContent::ToolResponse(resp) => {
                                 saw_tool = true;
-                                tool_error |= decision.should_record_rejection();
-
-                                let confirmation = PermissionConfirmation {
-                                    principal_type: PrincipalType::Tool,
-                                    permission: Permission::from(decision),
-                                };
-
-                                let handled = provider
-                                    .handle_permission_confirmation(&id, &confirmation)
-                                    .await;
-                                assert!(handled);
+                                if let Ok(result) = resp.tool_result {
+                                    tool_error |= result.is_error.unwrap_or(false);
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
+                TurnEvent::Permission { id, .. } => {
+                    saw_tool = true;
+                    tool_error |= matches!(
+                        decision,
+                        PermissionDecision::RejectAlways
+                            | PermissionDecision::RejectOnce
+                            | PermissionDecision::Cancel
+                    );
+                    assert!(
+                        agent
+                            .answer_permission(&id, Permission::from(decision))
+                            .await
+                    );
+                }
+                TurnEvent::End { .. } => {}
+                TurnEvent::Failed(error) => panic!("the prompt failed: {error}"),
             }
         }
 
@@ -135,8 +117,8 @@ impl AcpProviderSession {
 }
 
 #[async_trait]
-impl Connection for AcpProviderConnection {
-    type Session = AcpProviderSession;
+impl Connection for AcpAgentConnection {
+    type Session = AcpAgentSession;
 
     fn expected_session_id() -> Arc<dyn ExpectedSessionId> {
         Arc::new(IgnoreSessionId)
@@ -173,16 +155,36 @@ impl Connection for AcpProviderConnection {
             .unwrap_or_else(|| data_root.clone());
 
         let notification_sink: NotificationSink = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let session_models: SessionModels = Arc::new(std::sync::Mutex::new(HashMap::new()));
-        let sink_clone = notification_sink.clone();
-        let provider_config = AcpProviderConfig {
+        let agent_config = AgentConfig {
             command: "unused".into(),
             args: vec![],
-            env: vec![],
             env_remove: vec![],
             work_dir: cwd_path.clone(),
-            mcp_servers,
-            session_mode_id: None,
+            mcp_servers: mcp_servers
+                .into_iter()
+                .map(|server| match server {
+                    McpServer::Stdio(stdio) => oi_kit_acp::client::McpServer::Stdio {
+                        name: stdio.name,
+                        command: stdio.command.to_string_lossy().into_owned(),
+                        args: stdio.args,
+                        env: stdio
+                            .env
+                            .into_iter()
+                            .map(|variable| (variable.name, variable.value))
+                            .collect(),
+                    },
+                    McpServer::Http(http) => oi_kit_acp::client::McpServer::Http {
+                        name: http.name,
+                        url: http.url,
+                        headers: http
+                            .headers
+                            .into_iter()
+                            .map(|header| (header.name, header.value))
+                            .collect(),
+                    },
+                    other => panic!("the ACP agent cannot be given {other:?}"),
+                })
+                .collect(),
             session_config_options: vec![],
             model_config_option_id: None,
             mode_mapping: GooseMode::VARIANTS
@@ -192,27 +194,30 @@ impl Connection for AcpProviderConnection {
                     (mode, vec![mode.to_string()])
                 })
                 .collect(),
-            notification_callback: Some(Arc::new(move |n| {
-                sink_clone.lock().unwrap().push(n.update.clone());
-            })),
         };
 
-        let transport: DynConnectTo<Client> = DynConnectTo::new(transport.into_byte_streams());
-        let provider = AcpProvider::connect_with_transport(
+        let (outgoing, incoming) = transport.into_parts();
+        let sink_clone = notification_sink.clone();
+        let agent = oi_kit_acp::client::testing::connect_observed(outgoing, incoming, move |n| {
+            sink_clone.lock().unwrap().push(n.update.clone());
+        })
+        .await
+        .unwrap();
+        let agent = AgentSession::open(
             "acp-test".to_string(),
             goose_mode,
-            provider_config,
-            transport,
+            agent_config,
+            agent,
+            None,
         )
         .await
         .unwrap();
 
         Self {
-            provider: Arc::new(Mutex::new(Some(provider))),
+            agent: Arc::new(Mutex::new(Some(agent))),
             permission_manager,
             session_counter: 0,
             notification_sink,
-            session_models,
             work_dir: cwd_path,
             data_root,
             _openai: openai,
@@ -221,25 +226,19 @@ impl Connection for AcpProviderConnection {
         }
     }
 
-    async fn new_session(&mut self) -> anyhow::Result<SessionData<AcpProviderSession>> {
+    async fn new_session(&mut self) -> anyhow::Result<SessionData<AcpAgentSession>> {
         self.session_counter += 1;
         let goose_id = format!("test-session-{}", self.session_counter);
 
-        let models = {
-            let provider = self.provider.lock().await;
-            let provider = provider.as_ref().unwrap();
-            let available_models = provider.fetch_supported_models().await?;
-            Some(ModelStateFixture {
-                current_model_id: TEST_MODEL.to_string(),
-                available_models,
-            })
-        };
+        let models = Some(ModelStateFixture {
+            current_model_id: TEST_MODEL.to_string(),
+            available_models: self.agent.lock().await.as_ref().unwrap().models()?,
+        });
 
-        let session = AcpProviderSession {
-            provider: Arc::clone(&self.provider),
+        let session = AcpAgentSession {
+            agent: Arc::clone(&self.agent),
             session_id: agent_client_protocol::schema::v1::SessionId::new(goose_id),
             notification_sink: self.notification_sink.clone(),
-            session_models: self.session_models.clone(),
             work_dir: self.work_dir.clone(),
         };
         self.notification_sink.lock().unwrap().clear();
@@ -254,24 +253,24 @@ impl Connection for AcpProviderConnection {
         &mut self,
         _session_id: &str,
         _mcp_servers: Vec<McpServer>,
-    ) -> anyhow::Result<SessionData<AcpProviderSession>> {
+    ) -> anyhow::Result<SessionData<AcpAgentSession>> {
         Err(agent_client_protocol::Error::internal_error()
-            .data("load_session not implemented for ACP provider")
+            .data("load_session not implemented for the ACP agent fixture")
             .into())
     }
 
     async fn list_sessions(&self) -> anyhow::Result<ListSessionsResponse> {
-        Err(anyhow::anyhow!("not implemented for AcpProviderConnection"))
+        Err(anyhow::anyhow!("not implemented for AcpAgentConnection"))
     }
 
     async fn close_session(&self, _session_id: &str) -> anyhow::Result<()> {
-        // ACP close exists but SessionManager isn't integrated with it; drop the provider instead.
-        self.provider.lock().await.take();
+        // ACP close exists but SessionManager isn't integrated with it; drop the agent instead.
+        self.agent.lock().await.take();
         Ok(())
     }
 
     async fn delete_session(&self, _session_id: &str) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!("not implemented for AcpProviderConnection"))
+        Err(anyhow::anyhow!("not implemented for AcpAgentConnection"))
     }
 
     fn data_root(&self) -> std::path::PathBuf {
@@ -279,11 +278,11 @@ impl Connection for AcpProviderConnection {
     }
 
     async fn set_mode(&self, _session_id: &str, _mode_id: &str) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!("not implemented for AcpProviderConnection"))
+        Err(anyhow::anyhow!("not implemented for AcpAgentConnection"))
     }
 
     async fn set_model(&self, _session_id: &str, _model_id: &str) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!("not implemented for AcpProviderConnection"))
+        Err(anyhow::anyhow!("not implemented for AcpAgentConnection"))
     }
 
     async fn set_config_option(
@@ -292,7 +291,7 @@ impl Connection for AcpProviderConnection {
         _config_id: &str,
         _value: &str,
     ) -> anyhow::Result<()> {
-        Err(anyhow::anyhow!("not implemented for AcpProviderConnection"))
+        Err(anyhow::anyhow!("not implemented for AcpAgentConnection"))
     }
 
     fn reset_openai(&self) {
@@ -305,7 +304,7 @@ impl Connection for AcpProviderConnection {
 }
 
 #[async_trait]
-impl Session for AcpProviderSession {
+impl Session for AcpAgentSession {
     fn session_id(&self) -> &agent_client_protocol::schema::v1::SessionId {
         &self.session_id
     }
