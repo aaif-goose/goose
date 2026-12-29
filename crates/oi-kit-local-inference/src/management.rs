@@ -262,8 +262,8 @@ pub fn list_builtin_chat_templates() -> LocalInferenceBuiltinChatTemplatesListRe
     }
 }
 
-pub fn register_local_model(path: &str) -> Result<String> {
-    crate::local_files::register(path)
+pub fn register_local_model(path: &str, replacing_model_id: Option<&str>) -> Result<String> {
+    crate::local_files::register(path, replacing_model_id)
 }
 
 pub fn unregister_local_model(model_id: &str) -> Result<()> {

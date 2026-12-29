@@ -2294,6 +2294,9 @@ pub struct LocalInferenceBuiltinChatTemplatesListResponse {
 #[serde(rename_all = "camelCase")]
 pub struct LocalInferenceModelRegisterLocalRequest {
     pub path: String,
+    /// During Locate, only the model being replaced may already be registered at this path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacing_model_id: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]

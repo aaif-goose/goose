@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalModelResponse, ModelSettings } from '../../../acp/local-inference';
 import { IntlTestWrapper } from '../../../i18n/test-utils';
 import { LocalInferenceSettings } from './LocalInferenceSettings';
@@ -73,12 +73,13 @@ function model(id: string, state: LocalModelResponse['status']['state']): LocalM
 
 describe('locating a local GGUF file', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     window.electron.ggufFilePicker = mocks.pickFile;
     mocks.defaultModel = oldId;
     mocks.list.mockResolvedValueOnce([model(oldId, 'Unavailable')]);
     mocks.pickFile.mockResolvedValue(newId);
     mocks.register.mockResolvedValue(newId);
+    mocks.unregister.mockResolvedValue(undefined);
     mocks.readSettings.mockResolvedValue(settings);
     mocks.readDefaults.mockImplementation(async () => ({
       providerId: 'local',
@@ -87,10 +88,6 @@ describe('locating a local GGUF file', () => {
     mocks.saveDefaults.mockImplementation(async (_providerId, modelId: string) => {
       mocks.defaultModel = modelId;
     });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   it('preserves settings and the selected default before forgetting the old path', async () => {
@@ -120,16 +117,60 @@ describe('locating a local GGUF file', () => {
     expect(mocks.saveDefaults).not.toHaveBeenCalled();
   });
 
-  it('leaves the old registration available to retry when saving the default fails', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.saveDefaults.mockRejectedValueOnce(new Error('save failed'));
+  it('rejects an already registered replacement before changing settings or the default', async () => {
+    const duplicate = 'That GGUF file is already registered. Choose a different file.';
+    mocks.list
+      .mockReset()
+      .mockResolvedValueOnce([model(oldId, 'Unavailable'), model(newId, 'Downloaded')]);
+    mocks.register.mockImplementationOnce(async (_path: string, replacingModelId?: string) => {
+      if (replacingModelId === oldId) {
+        throw Object.assign(new Error('Invalid params'), { data: duplicate });
+      }
+      return newId;
+    });
     const user = userEvent.setup();
     render(<LocalInferenceSettings />, { wrapper: IntlTestWrapper });
     await user.click(await screen.findByRole('button', { name: 'Locate...' }));
 
-    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    expect(await screen.findByRole('alert')).toHaveTextContent(duplicate);
+    expect(mocks.register).toHaveBeenCalledWith(newId, oldId);
+    expect(mocks.saveSettings).not.toHaveBeenCalled();
+    expect(mocks.saveDefaults).not.toHaveBeenCalled();
     expect(mocks.unregister).not.toHaveBeenCalled();
     expect(mocks.defaultModel).toBe(oldId);
     expect(screen.getByRole('button', { name: 'Locate...' })).toBeVisible();
+  });
+
+  it('leaves the old registration available to retry when saving the default fails', async () => {
+    mocks.saveDefaults.mockRejectedValueOnce(new Error('save failed'));
+    mocks.list.mockResolvedValueOnce([model(newId, 'Downloaded')]);
+    const user = userEvent.setup();
+    render(<LocalInferenceSettings />, { wrapper: IntlTestWrapper });
+    const locate = await screen.findByRole('button', { name: 'Locate...' });
+    await user.click(locate);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('save failed');
+    expect(mocks.unregister).toHaveBeenCalledWith(newId);
+    expect(mocks.unregister).not.toHaveBeenCalledWith(oldId);
+    expect(mocks.defaultModel).toBe(oldId);
+
+    await user.click(locate);
+    expect(await screen.findByRole('radio')).toBeChecked();
+    expect(mocks.unregister).toHaveBeenCalledWith(oldId);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the replacement registered if a save error arrives after the default changed', async () => {
+    mocks.saveDefaults.mockImplementationOnce(async (_providerId, modelId: string) => {
+      mocks.defaultModel = modelId;
+      throw new Error('response lost');
+    });
+    const user = userEvent.setup();
+    render(<LocalInferenceSettings />, { wrapper: IntlTestWrapper });
+    await user.click(await screen.findByRole('button', { name: 'Locate...' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('response lost');
+    expect(mocks.defaultModel).toBe(newId);
+    expect(mocks.unregister).not.toHaveBeenCalled();
   });
 });

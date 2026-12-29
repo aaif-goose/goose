@@ -102,9 +102,12 @@ export async function listBuiltinChatTemplates(): Promise<string[]> {
   return response.templates;
 }
 
-export async function registerLocalModel(path: string): Promise<string> {
+export async function registerLocalModel(path: string, replacingModelId?: string): Promise<string> {
   const client = await getAcpClient();
-  const response = await client.goose.localInferenceModelsRegisterLocal_unstable({ path });
+  const response = await client.goose.localInferenceModelsRegisterLocal_unstable({
+    path,
+    replacingModelId,
+  });
   return response.modelId;
 }
 

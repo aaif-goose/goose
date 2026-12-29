@@ -33,6 +33,7 @@ import { ModelSettingsPanel } from './ModelSettingsPanel';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../../ui/dialog';
 import HuggingFaceSignInPrompt from '../auth/HuggingFaceSignInPrompt';
 import { acpReadDefaults, acpSaveDefaults } from '../../../acp/providers';
+import { errorMessage } from '../../../utils/conversionUtils';
 
 const i18n = defineMessages({
   title: {
@@ -209,6 +210,7 @@ export const LocalInferenceSettings = () => {
   );
   const [evictingModelId, setEvictingModelId] = useState<string | null>(null);
   const [settingsOpenFor, setSettingsOpenFor] = useState<string | null>(null);
+  const [locateError, setLocateError] = useState<string | null>(null);
   const { currentModel, currentProvider, refreshCurrentModelAndProvider } = useModelAndProvider();
   const downloadSectionRef = useRef<HTMLDivElement>(null);
   const activePolls = useRef(new Set<string>());
@@ -430,27 +432,40 @@ export const LocalInferenceSettings = () => {
   };
 
   const handleLocateFile = async (oldModelId: string) => {
+    setLocateError(null);
     try {
       const filePath = await window.electron.ggufFilePicker();
       if (!filePath) return;
 
-      const newModelId = await registerLocalModel(filePath);
+      const newModelId = await registerLocalModel(filePath, oldModelId);
       if (newModelId !== oldModelId) {
-        const settings = await getModelSettings(oldModelId);
-        await updateModelSettings(newModelId, settings);
+        let movedDefault = false;
+        try {
+          const settings = await getModelSettings(oldModelId);
+          await updateModelSettings(newModelId, settings);
 
-        const { providerId, modelId } = await acpReadDefaults();
-        if (providerId === 'local' && modelId === oldModelId) {
-          await acpSaveDefaults('local', newModelId);
-          await refreshCurrentModelAndProvider();
+          const { providerId, modelId } = await acpReadDefaults();
+          if (providerId === 'local' && modelId === oldModelId) {
+            await acpSaveDefaults('local', newModelId);
+            movedDefault = true;
+          }
+        } catch (error) {
+          // A failed save response may still have committed the new default.
+          const defaults = await acpReadDefaults().catch(() => undefined);
+          if (defaults && (defaults.providerId !== 'local' || defaults.modelId !== newModelId)) {
+            await unregisterLocalModel(newModelId).catch((cleanupError) => {
+              console.error('Failed to undo the new GGUF registration:', cleanupError);
+            });
+          }
+          throw error;
         }
 
-        // Keep the old entry available to retry until its settings and selection are saved.
+        if (movedDefault) await refreshCurrentModelAndProvider();
         await unregisterLocalModel(oldModelId);
       }
       await loadModels();
     } catch (error) {
-      console.error('Failed to locate model:', error);
+      setLocateError(errorMessage(error));
     }
   };
 
@@ -752,6 +767,11 @@ export const LocalInferenceSettings = () => {
             <h5 className="text-xs font-medium text-text-muted mb-2">
               {intl.formatMessage(i18n.unavailableModels)}
             </h5>
+            {locateError && (
+              <p role="alert" className="text-xs text-destructive mb-2">
+                {locateError}
+              </p>
+            )}
             <div className="space-y-2">
               {unavailableModels.map((model) => (
                 <div

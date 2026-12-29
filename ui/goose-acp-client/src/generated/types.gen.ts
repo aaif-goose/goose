@@ -2701,6 +2701,10 @@ export type LocalInferenceHuggingFaceRepoVariantsResponse_unstable = {
 
 export type LocalInferenceModelRegisterLocalRequest_unstable = {
     path: string;
+    /**
+     * During Locate, only the model being replaced may already be registered at this path.
+     */
+    replacingModelId?: string | null;
 };
 
 export type LocalInferenceModelRegisterLocalResponse_unstable = {

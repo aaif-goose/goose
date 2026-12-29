@@ -204,9 +204,12 @@ impl AcpConnection {
     ) -> Result<LocalInferenceModelRegisterLocalResponse, agent_client_protocol::Error> {
         #[cfg(feature = "local-inference")]
         {
-            crate::providers::local_inference::management::register_local_model(&req.path)
-                .map(|model_id| LocalInferenceModelRegisterLocalResponse { model_id })
-                .invalid_params_err()
+            crate::providers::local_inference::management::register_local_model(
+                &req.path,
+                req.replacing_model_id.as_deref(),
+            )
+            .map(|model_id| LocalInferenceModelRegisterLocalResponse { model_id })
+            .invalid_params_err()
         }
 
         #[cfg(not(feature = "local-inference"))]

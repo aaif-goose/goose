@@ -6811,6 +6811,13 @@
       "properties": {
         "path": {
           "type": "string"
+        },
+        "replacingModelId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "During Locate, only the model being replaced may already be registered at this path."
         }
       },
       "required": [

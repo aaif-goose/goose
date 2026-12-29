@@ -46,7 +46,12 @@ impl Registry {
         Ok(())
     }
 
-    fn register(&mut self, registry_path: &Path, path: &str) -> Result<String> {
+    fn register(
+        &mut self,
+        registry_path: &Path,
+        path: &str,
+        replacing_model_id: Option<&str>,
+    ) -> Result<String> {
         let canonical = fs::canonicalize(path).with_context(|| format!("Cannot open {path}"))?;
         ensure!(canonical.is_file(), "Selected path is not a file");
         ensure!(
@@ -58,11 +63,14 @@ impl Registry {
             .into_string()
             .ok()
             .context("GGUF path is not valid UTF-8")?;
-        self.update(registry_path, |paths| {
-            if !paths.contains(&model_id) {
-                paths.push(model_id.clone());
-            }
-        })?;
+        if self.paths.contains(&model_id) {
+            ensure!(
+                replacing_model_id.is_none_or(|old_id| old_id == model_id),
+                "That GGUF file is already registered. Choose a different file."
+            );
+        } else {
+            self.update(registry_path, |paths| paths.push(model_id.clone()))?;
+        }
         Ok(model_id)
     }
 
@@ -71,8 +79,11 @@ impl Registry {
     }
 }
 
-pub fn register(path: &str) -> Result<String> {
-    registry().lock().unwrap().register(&registry_path(), path)
+pub fn register(path: &str, replacing_model_id: Option<&str>) -> Result<String> {
+    registry()
+        .lock()
+        .unwrap()
+        .register(&registry_path(), path, replacing_model_id)
 }
 
 pub fn unregister(model_id: &str) -> Result<()> {
@@ -98,7 +109,8 @@ mod tests {
         fs::write(&model, b"fixture").unwrap();
         fs::create_dir(&path).unwrap();
         let mut registry = Registry::default();
-        let register = |registry: &mut Registry| registry.register(&path, model.to_str().unwrap());
+        let register =
+            |registry: &mut Registry| registry.register(&path, model.to_str().unwrap(), None);
 
         assert!(register(&mut registry).is_err());
         assert!(register(&mut registry).is_err());
@@ -117,7 +129,9 @@ mod tests {
         let model = dir.path().join("model.gguf");
         fs::write(&model, b"fixture").unwrap();
         let mut registry = Registry::default();
-        let id = registry.register(&path, model.to_str().unwrap()).unwrap();
+        let id = registry
+            .register(&path, model.to_str().unwrap(), None)
+            .unwrap();
         let saved = dir.path().join("registry-backup.json");
         fs::rename(&path, &saved).unwrap();
         fs::create_dir(&path).unwrap();
@@ -133,5 +147,36 @@ mod tests {
         assert!(registry.paths.is_empty());
         assert!(Registry::load(&path).paths.is_empty());
         assert_eq!(fs::read(&model).unwrap(), b"fixture");
+    }
+
+    #[test]
+    fn locate_rejects_another_registered_file_by_canonical_path() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("registry.json");
+        let original = dir.path().join("original.gguf");
+        let replacement = dir.path().join("replacement.gguf");
+        fs::write(&original, b"original")?;
+        fs::write(&replacement, b"replacement")?;
+        let mut registry = Registry::default();
+        let original_id = registry.register(&path, original.to_str().unwrap(), None)?;
+        let replacement_id = registry.register(&path, replacement.to_str().unwrap(), None)?;
+        let saved_registry = fs::read(&path)?;
+        fs::remove_file(&original)?;
+
+        let alias = dir.path().join(".").join("replacement.gguf");
+        let error = registry
+            .register(&path, alias.to_str().unwrap(), Some(&original_id))
+            .unwrap_err();
+        assert!(error.to_string().contains("already registered"));
+        assert_eq!(registry.paths, [original_id.clone(), replacement_id]);
+        assert_eq!(fs::read(&path)?, saved_registry);
+
+        fs::write(&original, b"original")?;
+        assert_eq!(
+            registry.register(&path, original.to_str().unwrap(), Some(&original_id))?,
+            original_id
+        );
+        assert_eq!(fs::read(&path)?, saved_registry);
+        Ok(())
     }
 }

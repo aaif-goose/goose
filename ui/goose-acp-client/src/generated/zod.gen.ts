@@ -2218,7 +2218,8 @@ export const zLocalInferenceHuggingFaceRepoVariantsResponse_unstable = z.object(
 });
 
 export const zLocalInferenceModelRegisterLocalRequest_unstable = z.object({
-    path: z.string()
+    path: z.string(),
+    replacingModelId: z.string().nullish()
 });
 
 export const zLocalInferenceModelRegisterLocalResponse_unstable = z.object({
