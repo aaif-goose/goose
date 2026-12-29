@@ -209,6 +209,13 @@ impl McpPromptOperation {
                     emit,
                 );
             }
+            // The first user turn replaces the kickoff. Later turns are examples,
+            // not additional uploads.
+            let message = if index == 0 {
+                oi_kit_agent::command::with_command_documents(command_message, message)
+            } else {
+                message
+            };
             effects.push(message.with_visibility(false, true).into());
         }
         if effects.len() == 1 {

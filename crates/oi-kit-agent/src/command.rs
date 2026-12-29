@@ -26,9 +26,13 @@ pub(crate) fn command_input(message: &Message) -> std::borrow::Cow<'_, Message> 
     input
 }
 
-/// Expand a skill or recipe without losing files when its kickoff becomes user-only.
+/// Expand a text command without losing files when its kickoff becomes user-only.
 pub fn expanded_prompt(kickoff: &Message, text: String) -> Message {
-    let mut prompt = Message::user().with_text(text).with_visibility(false, true);
+    with_command_documents(kickoff, Message::user().with_text(text)).with_visibility(false, true)
+}
+
+/// Preserve structured prompt content and the original file annotations.
+pub fn with_command_documents(kickoff: &Message, mut prompt: Message) -> Message {
     for block in &kickoff.content {
         if matches!(block, MessageContent::Text(reference) if reference.meta.as_ref().is_some_and(|meta| meta.0.contains_key("goose/attachment")))
         {

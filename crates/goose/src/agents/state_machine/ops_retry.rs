@@ -130,7 +130,7 @@ impl RetryOperation {
             .ok_or_else(|| anyhow!("Persisted slash command message has no id"))?;
         let command_message = command_message.with_visibility(true, false);
         let response = response.with_visibility(true, false);
-        emit.message(command_message);
+        let command_message = emit.message(command_message);
         let response = emit.message(response);
 
         let mut effects = vec![
@@ -146,14 +146,8 @@ impl RetryOperation {
             effects.push(GooseEffect::extension_state(&state)?);
         }
         if starts_turn {
-            effects.push(
-                Message::user()
-                    .with_text(format!(
-                        "Start working toward this goal now:\n\n**Goal:** {params}"
-                    ))
-                    .with_visibility(false, true)
-                    .into(),
-            );
+            let prompt = format!("Start working toward this goal now:\n\n**Goal:** {params}");
+            effects.push(oi_kit_agent::command::expanded_prompt(&command_message, prompt).into());
         } else {
             return yielded_with(effects);
         }
