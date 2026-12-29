@@ -40,6 +40,9 @@ type DisplayItemType = CommandItemType | 'Directory' | 'File';
 
 const MAX_SCAN_OPERATIONS = 100;
 const MAX_SCAN_RESULTS = 500;
+// Long enough that sweeping the pointer across rows on the way to the description area
+// doesn't select each row it passes, short enough that resting on a row feels immediate.
+const HOVER_SELECT_DELAY_MS = 150;
 
 interface DirectoryScanBudget {
   remainingOperations: number;
@@ -183,7 +186,34 @@ const MentionPopover = forwardRef<
     const [isLoading, setIsLoading] = useState(false);
     const popoverRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const hoverSelectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const hoverSelectIndex = useRef<number | null>(null);
     const currentWorkingDir = workingDir ?? getInitialWorkingDir();
+
+    const cancelHoverSelect = useCallback(() => {
+      clearTimeout(hoverSelectTimer.current);
+      hoverSelectIndex.current = null;
+    }, []);
+
+    const scheduleHoverSelect = useCallback(
+      (index: number) => {
+        if (index === selectedIndex) {
+          cancelHoverSelect();
+          return;
+        }
+        if (hoverSelectIndex.current === index) return;
+        cancelHoverSelect();
+        hoverSelectIndex.current = index;
+        hoverSelectTimer.current = setTimeout(() => {
+          hoverSelectIndex.current = null;
+          onSelectedIndexChange(index);
+        }, HOVER_SELECT_DELAY_MS);
+      },
+      [selectedIndex, onSelectedIndexChange, cancelHoverSelect]
+    );
+
+    // A pending hover selection must not override a selection made with the keyboard.
+    useEffect(() => cancelHoverSelect, [selectedIndex, isOpen, cancelHoverSelect]);
 
     const scanDirectoryFromRoot = useCallback(
       async (
@@ -644,13 +674,8 @@ const MentionPopover = forwardRef<
                       onClick={() => handleItemClick(index)}
                       // onMouseMove rather than onMouseEnter: keyboard scrolling slides items
                       // under a stationary cursor, which must not steal the selection.
-                      onMouseMove={
-                        isSlashCommand
-                          ? () => {
-                              if (!isSelected) onSelectedIndexChange(index);
-                            }
-                          : undefined
-                      }
+                      onMouseMove={isSlashCommand ? () => scheduleHoverSelect(index) : undefined}
+                      onMouseLeave={isSlashCommand ? cancelHoverSelect : undefined}
                       data-selected={isSelected}
                       className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
                         isSelected ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50'
