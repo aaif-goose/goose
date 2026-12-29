@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ untuk menavigasi mesej"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Alih keluar dokumen lain untuk menghantar satu demi satu"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Memproses fail yang dilepaskan..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Hanya imej boleh dilampirkan apabila disambungkan ke backend luaran"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Lampirkan satu dokumen sehingga 30 MiB bagi setiap mesej"
   },
   "goosehintsModal.close": {
     "defaultMessage": "Tutup"

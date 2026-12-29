@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ 메시지 탐색"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "한 번에 하나씩 보내려면 나머지 문서를 삭제하세요"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "끌어다 놓은 파일을 처리하는 중..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "외부 백엔드에 연결된 경우 이미지만 첨부할 수 있습니다"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "메시지 하나에 최대 30 MiB의 문서 한 개를 첨부할 수 있습니다"
   },
   "goosehintsModal.close": {
     "defaultMessage": "닫기"

@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "संदेशों को नेविगेट करने के लिए {prefix}↑/{prefix}↓"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "एक बार में एक दस्तावेज़ भेजने के लिए बाकी दस्तावेज़ हटाएँ"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "छोड़ी गई फ़ाइलें संसाधित हो रही हैं..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "बाहरी बैकएंड से कनेक्ट होने पर केवल चित्र संलग्न किए जा सकते हैं"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "हर संदेश में 30 MiB तक का एक दस्तावेज़ संलग्न करें"
   },
   "goosehintsModal.close": {
     "defaultMessage": "बंद करें"

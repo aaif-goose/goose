@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ zum Navigieren der Nachrichten"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Entferne weitere Dokumente, um jeweils nur eines zu senden"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Abgelegte Dateien werden verarbeitet..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Bei Verbindung mit einem externen Backend können nur Bilder angehängt werden"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Pro Nachricht kannst du ein Dokument mit bis zu 30 MiB anhängen"
   },
   "goosehintsModal.close": {
     "defaultMessage": "Schließen"

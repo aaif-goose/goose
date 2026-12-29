@@ -203,6 +203,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ om door berichten te lopen"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Verwijder de overige documenten om ze één voor één te verzenden"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Bezig met de gesleepte bestanden..."
   },
@@ -1319,8 +1322,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Bij een verbinding met een externe backend kunnen alleen afbeeldingen worden bijgevoegd"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Voeg per bericht één document van maximaal 30 MiB toe"
   },
   "finalOutputLine.notCollected": {
     "defaultMessage": "Gestructureerd resultaat is niet opgehaald"

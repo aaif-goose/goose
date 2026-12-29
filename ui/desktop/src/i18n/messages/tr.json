@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "Mesajlarda gezinmek için {prefix}↑/{prefix}↓"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Belgeleri tek tek göndermek için diğerlerini kaldırın"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Bırakılan dosyalar işleniyor..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Harici bir arka uca bağlıyken yalnızca görseller eklenebilir"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Her mesaja en fazla 30 MiB boyutunda tek bir belge ekleyin"
   },
   "goosehintsModal.close": {
     "defaultMessage": "Kapat"

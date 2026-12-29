@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ для навигации по сообщениям"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Уберите лишние документы, чтобы отправить их по одному"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Обработка перетащенных файлов..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "При подключении к внешнему бэкенду можно прикреплять только изображения"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "К сообщению можно прикрепить один документ до 30 МиБ"
   },
   "goosehintsModal.close": {
     "defaultMessage": "Закрыть"
