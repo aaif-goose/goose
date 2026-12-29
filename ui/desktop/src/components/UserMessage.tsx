@@ -170,7 +170,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
     (editType: 'fork' | 'edit') => {
       const retainedImages = messageImages.filter((_, index) => !removedImageIndices.has(index));
 
-      if (editContent.trim().length === 0 && retainedImages.length === 0) {
+      if (!attachment && editContent.trim().length === 0 && retainedImages.length === 0) {
         setError(intl.formatMessage(i18n.emptyError));
         return;
       }
@@ -179,6 +179,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
 
       if (
         editType === 'edit' &&
+        attachment?.data === undefined &&
         editContent.trim() === textContent.trim() &&
         retainedImages.length === messageImages.length
       ) {
@@ -190,6 +191,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
       }
     },
     [
+      attachment,
       editContent,
       textContent,
       onMessageUpdate,

@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Message } from '../../types/message';
+import { attachedDocument, withAttachmentLabel, type Message } from '../../types/message';
 import { ChatState } from '../../types/chatState';
 import type { Session } from '../../types/session';
+import { cloneMessage } from '../adapter/shared';
 import { acpChatSessionController } from '../chatSessionController';
 import {
   acpChatSessionActions,
@@ -354,6 +355,45 @@ describe('acpChatSessionController.updateMessage', () => {
     vi.mocked(acpPromptSession).mockResolvedValue({ stopReason: 'end_turn' } as never);
     vi.mocked(acpChatSessionStore.getSnapshot).mockReturnValue(snapshotWithActivePrompt(null));
     vi.mocked(acpChatSessionActions.waitForPromptCancellation).mockResolvedValue(undefined);
+  });
+
+  it('retries a failed document upload with bytes but never serializes them', async () => {
+    const attachment = {
+      id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+      name: 'doc.pdf',
+      mimeType: 'application/pdf',
+      data: 'JVBERg==',
+    };
+    const original = userMessage();
+    const displayed = withAttachmentLabel(original, attachment);
+    const snapshot = {
+      ...snapshotWithActivePrompt(null),
+      chatState: ChatState.Idle,
+      messages: [displayed],
+    };
+    vi.mocked(acpChatSessionStore.getSnapshot).mockReturnValue(snapshot);
+    vi.mocked(acpPromptSession).mockRejectedValueOnce(new Error('offline'));
+    await acpChatSessionController.submitMessage(SESSION_ID, original, {
+      getCurrentSnapshot: () => snapshotWithActivePrompt(null),
+      onFinish: vi.fn(),
+      attachment,
+    });
+    const retry = cloneMessage(displayed);
+    expect(JSON.stringify(retry)).not.toContain(attachment.data);
+    const options = {
+      getCurrentSnapshot: () => ({ ...snapshot, messages: [retry] }),
+      onFinish: vi.fn(),
+    };
+    await acpChatSessionController.updateMessage(SESSION_ID, original.id, '', 'edit', [], options);
+    expect(acpPromptSession).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      expect.objectContaining({ content: [] }),
+      attachment
+    );
+    expect(acpChatSessionActions.setMessages).toHaveBeenCalledTimes(1);
+    const replacement = vi.mocked(acpChatSessionActions.setMessages).mock.calls[0][1][0];
+    expect(attachedDocument(replacement)?.id).toBe(attachment.id);
+    expect(attachedDocument(replacement)?.data).toBeUndefined();
   });
 
   it.each(['edit', 'fork'] as const)(

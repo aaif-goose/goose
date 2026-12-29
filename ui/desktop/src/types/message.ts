@@ -310,7 +310,25 @@ export function withAttachmentLabel(message: Message, attachment?: FileAttachmen
   };
 }
 
+// The store clones messages and content blocks but shares the document label.
+// Keep failed uploads with that label, outside the serialized transcript.
+const failedUploads = new WeakMap<object, FileAttachment>();
+
+export function rememberFailedUpload(message: Message, attachment: FileAttachment) {
+  const label = documentLabel(message);
+  if (label && label.id === attachment.id && attachment.data !== undefined) {
+    failedUploads.set(label.key, attachment);
+  }
+}
+
 export function attachedDocument(message: Message): FileAttachment | undefined {
+  const label = documentLabel(message);
+  if (!label) return undefined;
+  const { key, ...attachment } = label;
+  return failedUploads.get(key) ?? attachment;
+}
+
+function documentLabel(message: Message) {
   for (const content of message.content) {
     if (content.type !== 'text') continue;
     const doc = content._meta?.['goose/document'];
@@ -324,7 +342,7 @@ export function attachedDocument(message: Message): FileAttachment | undefined {
       'mimeType' in doc &&
       typeof doc.mimeType === 'string'
     ) {
-      return { id: doc.id, name: doc.name, mimeType: doc.mimeType };
+      return { key: doc, id: doc.id, name: doc.name, mimeType: doc.mimeType };
     }
   }
   return undefined;
