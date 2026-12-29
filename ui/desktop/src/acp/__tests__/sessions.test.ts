@@ -2,6 +2,7 @@ import { methods, type SessionInfo } from '@agentclientprotocol/sdk/unstable';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAcpClient } from '../acpConnection';
 import {
+  acpExportSession,
   acpGetSessionListItem,
   acpListSessions,
   acpLoadSession,
@@ -37,6 +38,7 @@ function newSessionClient() {
     },
     goose: {
       sessionInfo_unstable: vi.fn().mockResolvedValue({ session: sessionInfo() }),
+      sessionExport_unstable: vi.fn(),
     },
   };
   vi.mocked(getAcpClient).mockResolvedValue(
@@ -60,6 +62,25 @@ describe('ACP sessions', () => {
     const session = sessionInfoToSession(sessionInfo({ title: undefined }));
 
     expect(session.name).toBe('');
+  });
+
+  it('requires a verified credential policy for JSON but accepts legacy transcripts', async () => {
+    const client = newSessionClient();
+    client.goose.sessionExport_unstable.mockResolvedValue({ data: 'legacy export' });
+    await expect(acpExportSession('session-1')).rejects.toThrow('could not verify the export mode');
+    await expect(acpExportSession('session-1', 'markdown')).resolves.toBe('legacy export');
+
+    client.goose.sessionExport_unstable.mockResolvedValue({
+      data: 'inert backup',
+      includesCredentials: true,
+    });
+    await expect(acpExportSession('session-1')).rejects.toThrow('could not verify the export mode');
+    await expect(acpExportSession('session-1', 'json', true)).resolves.toBe('inert backup');
+    expect(client.goose.sessionExport_unstable).toHaveBeenLastCalledWith({
+      sessionId: 'session-1',
+      format: 'json',
+      includeCredentials: true,
+    });
   });
 
   it('only requests acp session types when explicitly included', async () => {

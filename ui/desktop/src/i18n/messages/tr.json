@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Uygulamalar"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "İptal"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Kimlik bilgilerini dahil et"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Yedek kaydedilemedi. Yazılabilir bir klasörde yeni bir dosya seçin."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Tam yedek kaydedildi"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Tam yedeği kaydet"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Bu yedek, uzantı ayarlarına doğrudan girilen kimlik bilgilerini içerir. Yedeği özel bir konuma kaydedin."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Bu etkin sağlayıcıdır. Başka bir kimlik bilgisi yapılandırana kadar yeni istekler başarısız olabilir."
   },

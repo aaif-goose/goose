@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "應用程式"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "取消"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "包含憑證"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "無法儲存備份。請在可寫入的資料夾中選擇新檔案。"
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "已儲存完整備份"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "儲存完整備份"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "此備份包含直接寫入擴充功能設定的憑證。請將備份儲存在私密位置。"
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "這是目前使用中的供應商。在您設定其他憑證之前，新的請求可能會失敗。"
   },

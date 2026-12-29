@@ -21,7 +21,9 @@ use crate::commands::configure::configure_telemetry_consent_dialog;
 use crate::commands::configure::{configure_provider_dialog, handle_configure};
 use crate::commands::info::handle_info;
 use crate::commands::plugin::{handle_plugin_install, handle_plugin_update};
-use crate::commands::recipe::{handle_deeplink, handle_list, handle_open, handle_validate};
+use crate::commands::recipe::{
+    handle_backup, handle_deeplink, handle_list, handle_open, handle_validate,
+};
 #[cfg(feature = "roaming")]
 use crate::commands::roam::{handle_roam_command, RoamCommand};
 use crate::commands::term::{
@@ -307,7 +309,7 @@ pub struct InputOptions {
     /// Print the rendered recipe instead of running it
     #[arg(
         long = "render-recipe",
-        help = "Print the rendered recipe instead of running it."
+        help = "Print the rendered recipe with literal extension credentials omitted."
     )]
     pub render_recipe: bool,
 }
@@ -588,6 +590,12 @@ enum SessionCommand {
             default_value = "markdown"
         )]
         format: String,
+        #[arg(
+            long = "include-credentials",
+            requires = "output",
+            help = "Save a complete JSON or YAML backup including literal extension credentials"
+        )]
+        complete_backup: bool,
     },
     #[command(about = "Import a session from JSON or a Claude Code / Codex / Pi .jsonl")]
     Import {
@@ -765,6 +773,19 @@ enum SkillsCommand {
 
 #[derive(Subcommand)]
 enum RecipeCommand {
+    #[command(about = "Save a complete recipe backup to a new YAML file")]
+    Backup {
+        recipe_name: String,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(
+            long,
+            required = true,
+            help = "Include literal extension credentials in the backup"
+        )]
+        include_credentials: bool,
+    },
+
     /// Validate a recipe file
     #[command(about = "Validate a recipe")]
     Validate {
@@ -1874,6 +1895,7 @@ async fn handle_session_subcommand(command: SessionCommand) -> Result<()> {
             identifier,
             output,
             format,
+            complete_backup,
         } => {
             let session_manager = SessionManager::instance();
             let session_identifier = if let Some(id) = identifier {
@@ -1891,8 +1913,13 @@ async fn handle_session_subcommand(command: SessionCommand) -> Result<()> {
                     }
                 }
             };
-            crate::commands::session::handle_session_export(session_identifier, output, format)
-                .await?;
+            crate::commands::session::handle_session_export(
+                session_identifier,
+                output,
+                format,
+                complete_backup,
+            )
+            .await?;
         }
         SessionCommand::Import { input } => {
             crate::commands::session::handle_session_import(input).await?;
@@ -2426,6 +2453,17 @@ async fn handle_plugin_subcommand(command: PluginCommand) -> Result<()> {
 
 fn handle_recipe_subcommand(command: RecipeCommand) -> Result<()> {
     match command {
+        RecipeCommand::Backup {
+            recipe_name,
+            output,
+            include_credentials,
+        } => {
+            anyhow::ensure!(
+                include_credentials,
+                "A complete backup requires --include-credentials"
+            );
+            handle_backup(&recipe_name, &output)
+        }
         RecipeCommand::Validate { recipe_name } => handle_validate(&recipe_name),
         RecipeCommand::Deeplink {
             recipe_name,

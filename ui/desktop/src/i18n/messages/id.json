@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Aplikasi"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Batal"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Sertakan kredensial"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Cadangan tidak dapat disimpan. Pilih file baru di folder yang dapat ditulisi."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Cadangan lengkap disimpan"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Simpan cadangan lengkap"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Cadangan ini menyertakan kredensial yang dimasukkan langsung ke konfigurasi ekstensi. Simpan di lokasi pribadi."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Ini adalah penyedia aktif. Permintaan baru mungkin gagal hingga Anda mengonfigurasi kredensial lain."
   },

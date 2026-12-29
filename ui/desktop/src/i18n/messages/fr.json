@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Applications"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Annuler"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Inclure les identifiants"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Impossible d’enregistrer la sauvegarde. Choisissez un nouveau fichier dans un dossier accessible en écriture."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Sauvegarde complète enregistrée"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Enregistrer une sauvegarde complète"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Cette sauvegarde inclut les identifiants saisis directement dans la configuration des extensions. Conservez-la dans un emplacement privé."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Il s'agit du fournisseur actif. De nouvelles requêtes peuvent échouer tant que vous ne configurez pas d'autres identifiants."
   },

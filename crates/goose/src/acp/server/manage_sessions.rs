@@ -110,22 +110,23 @@ impl AcpConnection {
         &self,
         req: ExportSessionRequest,
     ) -> Result<ExportSessionResponse, agent_client_protocol::Error> {
-        let data = match req.format {
-            SessionExportFormat::Json => {
-                self.services
-                    .session_manager
-                    .export_session(&req.session_id)
-                    .await
+        let sessions = &self.services.session_manager;
+        let data = match (req.format, req.include_credentials) {
+            (SessionExportFormat::Json, false) => sessions.export_session(&req.session_id).await,
+            (SessionExportFormat::Json, true) => sessions.backup_session(&req.session_id).await,
+            (SessionExportFormat::Markdown, false) => {
+                sessions.export_session_markdown(&req.session_id).await
             }
-            SessionExportFormat::Markdown => {
-                self.services
-                    .session_manager
-                    .export_session_markdown(&req.session_id)
-                    .await
+            (SessionExportFormat::Markdown, true) => {
+                return Err(agent_client_protocol::Error::invalid_params()
+                    .data("A complete backup requires JSON"));
             }
         }
         .internal_err()?;
-        Ok(ExportSessionResponse { data })
+        Ok(ExportSessionResponse {
+            data,
+            includes_credentials: Some(req.include_credentials),
+        })
     }
 
     pub(super) async fn on_import_session(

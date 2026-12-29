@@ -433,19 +433,23 @@ Create a complete copy of any session to reuse configurations, experiment with v
 
 ## Export Sessions
 
+Ordinary exports omit literal extension environment and HTTP header values, including from a recipe embedded in the session. Secret references such as `Bearer ${TOKEN}` stay in the export. Conversation text, tool output, and recipe parameter values are included as written, so review them before sharing. Imported sessions use the receiving installation's configured extensions.
+
 <Tabs groupId="interface">
     <TabItem value="ui" label="goose Desktop" default>
-        Export complete sessions as JSON files for backup, sharing, migration, or archival. Exported files preserve all session data including conversation history, metadata, and settings.
+        Export sessions as JSON for sharing or Markdown for a readable transcript.
 
         1. Click <History className="inline" size={16} /> `Session History` in the sidebar
         2. Find the session you want to export
         3. Hover over the session card to reveal the action buttons
         4. Click the <Download className="inline" size={16} /> button that appears
-        5. The session will be downloaded as a `.json` file named after the session description
+        5. Choose `JSON` or `Markdown` to download the session
+
+        To keep literal extension credentials in a private JSON backup, choose `Save complete backup`, confirm `Include credentials`, and pick a new file.
 
     </TabItem>
     <TabItem value="cli" label="goose CLI">
-        Export sessions for backup, sharing, migration, or documentation purposes. You can export as JSON files to preserve complete session data including conversation history, metadata, and settings, or as Markdown files to get a formatted, readable version of the conversation.
+        Export sessions as JSON, YAML, Markdown, or HTML. To save a private JSON or YAML backup, pass `--include-credentials` and `--output`.
 
         From your terminal, run the [`session export`](/docs/guides/goose-cli-commands#session-export-options) subcommand:
         

@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Apps"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Abbrechen"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Zugangsdaten einschließen"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Die Sicherung konnte nicht gespeichert werden. Wähle eine neue Datei in einem beschreibbaren Ordner."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Vollständige Sicherung gespeichert"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Vollständige Sicherung speichern"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Diese Sicherung enthält direkt eingetragene Zugangsdaten von Erweiterungen. Speichere sie an einem privaten Ort."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Dies ist der aktive Anbieter. Neue Anfragen können fehlschlagen, bis Sie eine andere Anmeldeinformation konfigurieren."
   },

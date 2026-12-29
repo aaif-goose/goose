@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "应用"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "取消"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "包含凭据"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "无法保存备份。请在可写入的文件夹中选择一个新文件。"
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "已保存完整备份"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "保存完整备份"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "此备份包含直接写入扩展配置的凭据。请将备份保存在私密位置。"
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "这是当前正在使用的提供商。在配置其他凭据之前，新的请求可能会失败。"
   },

@@ -343,18 +343,19 @@ goose session rename --new-name my-project
 ---
 
 #### session export [options]
-Export sessions in different formats for backup, sharing, migration, or documentation purposes.
+Export sessions for sharing, migration, or backup. Ordinary exports omit literal extension environment and HTTP header values, including from the session's recipe. They keep secret references and the conversation as written.
 
 **Options:**
 - **`--session-id <session_id>`**: Export a specific session by ID
 - **`-n, --name <name>`**: Export a specific session by name
 - **`--path <path>`**: Export a specific session by file path (legacy)
 - **`-o, --output <file>`**: Save exported content to a file (default: stdout)
-- **`--format <format>`**: Output format: `markdown`, `json`, `yaml`. Default is `markdown`
+- **`--format <format>`**: Output format (`markdown`, `json`, `yaml`, or `html`). Default is `markdown`
+- **`--include-credentials`** saves a complete JSON or YAML backup with literal extension credentials. Requires `--output` with a new filename. Store the file somewhere private.
 
 **Export Formats:**
-- **`json`**: Complete session backup preserving all data including conversation history, metadata, and settings
-- **`yaml`**: Complete session backup in YAML format
+- **`json` and `yaml`** preserve session history, metadata, and shareable settings.
+- **`html`** creates a self-contained page with the shareable session embedded in it.
 - **`markdown`**: Default format that creates a formatted, readable version of the conversation for documentation and sharing
 
 **Usage:**
@@ -362,8 +363,8 @@ Export sessions in different formats for backup, sharing, migration, or document
 # Interactive export
 goose session export
 
-# Export specific session as JSON for backup
-goose session export -n my-session --format json -o session-backup.json
+# Save a complete JSON backup including literal credentials
+goose session export -n my-session --format json --include-credentials -o session-backup.json
 
 # Export specific session as readable markdown
 goose session export -n my-session -o session.md
@@ -450,7 +451,7 @@ Execute commands from an instruction file or stdin. Check out the [full guide](/
 - **`--max-tool-repetitions <NUMBER>`**: Maximum number of times the same tool can be called consecutively with identical parameters. Helps prevent infinite loops
 - **`--max-turns <NUMBER>`**: Maximum number of turns allowed without user input (default: 1000)
 - **`--explain`**: Show a recipe's title, description, and parameters
-- **`--render-recipe`**: Print the rendered recipe instead of running it
+- **`--render-recipe`** prints the rendered recipe with literal extension credentials omitted.
 - **`-q, --quiet`**: Quiet mode. Suppress non-response output, printing only the model response to stdout
 - **`--output-format <FORMAT>`**: Output format (`text`, `json`, or `stream-json`). Default is `text`. Use JSON structured output for automation and scripting: `json` for results after completion, `stream-json` for events as they occur
 - **`--provider`**: Specify the provider to use for this session (overrides environment variable)

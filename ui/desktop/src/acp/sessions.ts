@@ -8,6 +8,7 @@ import {
 } from '@agentclientprotocol/sdk/unstable';
 import type { GooseExtension, SessionExportFormat } from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
+import { verifyArtifactCredentials } from './artifacts';
 import type { ExtensionLoadResult } from '../types/extensions';
 import type { Session } from '../types/session';
 import type { Recipe } from '../recipe';
@@ -319,10 +320,18 @@ export async function acpForkSession(
 
 export async function acpExportSession(
   sessionId: string,
-  format: SessionExportFormat = 'json'
+  format: SessionExportFormat = 'json',
+  includeCredentials = false
 ): Promise<string> {
   const client = await getAcpClient();
-  const response = await client.goose.sessionExport_unstable({ sessionId, format });
+  const response = await client.goose.sessionExport_unstable({
+    sessionId,
+    format,
+    includeCredentials,
+  });
+  if (format === 'json' || includeCredentials) {
+    verifyArtifactCredentials(response.includesCredentials, includeCredentials);
+  }
   return response.data;
 }
 

@@ -302,8 +302,11 @@ pub struct EncodeRecipeRequest {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(rename_all = "camelCase")]
 pub struct EncodeRecipeResponse {
     pub deeplink: String,
+    /// Older backends do not attest whether literal extension credentials were omitted.
+    pub includes_credentials: Option<bool>,
 }
 
 /// Decode a goose deep link into a recipe.
@@ -407,9 +410,15 @@ pub struct SetRecipeSlashCommandRequest {
 )]
 pub struct RecipeToYamlRequest {
     pub recipe: RecipeDto,
+    /// Include literal extension credentials in a YAML backup after explicit consent.
+    #[serde(default, rename = "includeCredentials")]
+    pub include_credentials: bool,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(rename_all = "camelCase")]
 pub struct RecipeToYamlResponse {
     pub yaml: String,
+    /// Older backends do not attest whether literal extension credentials were omitted.
+    pub includes_credentials: Option<bool>,
 }

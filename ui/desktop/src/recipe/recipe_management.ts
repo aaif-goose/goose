@@ -48,8 +48,8 @@ export const setRecipeSlashCommand = async (
   await acpSetRecipeSlashCommand(id, slashCommand);
 };
 
-export const recipeToYaml = async (recipe: Recipe): Promise<string> => {
-  return await acpRecipeToYaml(recipe);
+export const recipeToYaml = async (recipe: Recipe, includeCredentials = false): Promise<string> => {
+  return await acpRecipeToYaml(recipe, includeCredentials);
 };
 
 const parseLastModified = (val: string | Date): Date => {

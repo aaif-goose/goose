@@ -50,6 +50,7 @@ interface MessageBoxOptions {
   type?: 'none' | 'info' | 'error' | 'question' | 'warning';
   buttons?: string[];
   defaultId?: number;
+  cancelId?: number;
   title?: string;
   message: string;
   detail?: string;
@@ -123,7 +124,7 @@ type ElectronAPI = {
   selectRecipeFile: () => Promise<FileResponse | null>;
   readGoosehints: () => Promise<FileResponse>;
   writeGoosehints: (content: string) => Promise<boolean>;
-  writeFile: (directory: string, content: string) => Promise<boolean>;
+  writeFile: (filePath: string, content: string, privateFile?: boolean) => Promise<boolean>;
   ensureDirectory: (dirPath: string) => Promise<boolean>;
   listFiles: (dirPath: string, extension?: string) => Promise<string[]>;
   getAllowedExtensions: () => Promise<string[] | null>;
@@ -218,8 +219,8 @@ const electronAPI: ElectronAPI = {
   selectRecipeFile: () => ipcRenderer.invoke('select-recipe-file'),
   readGoosehints: () => ipcRenderer.invoke('read-goosehints'),
   writeGoosehints: (content: string) => ipcRenderer.invoke('write-goosehints', content),
-  writeFile: (filePath: string, content: string) =>
-    ipcRenderer.invoke('write-file', filePath, content),
+  writeFile: (filePath: string, content: string, privateFile?: boolean) =>
+    ipcRenderer.invoke('write-file', filePath, content, privateFile),
   ensureDirectory: (dirPath: string) => ipcRenderer.invoke('ensure-directory', dirPath),
   listFiles: (dirPath: string, extension?: string) =>
     ipcRenderer.invoke('list-files', dirPath, extension),

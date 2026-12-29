@@ -41,6 +41,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '../ui/dialog';
 import { SearchView } from '../conversation/SearchView';
 import cronstrue from 'cronstrue';
 import { getInitialWorkingDir } from '../../utils/workingDir';
+import { backupMessages, saveCompleteBackup } from '../../utils/completeBackup';
 import {
   trackRecipeDeleted,
   trackRecipeStarted,
@@ -476,7 +477,7 @@ export default function RecipesView() {
       trackRecipeDeeplinkCopied(false, getErrorType(error));
       toastError({
         title: intl.formatMessage(i18n.copyFailedTitle),
-        msg: intl.formatMessage(i18n.copyDeeplinkFailedMsg),
+        msg: errorMessage(error, intl.formatMessage(i18n.copyDeeplinkFailedMsg)),
       });
     }
   };
@@ -500,23 +501,30 @@ export default function RecipesView() {
       trackRecipeYamlCopied(false, getErrorType(error));
       toastError({
         title: intl.formatMessage(i18n.copyFailedTitle),
-        msg: intl.formatMessage(i18n.copyYamlFailedMsg),
+        msg: errorMessage(error, intl.formatMessage(i18n.copyYamlFailedMsg)),
       });
     }
   };
 
-  const handleExportFile = async (recipeManifest: RecipeManifest) => {
+  const handleExportFile = async (recipeManifest: RecipeManifest, completeBackup = false) => {
     try {
-      const yaml = await recipeToYaml(recipeManifest.recipe);
-
-      if (!yaml) {
-        throw new Error('No YAML data returned from API');
-      }
-
       const sanitizedTitle = (recipeManifest.recipe.title || 'recipe')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '');
+
+      if (completeBackup) {
+        const saved = await saveCompleteBackup(intl, `${sanitizedTitle}-backup.yaml`, () =>
+          recipeToYaml(recipeManifest.recipe, true)
+        );
+        if (saved) toastSuccess({ title: intl.formatMessage(backupMessages.saved) });
+        return;
+      }
+
+      const yaml = await recipeToYaml(recipeManifest.recipe);
+      if (!yaml) {
+        throw new Error('No YAML data returned from API');
+      }
 
       const filename = `${sanitizedTitle}.yaml`;
 
@@ -542,7 +550,7 @@ export default function RecipesView() {
       trackRecipeExportedToFile(false, getErrorType(error));
       toastError({
         title: intl.formatMessage(i18n.exportFailedTitle),
-        msg: intl.formatMessage(i18n.exportFailedMsg),
+        msg: errorMessage(error, intl.formatMessage(i18n.exportFailedMsg)),
       });
     }
   };
@@ -784,6 +792,10 @@ export default function RecipesView() {
               <DropdownMenuItem onClick={() => handleExportFile(recipeManifestResponse)}>
                 <Download className="w-4 h-4" />
                 {intl.formatMessage(i18n.exportToFile)}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleExportFile(recipeManifestResponse, true)}>
+                <Download className="w-4 h-4" />
+                {intl.formatMessage(backupMessages.title)}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

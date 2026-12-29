@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Ứng dụng"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Hủy"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Bao gồm thông tin xác thực"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Không thể lưu bản sao lưu. Hãy chọn một tệp mới trong thư mục có quyền ghi."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Đã lưu bản sao lưu đầy đủ"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Lưu bản sao lưu đầy đủ"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Bản sao lưu này chứa thông tin xác thực được nhập trực tiếp vào cấu hình tiện ích mở rộng. Hãy lưu ở nơi riêng tư."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Đây là nhà cung cấp đang hoạt động. Các yêu cầu mới có thể thất bại cho đến khi bạn cấu hình thông tin xác thực khác."
   },

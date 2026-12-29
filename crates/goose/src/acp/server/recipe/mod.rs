@@ -105,7 +105,10 @@ impl AcpConnection {
                 );
             }
         };
-        Ok(EncodeRecipeResponse { deeplink })
+        Ok(EncodeRecipeResponse {
+            deeplink,
+            includes_credentials: Some(false),
+        })
     }
 
     pub(super) async fn on_decode_recipe(
@@ -282,8 +285,16 @@ impl AcpConnection {
         req: RecipeToYamlRequest,
     ) -> Result<RecipeToYamlResponse, agent_client_protocol::Error> {
         let recipe = recipe_from_dto(req.recipe)?;
+        let recipe = if req.include_credentials {
+            recipe
+        } else {
+            recipe.into_shareable()
+        };
         let yaml = recipe.to_yaml().invalid_params_err_ctx("recipe")?;
-        Ok(RecipeToYamlResponse { yaml })
+        Ok(RecipeToYamlResponse {
+            yaml,
+            includes_credentials: Some(req.include_credentials),
+        })
     }
 
     fn render_recipe(

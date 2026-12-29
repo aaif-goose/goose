@@ -5,6 +5,7 @@ import type {
   RecipeListEntryDto,
 } from '@aaif/goose-acp-client';
 import { getAcpClient } from './acpConnection';
+import { verifyArtifactCredentials } from './artifacts';
 
 let inFlightListRecipes: Promise<RecipeListEntryDto[]> | null = null;
 
@@ -42,6 +43,7 @@ export async function encodeRecipe(recipe: RecipeDto): Promise<string> {
   try {
     const client = await getAcpClient();
     const response = await client.goose.recipesEncode_unstable({ recipe });
+    verifyArtifactCredentials(response.includesCredentials, false);
     return response.deeplink;
   } catch (error) {
     throw normalizeAcpError(error, 'Failed to encode recipe');
@@ -147,10 +149,11 @@ export async function setRecipeSlashCommand(
   }
 }
 
-export async function recipeToYaml(recipe: RecipeDto): Promise<string> {
+export async function recipeToYaml(recipe: RecipeDto, includeCredentials = false): Promise<string> {
   try {
     const client = await getAcpClient();
-    const response = await client.goose.recipesToYaml_unstable({ recipe });
+    const response = await client.goose.recipesToYaml_unstable({ recipe, includeCredentials });
+    verifyArtifactCredentials(response.includesCredentials, includeCredentials);
     return response.yaml;
   } catch (error) {
     throw normalizeAcpError(error, 'Failed to convert recipe to YAML');

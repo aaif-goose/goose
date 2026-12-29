@@ -2,6 +2,7 @@ use anyhow::Result;
 use console::style;
 use goose::recipe::validate_recipe::validate_recipe_template_from_file;
 use std::collections::HashMap;
+use std::path::Path;
 
 use crate::recipes::github_recipe::RecipeSource;
 use crate::recipes::search_recipe::{list_available_recipes, load_recipe_file};
@@ -42,6 +43,14 @@ pub fn handle_deeplink(recipe_name: &str, params: &[String]) -> Result<String> {
             Err(err)
         }
     }
+}
+
+pub fn handle_backup(recipe_name: &str, output: &Path) -> Result<()> {
+    let recipe_file = load_recipe_file(recipe_name)?;
+    let recipe = validate_recipe_template_from_file(&recipe_file)?;
+    super::write_complete_backup(output, &recipe.to_yaml()?)?;
+    println!("Complete recipe backup saved to {}", output.display());
+    Ok(())
 }
 
 pub fn handle_open(recipe_name: &str, params: &[String]) -> Result<()> {

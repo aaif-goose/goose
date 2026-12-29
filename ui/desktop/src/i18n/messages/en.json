@@ -74,6 +74,24 @@
   "appsView.title": {
     "defaultMessage": "Apps"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Cancel"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Include credentials"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Could not save the backup. Choose a new file in a writable folder."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Complete backup saved"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Save complete backup"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "This backup includes any literal extension credentials. Save it somewhere private."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "This is the active provider. New requests may fail until you configure another credential."
   },

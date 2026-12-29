@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RecipeDto } from '@aaif/goose-acp-client';
 import { getAcpClient } from '../acpConnection';
-import { encodeRecipe, listRecipes, parseRecipe, saveRecipe } from '../recipe';
+import { encodeRecipe, listRecipes, parseRecipe, recipeToYaml, saveRecipe } from '../recipe';
 
 vi.mock('../acpConnection', () => ({
   getAcpClient: vi.fn(),
@@ -20,6 +20,7 @@ function createClient() {
       recipesList_unstable: vi.fn(),
       recipesParse_unstable: vi.fn(),
       recipesSave_unstable: vi.fn(),
+      recipesToYaml_unstable: vi.fn(),
     },
   };
 }
@@ -41,6 +42,32 @@ describe('ACP recipe helpers', () => {
     });
 
     await expect(encodeRecipe(recipe)).rejects.toThrow('recipe is invalid');
+  });
+
+  it('rejects an unverified recipe link from an older backend', async () => {
+    client.goose.recipesEncode_unstable.mockResolvedValue({ deeplink: 'legacy-recipe' });
+    await expect(encodeRecipe(recipe)).rejects.toThrow('could not verify the export mode');
+    client.goose.recipesEncode_unstable.mockResolvedValue({
+      deeplink: 'shareable-recipe',
+      includesCredentials: false,
+    });
+    await expect(encodeRecipe(recipe)).resolves.toBe('shareable-recipe');
+  });
+
+  it('requires the backend to confirm the requested YAML export mode', async () => {
+    client.goose.recipesToYaml_unstable.mockResolvedValue({ yaml: 'unverified' });
+    await expect(recipeToYaml(recipe)).rejects.toThrow('could not verify the export mode');
+
+    client.goose.recipesToYaml_unstable.mockResolvedValue({
+      yaml: 'inert backup',
+      includesCredentials: true,
+    });
+    await expect(recipeToYaml(recipe)).rejects.toThrow('could not verify the export mode');
+    await expect(recipeToYaml(recipe, true)).resolves.toBe('inert backup');
+    expect(client.goose.recipesToYaml_unstable).toHaveBeenLastCalledWith({
+      recipe,
+      includeCredentials: true,
+    });
   });
 
   it('prefers ACP JSON-RPC error data over generic messages', async () => {

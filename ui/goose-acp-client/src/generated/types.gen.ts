@@ -1640,6 +1640,10 @@ export type OnboardingImportApplyResponse_unstable = {
 export type ExportSessionRequest_unstable = {
     sessionId: string;
     format?: SessionExportFormat;
+    /**
+     * Include literal extension credentials in a JSON backup after explicit consent.
+     */
+    includeCredentials?: boolean;
 };
 
 export type SessionExportFormat = 'json' | 'markdown';
@@ -1650,6 +1654,10 @@ export type SessionExportFormat = 'json' | 'markdown';
  */
 export type ExportSessionResponse_unstable = {
     data: string;
+    /**
+     * Older backends do not attest whether literal extension credentials were omitted.
+     */
+    includesCredentials?: boolean | null;
 };
 
 /**
@@ -1817,6 +1825,10 @@ export type RecipeSuccessCheckDto = {
 
 export type EncodeRecipeResponse_unstable = {
     deeplink: string;
+    /**
+     * Older backends do not attest whether literal extension credentials were omitted.
+     */
+    includesCredentials?: boolean | null;
 };
 
 /**
@@ -1914,10 +1926,18 @@ export type ParseRecipeResponse_unstable = {
  */
 export type RecipeToYamlRequest_unstable = {
     recipe: RecipeDto;
+    /**
+     * Include literal extension credentials in a YAML backup after explicit consent.
+     */
+    includeCredentials?: boolean;
 };
 
 export type RecipeToYamlResponse_unstable = {
     yaml: string;
+    /**
+     * Older backends do not attest whether literal extension credentials were omitted.
+     */
+    includesCredentials?: boolean | null;
 };
 
 /**

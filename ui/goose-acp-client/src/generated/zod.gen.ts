@@ -1253,7 +1253,8 @@ export const zSessionExportFormat = z.enum(['json', 'markdown']);
  */
 export const zExportSessionRequest_unstable = z.object({
     sessionId: z.string(),
-    format: zSessionExportFormat.optional().default('json')
+    format: zSessionExportFormat.optional().default('json'),
+    includeCredentials: z.boolean().optional().default(false)
 });
 
 /**
@@ -1261,7 +1262,8 @@ export const zExportSessionRequest_unstable = z.object({
  * or a markdown transcript when `format` is `markdown`.
  */
 export const zExportSessionResponse_unstable = z.object({
-    data: z.string()
+    data: z.string(),
+    includesCredentials: z.boolean().nullish()
 });
 
 /**
@@ -1415,7 +1417,8 @@ export const zEncodeRecipeRequest_unstable = z.object({
 });
 
 export const zEncodeRecipeResponse_unstable = z.object({
-    deeplink: z.string()
+    deeplink: z.string(),
+    includesCredentials: z.boolean().nullish()
 });
 
 /**
@@ -1510,11 +1513,13 @@ export const zParseRecipeResponse_unstable = z.object({
  * Serialize a recipe as YAML.
  */
 export const zRecipeToYamlRequest_unstable = z.object({
-    recipe: zRecipeDto
+    recipe: zRecipeDto,
+    includeCredentials: z.boolean().optional().default(false)
 });
 
 export const zRecipeToYamlResponse_unstable = z.object({
-    yaml: z.string()
+    yaml: z.string(),
+    includesCredentials: z.boolean().nullish()
 });
 
 /**

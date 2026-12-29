@@ -3825,6 +3825,11 @@
         "format": {
           "$ref": "#/$defs/SessionExportFormat",
           "default": "json"
+        },
+        "includeCredentials": {
+          "type": "boolean",
+          "description": "Include literal extension credentials in a JSON backup after explicit consent.",
+          "default": false
         }
       },
       "required": [
@@ -3846,6 +3851,13 @@
       "properties": {
         "data": {
           "type": "string"
+        },
+        "includesCredentials": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Older backends do not attest whether literal extension credentials were omitted."
         }
       },
       "required": [
@@ -4499,6 +4511,13 @@
       "properties": {
         "deeplink": {
           "type": "string"
+        },
+        "includesCredentials": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Older backends do not attest whether literal extension credentials were omitted."
         }
       },
       "required": [
@@ -4745,6 +4764,11 @@
       "properties": {
         "recipe": {
           "$ref": "#/$defs/RecipeDto"
+        },
+        "includeCredentials": {
+          "type": "boolean",
+          "description": "Include literal extension credentials in a YAML backup after explicit consent.",
+          "default": false
         }
       },
       "required": [
@@ -4759,6 +4783,13 @@
       "properties": {
         "yaml": {
           "type": "string"
+        },
+        "includesCredentials": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Older backends do not attest whether literal extension credentials were omitted."
         }
       },
       "required": [
