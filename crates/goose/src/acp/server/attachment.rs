@@ -265,6 +265,85 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_document_chunks_keep_the_label_but_not_the_server_path() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = uuid::Uuid::new_v4();
+        let upload = [pdf(&format!("report%201.pdf?id={id}"), b"document")];
+        let msg = prepare_prompt(&sessions, &session(&sessions).await, &upload)
+            .await
+            .unwrap();
+        let chunks: Vec<_> = msg
+            .content
+            .iter()
+            .filter_map(|content| match content {
+                MessageContent::Text(text) => super::super::acp_message_text(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(
+            chunks[0].text,
+            "\nAttached file: report 1.pdf (application/pdf)"
+        );
+        let meta = chunks[0].meta.as_ref().unwrap();
+        assert_eq!(meta.len(), 1);
+        assert_eq!(
+            meta["goose/document"],
+            json!({"id": id.to_string(), "name": "report 1.pdf", "mimeType": "application/pdf"})
+        );
+    }
+
+    #[tokio::test]
+    async fn import_owns_its_document_and_foreign_transcripts_remain_forkable() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let source = session(&sessions).await;
+        let id = uuid::Uuid::new_v4();
+        let bytes = b"%PDF-1.7";
+        let upload = [pdf(&format!("report%201.pdf?id={id}"), bytes)];
+        let msg = prepare_prompt(&sessions, &source, &upload).await.unwrap();
+        sessions.add_message(&source, &msg).await.unwrap();
+        let export = sessions.export_session(&source).await.unwrap();
+        assert!(!export.contains("attachments-"));
+        assert!(!export.contains(&STANDARD.encode(bytes)));
+        let changed = export.replace("sha256", "invalid");
+        let unverified = sessions.import_session(&changed, None).await.unwrap();
+        let reference = [pdf(&format!("report%201.pdf?ref={id}"), b"")];
+        assert!(prepare_prompt(&sessions, &unverified.id, &reference)
+            .await
+            .is_err());
+        let imported = sessions.import_session(&export, None).await.unwrap();
+        let own = file_path(&imported.conversation.unwrap().messages()[0]);
+        assert_ne!(own, file_path(&msg));
+        sessions.delete_session(&source).await.unwrap();
+        let edit = prepare_prompt(&sessions, &imported.id, &reference)
+            .await
+            .unwrap();
+        assert_eq!(file_path(&edit), own);
+        let fork = sessions
+            .copy_session(&imported.id, "fork".into())
+            .await
+            .unwrap();
+        let fork_path = file_path(&fork.conversation.unwrap().messages()[0]);
+        sessions.delete_session(&imported.id).await.unwrap();
+        assert_eq!(std::fs::read(fork_path).unwrap(), bytes);
+
+        let missing = sessions.import_session(&export, None).await.unwrap();
+        let duplicate = sessions
+            .copy_session(&missing.id, "copy".into())
+            .await
+            .unwrap();
+        let transcript = serde_json::to_string(&duplicate.conversation).unwrap();
+        assert!(transcript.contains("file not included"));
+        assert!(!transcript.contains("goose/document"));
+        assert!(!transcript.contains("goose/attachment"));
+        assert!(prepare_prompt(&sessions, &missing.id, &reference)
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
     async fn prompt_fallback_reuses_the_steered_document() {
         let root = tempfile::tempdir().unwrap();
         let sessions = SessionManager::new(root.path().to_owned());

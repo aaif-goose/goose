@@ -2942,8 +2942,45 @@ impl SessionStorage {
         })
     }
 
+    fn attachment_digest(bytes: &[u8]) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
+    }
+
     async fn export_session(&self, id: &str) -> Result<String> {
-        let session = self.get_session(id, true).await?;
+        let mut session = self.get_session(id, true).await?;
+        // Export neither the file nor its private server path. A digest lets the
+        // same server recognize a retained file without trusting an imported path.
+        let mut digests = HashMap::new();
+        if let Some(conversation) = &mut session.conversation {
+            for message in conversation.messages_mut() {
+                for content in &mut message.content {
+                    let MessageContent::Text(text) = content else {
+                        continue;
+                    };
+                    let Some(info) = text
+                        .meta
+                        .as_mut()
+                        .and_then(|m| m.0.get_mut("goose/attachment"))
+                    else {
+                        continue;
+                    };
+                    let file_id = uuid::Uuid::parse_str(info["id"].as_str().unwrap_or_default())?;
+                    if let std::collections::hash_map::Entry::Vacant(entry) = digests.entry(file_id)
+                    {
+                        let path = self.resolve_attachment(id, file_id).await?;
+                        let bytes = tokio::fs::read(path).await?;
+                        entry.insert(Self::attachment_digest(&bytes));
+                    }
+                    info.as_object_mut()
+                        .ok_or_else(|| anyhow::anyhow!("invalid attachment"))?
+                        .remove("path");
+                    info["sha256"] = serde_json::Value::String(digests[&file_id].clone());
+                    text.text = format!("\nUser attached file: {info}");
+                }
+            }
+        }
         serde_json::to_string_pretty(&session).map_err(Into::into)
     }
 
@@ -2992,11 +3029,95 @@ impl SessionStorage {
         builder.apply().await?;
 
         if let Some(conversation) = import.conversation {
-            self.replace_conversation(&session.id, &sanitize_imported_conversation(conversation))
-                .await?;
+            self.copy_conversation(
+                &import.id,
+                &session.id,
+                sanitize_imported_conversation(conversation),
+                true,
+            )
+            .await?;
         }
 
         self.get_session(&session.id, true).await
+    }
+
+    async fn copy_conversation(
+        &self,
+        source: &str,
+        target: &str,
+        mut conversation: Conversation,
+        importing: bool,
+    ) -> Result<()> {
+        let copy = async {
+            let mut copied = HashMap::new();
+            for message in conversation.messages_mut() {
+                let mut retained = None;
+                for content in &mut message.content {
+                    let MessageContent::Text(text) = content else {
+                        continue;
+                    };
+                    let Some(info) = text
+                        .meta
+                        .as_mut()
+                        .and_then(|m| m.0.get_mut("goose/attachment"))
+                    else {
+                        continue;
+                    };
+                    let id = match uuid::Uuid::parse_str(info["id"].as_str().unwrap_or_default()) {
+                        Ok(id) => id,
+                        Err(_) if importing => continue,
+                        Err(err) => return Err(err.into()),
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(entry) = copied.entry(id) {
+                        // Only resolve session-local IDs, never paths from the transcript.
+                        let path = match self.resolve_attachment(source, id).await {
+                            Ok(path) => path,
+                            Err(_) if importing => continue,
+                            Err(err) => return Err(err),
+                        };
+                        let bytes = tokio::fs::read(path).await?;
+                        if importing && info["sha256"] != Self::attachment_digest(&bytes) {
+                            continue;
+                        }
+                        entry.insert(self.store_attachment(target, id, &bytes).await?);
+                    }
+                    info.as_object_mut()
+                        .ok_or_else(|| anyhow::anyhow!("invalid attachment"))?
+                        .remove("sha256");
+                    info["path"] = serde_json::to_value(&copied[&id])?;
+                    text.text = format!("\nUser attached file: {info}");
+                    retained = Some(info["id"].clone());
+                }
+                if importing {
+                    // A transcript from another server is still readable and forkable.
+                    message.content.retain_mut(|content| {
+                        let MessageContent::Text(text) = content else {
+                            return true;
+                        };
+                        let Some(meta) = &mut text.meta else {
+                            return true;
+                        };
+                        if let Some(info) = meta.0.get("goose/attachment") {
+                            return retained.as_ref() == info.get("id") && retained.is_some();
+                        }
+                        if meta.0.get("goose/document").is_some_and(|label| {
+                            retained.is_none() || retained.as_ref() != label.get("id")
+                        }) {
+                            meta.0.remove("goose/document");
+                            text.text.push_str(" (file not included)");
+                        }
+                        true
+                    });
+                }
+            }
+            self.replace_conversation(target, &conversation).await
+        }
+        .await;
+        if let Err(err) = copy {
+            self.delete_session(target).await?;
+            return Err(err);
+        }
+        Ok(())
     }
 
     async fn copy_session(
@@ -3041,45 +3162,9 @@ impl SessionStorage {
 
         builder.apply().await?;
 
-        if let Some(mut conversation) = original_session.conversation {
-            let copy = async {
-                let mut copied = std::collections::HashMap::new();
-                for message in conversation.messages_mut() {
-                    for content in &mut message.content {
-                        let MessageContent::Text(text) = content else {
-                            continue;
-                        };
-                        let Some(info) = text
-                            .meta
-                            .as_mut()
-                            .and_then(|meta| meta.0.get_mut("goose/attachment"))
-                        else {
-                            continue;
-                        };
-                        // Never use a path from imported message metadata as a copy source.
-                        let id = uuid::Uuid::parse_str(
-                            info["id"]
-                                .as_str()
-                                .ok_or_else(|| anyhow::anyhow!("missing attachment ID"))?,
-                        )?;
-                        if let std::collections::hash_map::Entry::Vacant(entry) = copied.entry(id) {
-                            let source = self.resolve_attachment(session_id, id).await?;
-                            let data = tokio::fs::read(source).await?;
-                            let target = self.store_attachment(&new_session.id, id, &data).await?;
-                            entry.insert(target);
-                        }
-                        info["path"] = serde_json::to_value(&copied[&id])?;
-                        text.text = format!("\nUser attached file: {info}");
-                    }
-                }
-                self.replace_conversation(&new_session.id, &conversation)
-                    .await
-            }
-            .await;
-            if let Err(err) = copy {
-                self.delete_session(&new_session.id).await?;
-                return Err(err);
-            }
+        if let Some(conversation) = original_session.conversation {
+            self.copy_conversation(session_id, &new_session.id, conversation, false)
+                .await?;
         }
 
         self.get_session(&new_session.id, true).await

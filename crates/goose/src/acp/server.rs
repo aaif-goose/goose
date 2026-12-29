@@ -747,6 +747,28 @@ fn rmcp_audience_annotations(annotations: Option<&Annotations>) -> Option<RmcpAn
     Some(RmcpAnnotations::default().with_audience(audience))
 }
 
+fn acp_message_text(text: &RmcpTextContent) -> Option<TextContent> {
+    // The model's file reference must never become a live user-visible chunk.
+    if text
+        .meta
+        .as_ref()
+        .is_some_and(|meta| meta.0.contains_key("goose/attachment"))
+    {
+        return None;
+    }
+    let mut tc = TextContent::new(text.text.clone());
+    if let Some(document) = text
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.0.get("goose/document"))
+    {
+        let mut meta = Meta::new();
+        meta.insert("goose/document".into(), document.clone());
+        tc = tc.meta(meta);
+    }
+    Some(tc)
+}
+
 fn annotated_prompt_text(text: &str, annotations: Option<&Annotations>) -> RmcpTextContent {
     let content = RmcpTextContent::new(sanitize_unicode_tags(text));
     match rmcp_audience_annotations(annotations) {
@@ -1388,10 +1410,10 @@ impl AcpConnection {
 
         match content_item {
             MessageContent::Text(text) => {
-                let chunk = content_chunk_for_message(
-                    message,
-                    ContentBlock::Text(TextContent::new(text.text.clone())),
-                );
+                let Some(text) = acp_message_text(text) else {
+                    return Ok(());
+                };
+                let chunk = content_chunk_for_message(message, ContentBlock::Text(text));
                 let update = match role {
                     Role::User => SessionUpdate::UserMessageChunk(chunk),
                     Role::Assistant => SessionUpdate::AgentMessageChunk(chunk),
