@@ -34,6 +34,19 @@ pub(super) async fn prepare_prompt(
     if files.next().is_some() {
         return Err(invalid("Only one document per prompt is supported"));
     }
+    // Built-in tools run inside the session container and cannot rely on
+    // the server's private attachment directory being mounted there.
+    if sessions
+        .get_session(session_id, false)
+        .await
+        .internal_err()?
+        .container
+        .is_some()
+    {
+        return Err(invalid(
+            "Document attachments are not supported in container sessions",
+        ));
+    }
     let (encoded, id, reuse) = match encoded.split_once('?') {
         Some((name, query)) => {
             let (action, token) = query
@@ -197,6 +210,49 @@ mod tests {
         assert_eq!(std::fs::read(other_path).unwrap(), bytes);
         assert!(prepare_prompt(&sessions, &id, &prompt).await.is_err());
         assert!(!path.parent().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn container_session_rejects_documents_before_storage() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = session(&sessions).await;
+        let existing = uuid::Uuid::new_v4();
+        let upload = pdf(&format!("report.pdf?id={existing}"), b"report");
+        prepare_prompt(&sessions, &id, &[upload]).await.unwrap();
+        sessions
+            .update(&id)
+            .container(Some(crate::agents::Container::new("isolated")))
+            .apply()
+            .await
+            .unwrap();
+
+        let fresh = uuid::Uuid::new_v4();
+        for resource in [
+            pdf(&format!("report.pdf?id={fresh}"), b"new"),
+            pdf(&format!("report.pdf?ref={existing}"), b""),
+        ] {
+            let error = prepare_prompt(&sessions, &id, &[resource])
+                .await
+                .expect_err("container must reject document");
+            assert_eq!(
+                error.data.unwrap(),
+                "Document attachments are not supported in container sessions"
+            );
+        }
+        assert!(sessions
+            .storage()
+            .resolve_attachment(&id, fresh)
+            .await
+            .is_err());
+        let text = ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new("hello"));
+        assert_eq!(
+            prepare_prompt(&sessions, &id, &[text])
+                .await
+                .unwrap()
+                .as_concat_text(),
+            "hello"
+        );
     }
 
     #[tokio::test]
