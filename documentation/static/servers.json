@@ -804,6 +804,22 @@
       "required": false
     }
   ]
-}
-
+},
+  {
+    "id": "renderzy",
+    "name": "Renderzy AI Video & Image",
+    "description": "Generate AI videos (MiniMax H3 T2V/I2V, HappyWan 48kHz audio, Wan 3.0 US/EU) and images (Qwen Image 2.1, Seedream 5.5) with pay-as-you-go credits",
+    "command": "npx -y renderzy-mcp-server@latest",
+    "link": "https://github.com/victorjones2027/renderzy-mcp-server",
+    "installation_notes": "Model listing and credit pricing work without an API key. Video and image generation require a Renderzy API key from https://renderzy.com/account/#api-keys (pay-as-you-go non-expiring credits from $3.99, automatic refund on failed renders).",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [
+      {
+        "name": "RENDERZY_API_KEY",
+        "description": "Renderzy API key (rz_live_...) for AI video and image generation",
+        "required": false
+      }
+    ]
+  }
 ]
