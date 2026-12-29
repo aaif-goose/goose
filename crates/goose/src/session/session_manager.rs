@@ -2669,12 +2669,25 @@ impl SessionStorage {
             }
             Err(e) => return Err(e.into()),
         }
+        // A steer can store the upload just before its run ends. Desktop then
+        // sends the same document again as a regular prompt.
+        let target = self.attachment_path(session_id, id);
+        if let Ok(existing) = tokio::fs::symlink_metadata(&target).await {
+            anyhow::ensure!(
+                existing.is_file()
+                    && existing.len() == data.len() as u64
+                    && tokio::fs::read(&target).await? == data,
+                "attachment ID already used for a different file"
+            );
+            tx.commit().await?;
+            return Ok(target);
+        }
+
         let (file, path) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
         let mut file = tokio::fs::File::from_std(file);
         file.write_all(data).await?;
         file.flush().await?;
         drop(file);
-        let target = self.attachment_path(session_id, id);
         path.persist_noclobber(&target)?;
         tx.commit().await?;
         Ok(target)

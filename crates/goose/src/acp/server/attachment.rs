@@ -238,7 +238,9 @@ mod tests {
         let reference = [pdf(&format!("report%201.pdf?ref={token}"), b"")];
         let msg = prepare_prompt(&sessions, &source, &upload).await.unwrap();
         sessions.add_message(&source, &msg).await.unwrap();
-        assert!(prepare_prompt(&sessions, &source, &upload).await.is_err());
+        let conflict = [pdf(&format!("report%201.pdf?id={token}"), b"%PDF-1.6")];
+        assert!(prepare_prompt(&sessions, &source, &conflict).await.is_err());
+        assert_eq!(std::fs::read(file_path(&msg)).unwrap(), bytes);
         assert!(
             prepare_prompt(&sessions, &session(&sessions).await, &reference)
                 .await
@@ -260,6 +262,27 @@ mod tests {
             .unwrap();
         assert_eq!(file_path(&fork_edit), fork_path);
         assert_eq!(std::fs::read(fork_path).unwrap(), bytes);
+    }
+
+    #[tokio::test]
+    async fn prompt_fallback_reuses_the_steered_document() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = session(&sessions).await;
+        let token = uuid::Uuid::new_v4();
+        let bytes = b"%PDF-1.7";
+        let upload = [pdf(&format!("report%201.pdf?id={token}"), bytes)];
+        let steer = prepare_prompt(&sessions, &id, &upload).await.unwrap();
+        let fallback = prepare_prompt(&sessions, &id, &upload)
+            .await
+            .expect("prompt fallback should reuse an identical upload");
+        let path = file_path(&fallback);
+        assert_eq!(path, file_path(&steer));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(
+            std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+            1
+        );
     }
 
     #[tokio::test]
