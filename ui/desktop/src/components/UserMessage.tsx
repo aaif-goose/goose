@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ImagePreview from './ImagePreview';
 import MarkdownContent from './MarkdownContent';
 import {
-  getTextAndImageContent,
+  getEditableContent,
   attachedDocument,
   imageDataFromMessage,
   type ImageData,
@@ -107,16 +107,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const attachment = attachedDocument(message);
-  const { textContent, imagePaths } = getTextAndImageContent(
-    attachment
-      ? {
-          ...message,
-          content: message.content.filter(
-            (part) => part.type !== 'text' || !part._meta?.['goose/document']
-          ),
-        }
-      : message
-  );
+  const { textContent, imagePaths } = getEditableContent(message);
   const timestamp = formatMessageTimestamp(message.created);
   const messageDir = getTextDirection(textContent) ?? undefined;
   const editDir = getTextDirection(editContent) ?? undefined;

@@ -1,6 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Message } from '../../types/message';
+import { getEditableContent, withAttachmentLabel, type Message } from '../../types/message';
 import { acpPromptSession, messageToAcpPromptContent } from '../prompt';
+
+it('recalls only editable text from a command sent with a document', () => {
+  const message: Message = {
+    id: 'command',
+    role: 'user',
+    created: 123,
+    content: [{ type: 'text', text: '/clear' }],
+    metadata: { userVisible: true, agentVisible: true },
+  };
+  const doc = { id: 'file', name: 'report.pdf', mimeType: 'application/pdf' };
+  const sent = withAttachmentLabel(message, doc);
+  expect(getEditableContent(sent).textContent).toBe('/clear');
+  expect(
+    getEditableContent(withAttachmentLabel({ ...message, content: [] }, doc)).textContent
+  ).toBe('');
+  expect(
+    getEditableContent({
+      ...message,
+      content: [{ type: 'text', text: 'Attached file: report.pdf' }],
+    }).textContent
+  ).toBe('Attached file: report.pdf');
+});
 
 describe('messageToAcpPromptContent', () => {
   it('converts text and image content into ACP prompt blocks', () => {

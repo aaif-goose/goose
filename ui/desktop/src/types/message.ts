@@ -368,6 +368,17 @@ export function generateMessageId(): string {
   return Math.random().toString(36).substring(2, 10);
 }
 
+export function getEditableContent(message: Message) {
+  return getTextAndImageContent({
+    ...message,
+    content: message.content.filter(
+      (part) =>
+        part.type !== 'text' ||
+        (!part._meta?.['goose/document'] && !part._meta?.['goose/attachment'])
+    ),
+  });
+}
+
 export function getTextAndImageContent(message: Message): {
   textContent: string;
   imagePaths: string[];

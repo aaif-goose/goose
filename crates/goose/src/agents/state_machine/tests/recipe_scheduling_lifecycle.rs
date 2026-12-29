@@ -22,6 +22,34 @@ use oi_kit_agent::final_output::FINAL_OUTPUT_CONTINUATION_MESSAGE;
 use oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME;
 
 #[tokio::test]
+async fn slash_recipe_keeps_the_file_reference_in_the_model_prompt() -> Result<()> {
+    use crate::conversation::message::MessageContent;
+    use rmcp::model::{MetaObject, TextContent};
+    let (pipeline, api) = test_pipeline().await?;
+    let recipe_path = pipeline.working_dir().join("review-file.yaml");
+    std::fs::write(
+        &recipe_path,
+        "version: 1.0.0\ntitle: Review\ndescription: Check file\nprompt: Inspect the report\n",
+    )?;
+    let mappings = json!([{ "command": "review-file", "recipe_path": recipe_path }]).to_string();
+    let _guard = env_lock::lock_env([("SLASH_COMMANDS", Some(mappings.as_str()))]);
+    let mut meta = MetaObject::default();
+    meta.0
+        .insert("goose/attachment".into(), json!({"name":"report.pdf"}));
+    let message = Message::user()
+        .with_text("/review-file")
+        .with_content(MessageContent::Text(
+            TextContent::new("\nUser attached file: /tmp/report.pdf").with_meta(meta),
+        ));
+    api.on("Inspect the report").reply("recipe complete");
+    let result = pipeline.run_message(message).await?;
+    result.assert_message(-1, Agent, "recipe complete");
+    let request = serde_json::to_string(api.calls().last().unwrap().messages())?;
+    assert_eq!(request.matches("/tmp/report.pdf").count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn slash_recipe_extensions_remain_available_in_the_session() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     pipeline.remove_extension("todo").await?;

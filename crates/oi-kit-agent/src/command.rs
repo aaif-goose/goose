@@ -26,6 +26,18 @@ pub(crate) fn command_input(message: &Message) -> std::borrow::Cow<'_, Message> 
     input
 }
 
+/// Expand a skill or recipe without losing files when its kickoff becomes user-only.
+pub fn expanded_prompt(kickoff: &Message, text: String) -> Message {
+    let mut prompt = Message::user().with_text(text).with_visibility(false, true);
+    for block in &kickoff.content {
+        if matches!(block, MessageContent::Text(reference) if reference.meta.as_ref().is_some_and(|meta| meta.0.contains_key("goose/attachment")))
+        {
+            prompt.content.push(block.clone());
+        }
+    }
+    prompt
+}
+
 pub struct CommandCall<'c, 'a, S> {
     pub arguments: &'c str,
     pub session: &'c S,
