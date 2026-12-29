@@ -8,6 +8,7 @@ import {
   createUserMessage,
   getPendingToolConfirmationIds,
   type ImageData,
+  type FileAttachment,
   type Message,
 } from '../types/message';
 import {
@@ -45,6 +46,7 @@ export interface AcpSnapshotOptions {
 export type PromptOutcome = { status: 'completed' } | { status: 'failed'; message?: string };
 
 export interface AcpSubmitMessageOptions extends AcpSnapshotOptions {
+  attachment?: FileAttachment;
   onFinish(outcome: PromptOutcome): void | Promise<void>;
 }
 
@@ -188,7 +190,7 @@ async function submitMessage(
   acpChatSessionActions.startPromptAttempt(sessionId, promptAttemptId);
 
   try {
-    await acpPromptSession(sessionId, userMessage);
+    await acpPromptSession(sessionId, userMessage, options.attachment);
     if (acpChatSessionActions.clearPromptCancellation(sessionId, promptAttemptId)) {
       return;
     }

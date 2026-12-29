@@ -23,7 +23,7 @@ import { COST_TRACKING_ENABLED } from '../updates';
 import { CostTracker } from './bottom_menu/CostTracker';
 import { ContextWindowIndicator } from './bottom_menu/ContextWindowIndicator';
 import { ContextXrayDialog } from './context_xray/ContextXrayDialog';
-import { DroppedFile, useFileDrop } from '../hooks/useFileDrop';
+import { DroppedFile, externalBackend, useFileDrop } from '../hooks/useFileDrop';
 import { Recipe } from '../recipe';
 import { MessageQueue, QueuedMessage } from './MessageQueue';
 import { detectInterruption } from '../utils/interruptionDetector';
@@ -112,6 +112,10 @@ const i18n = defineMessages({
   unknownType: {
     id: 'chatInput.unknownType',
     defaultMessage: 'Unknown type',
+  },
+  oneDocument: {
+    id: 'chatInput.oneDocument',
+    defaultMessage: 'Remove extra documents to send one at a time',
   },
   waitingForImages: {
     id: 'chatInput.waitingForImages',
@@ -437,7 +441,11 @@ export default function ChatInput({
 
       if (shouldProcessQueue) {
         LocalMessageStorage.addMessage(messageToSend.content);
-        handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+        handleSubmit({
+          msg: messageToSend.content,
+          images: messageToSend.images,
+          attachment: messageToSend.attachment,
+        });
         if (shouldSendAfterStop) {
           clearPendingSendAfterStop(messageToSend.id);
         }
@@ -583,6 +591,7 @@ export default function ChatInput({
     handleDrop: handleLocalDrop,
     handleDragOver: handleLocalDragOver,
     rejectUnsupportedFiles,
+    addDroppedFiles,
   } = useFileDrop();
 
   // Merge local dropped files with parent dropped files
@@ -590,6 +599,21 @@ export default function ChatInput({
     () => [...droppedFiles, ...localDroppedFiles],
     [droppedFiles, localDroppedFiles]
   );
+  const documents = allDroppedFiles.filter((file) => file.blob !== undefined && !file.error);
+  const selectedFile = documents[0];
+  const attachment = useMemo(
+    () =>
+      selectedFile?.blob === undefined
+        ? undefined
+        : {
+            name: selectedFile.name,
+            mimeType: selectedFile.type || 'application/octet-stream',
+            data: selectedFile.blob,
+          },
+    [selectedFile]
+  );
+  const tooManyDocuments = documents.length > 1;
+
   const imageCount =
     pastedImages.filter((image) => !image.error).length +
     allDroppedFiles.filter((file) => file.isImage && !file.error).length;
@@ -818,7 +842,7 @@ export default function ChatInput({
   const appendDroppedFilePaths = useCallback(
     (text: string): string => {
       const droppedFilePaths = allDroppedFiles
-        .filter((file) => !file.isImage && !file.error && !file.isLoading)
+        .filter((file) => !file.isImage && file.path && !file.error && !file.isLoading)
         .map((file) => file.path);
 
       if (droppedFilePaths.length > 0) {
@@ -1065,6 +1089,7 @@ export default function ChatInput({
         content: contentToQueue,
         timestamp: Date.now(),
         images: imageData,
+        attachment,
       };
 
       // Add the interruption message to the front of the queue so it gets sent first
@@ -1079,6 +1104,7 @@ export default function ChatInput({
       content: contentToQueue,
       timestamp: Date.now(),
       images: imageData,
+      attachment,
     };
     setQueuedMessages((prev) => {
       const newQueue = [...prev, newMessage];
@@ -1105,20 +1131,20 @@ export default function ChatInput({
       const imageData = convertImagesToImageData();
       const textToSend = appendDroppedFilePaths(text ?? displayValue.trim());
 
-      if (textToSend || imageData.length > 0) {
+      if (textToSend || imageData.length > 0 || attachment) {
         // Store original message in history
         if (displayValue.trim()) {
           LocalMessageStorage.addMessage(displayValue);
         } else {
           const droppedFilePaths = allDroppedFiles
-            .filter((file) => !file.isImage && !file.error && !file.isLoading)
+            .filter((file) => !file.isImage && file.path && !file.error && !file.isLoading)
             .map((file) => file.path);
           if (droppedFilePaths.length > 0) {
             LocalMessageStorage.addMessage(droppedFilePaths.join(' '));
           }
         }
 
-        handleSubmit({ msg: textToSend, images: imageData });
+        handleSubmit({ msg: textToSend, images: imageData, attachment });
 
         // Auto-resume queue after sending a NON-interruption message (if it was paused due to interruption)
         if (
@@ -1141,6 +1167,7 @@ export default function ChatInput({
       }
     },
     [
+      attachment,
       convertImagesToImageData,
       appendDroppedFilePaths,
       displayValue,
@@ -1200,7 +1227,7 @@ export default function ChatInput({
 
       evt.preventDefault();
 
-      if (isAttachmentLoading) return;
+      if (isAttachmentLoading || tooManyDocuments) return;
 
       // Handle interruption and queue logic
       if (handleInterruptionAndQueue()) {
@@ -1215,7 +1242,7 @@ export default function ChatInput({
 
   const onFormSubmit = (e: React.FormEvent | React.MouseEvent) => {
     e.preventDefault();
-    if (queueProcessingBlocked || isAttachmentLoading) {
+    if (queueProcessingBlocked || isAttachmentLoading || tooManyDocuments) {
       return;
     }
     if (isSubmissionBusy && hasSubmittableContent) {
@@ -1245,7 +1272,7 @@ export default function ChatInput({
     const paths: string[] = [];
     const unavailablePaths: string[] = [];
 
-    for (const file of rejectUnsupportedFiles(files)) {
+    for (const file of rejectUnsupportedFiles(files, allDroppedFiles)) {
       if (file.type.startsWith('image/')) {
         if (images.length < imageSlots) {
           images.push(file);
@@ -1253,6 +1280,12 @@ export default function ChatInput({
         } else {
           excessImages.push(file.name);
         }
+        continue;
+      }
+
+      if (externalBackend()) {
+        void addDroppedFiles([file]);
+        trackFileAttached('file');
         continue;
       }
 
@@ -1317,6 +1350,7 @@ export default function ChatInput({
   const isAnyDroppedFileLoading = allDroppedFiles.some((file) => file.isLoading);
   const isAttachmentLoading = isAnyImageLoading || isAnyDroppedFileLoading;
   const isSubmitButtonDisabled =
+    tooManyDocuments ||
     !hasSubmittableContent ||
     isAttachmentLoading ||
     isRecording ||
@@ -1325,6 +1359,7 @@ export default function ChatInput({
     chatState === ChatState.RestartingAgent;
 
   const getSubmitButtonTooltip = (): string => {
+    if (tooManyDocuments) return intl.formatMessage(i18n.oneDocument);
     if (queueProcessingBlocked) return intl.formatMessage(i18n.waitingForCancellation);
     if (isAnyImageLoading) return intl.formatMessage(i18n.waitingForImages);
     if (isAnyDroppedFileLoading) return intl.formatMessage(i18n.processingDroppedFiles);
@@ -1370,7 +1405,11 @@ export default function ChatInput({
     if (!isSubmissionBusy) {
       setQueuedMessages((prev) => removeQueuedMessage(prev, messageId));
       LocalMessageStorage.addMessage(messageToSend.content);
-      handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+      handleSubmit({
+        msg: messageToSend.content,
+        images: messageToSend.images,
+        attachment: messageToSend.attachment,
+      });
       return;
     }
 
@@ -1386,6 +1425,7 @@ export default function ChatInput({
         const steerAccepted = await onSteerQueuedMessage({
           msg: messageToSend.content,
           images: messageToSend.images,
+          attachment: messageToSend.attachment,
         });
 
         if (steerAccepted) {
@@ -1416,7 +1456,11 @@ export default function ChatInput({
           return newQueue;
         });
         LocalMessageStorage.addMessage(messageToSend.content);
-        handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+        handleSubmit({
+          msg: messageToSend.content,
+          images: messageToSend.images,
+          attachment: messageToSend.attachment,
+        });
         return;
       }
     }
@@ -1440,7 +1484,11 @@ export default function ChatInput({
     if (!isSubmissionBusy && !queueProcessingBlocked && queuedMessages.length > 0) {
       const nextMessage = queuedMessages[0];
       LocalMessageStorage.addMessage(nextMessage.content);
-      handleSubmit({ msg: nextMessage.content, images: nextMessage.images });
+      handleSubmit({
+        msg: nextMessage.content,
+        images: nextMessage.images,
+        attachment: nextMessage.attachment,
+      });
       setQueuedMessages((prev) => {
         const newQueue = prev.slice(1);
         // If queue becomes empty after processing, clear the paused state
@@ -1618,7 +1666,7 @@ export default function ChatInput({
                       {file.name}
                     </p>
                     <p className="text-xs text-text-secondary">
-                      {file.type || intl.formatMessage(i18n.unknownType)}
+                      {file.error || file.type || intl.formatMessage(i18n.unknownType)}
                     </p>
                   </div>
                 </div>

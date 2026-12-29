@@ -174,7 +174,7 @@ export default function Hub({
 
   const handleSubmit = async (input: UserInput) => {
     const { msg: userMessage, images } = input;
-    if (!(images.length > 0 || userMessage.trim())) return;
+    if (!(images.length > 0 || input.attachment || userMessage.trim())) return;
 
     const draftAtSubmit = draftRef.current;
     const session = await createHubSession();
@@ -183,7 +183,7 @@ export default function Hub({
     window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
     window.dispatchEvent(
       new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
-        detail: { sessionId: session.id, initialMessage: { msg: userMessage, images } },
+        detail: { sessionId: session.id, initialMessage: input },
       })
     );
 
@@ -195,7 +195,7 @@ export default function Hub({
     setView('pair', {
       disableAnimation: true,
       resumeSessionId: session.id,
-      initialMessage: { msg: userMessage, images },
+      initialMessage: input,
     });
   };
 

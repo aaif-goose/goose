@@ -160,20 +160,40 @@ describe('ChatInput attachment picker', () => {
     });
   });
 
-  it('keeps images and reports every rejected document with an external backend', async () => {
-    const { user, picker } = renderComposer(true);
-
-    await user.upload(picker, [report, image('chart.png'), notes]);
-
-    expect(screen.getByRole('textbox')).toHaveValue('Compare these files');
-    expect(await screen.findByRole('img', { name: /^Pasted image/ })).toBeInTheDocument();
-    expect(window.electron.getPathForFile).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledOnce();
-    expect(toastError).toHaveBeenCalledWith({
-      title: 'Only images can be attached when connected to an external backend',
-      msg: 'report.pdf, notes.txt',
-    });
-  });
+  it.each([false, true])(
+    'sends a remote PDF with its image but no local path (queued: %s)',
+    async (active) => {
+      const { user, picker, handleSubmit, finishRun } = renderComposer(true, active);
+      await user.upload(picker, [report, image('chart.png'), notes]);
+      expect(screen.getByRole('textbox')).toHaveValue('Compare these files');
+      expect(await screen.findByRole('img', { name: /^Pasted image/ })).toBeInTheDocument();
+      expect(window.electron.getPathForFile).not.toHaveBeenCalled();
+      expect(toastError).toHaveBeenCalledOnce();
+      expect(toastError).toHaveBeenCalledWith({
+        title: 'Attach one document up to 30 MiB per message',
+        msg: 'notes.txt',
+      });
+      const input = screen.getByRole('textbox');
+      await user.click(input);
+      await user.keyboard('{Enter}');
+      if (active) {
+        expect(handleSubmit).not.toHaveBeenCalled();
+        finishRun();
+      }
+      await waitFor(() =>
+        expect(handleSubmit).toHaveBeenCalledWith({
+          msg: 'Compare these files',
+          images: [{ mimeType: 'image/png', data: window.btoa('chart.png') }],
+          attachment: {
+            name: 'report.pdf',
+            mimeType: 'application/pdf',
+            data: window.btoa('report'),
+          },
+        })
+      );
+      expect(handleSubmit).toHaveBeenCalledOnce();
+    }
+  );
 
   it('keeps usable files when another attachment fails', async () => {
     vi.mocked(window.electron.getPathForFile).mockReturnValueOnce('');

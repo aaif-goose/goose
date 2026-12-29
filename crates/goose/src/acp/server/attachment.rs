@@ -1,0 +1,212 @@
+use super::{AcpConnection, ResultExt};
+use crate::conversation::message::{Message, MessageContent};
+use crate::session::SessionManager;
+use agent_client_protocol::schema::v1::{ContentBlock, EmbeddedResourceResource};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rmcp::model::{Annotations, MetaObject, Role, TextContent};
+use serde_json::json;
+
+const MAX_BYTES: usize = 30 * 1024 * 1024;
+const ATTACHMENT_URI: &str = "goose-attachment:///";
+
+pub(super) async fn prepare_prompt(
+    sessions: &SessionManager,
+    session_id: &str,
+    prompt: &[ContentBlock],
+) -> Result<Message, agent_client_protocol::Error> {
+    let invalid =
+        |reason: &str| agent_client_protocol::Error::invalid_params().data(reason.to_owned());
+    let mut files = prompt.iter().filter_map(|block| {
+        let ContentBlock::Resource(resource) = block else {
+            return None;
+        };
+        let EmbeddedResourceResource::BlobResourceContents(blob) = &resource.resource else {
+            return None;
+        };
+        blob.uri
+            .strip_prefix(ATTACHMENT_URI)
+            .map(|name| (name, blob))
+    });
+    let message = AcpConnection::convert_acp_prompt_to_message(prompt);
+    let Some((encoded, blob)) = files.next() else {
+        return Ok(message);
+    };
+    if files.next().is_some() {
+        return Err(invalid("Only one document per prompt is supported"));
+    }
+    let name = urlencoding::decode(encoded).invalid_params_err()?;
+    if name.is_empty()
+        || name.len() > 255
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(invalid("Invalid attachment name"));
+    }
+    let mime = blob
+        .mime_type
+        .as_deref()
+        .unwrap_or("application/octet-stream");
+    if mime.len() > 255 || !mime.contains('/') || mime.chars().any(char::is_control) {
+        return Err(invalid("Invalid attachment media type"));
+    }
+    // Bound the allocation before decoding. Only explicit Desktop resources enter this path.
+    if blob.blob.len() > MAX_BYTES.div_ceil(3) * 4 {
+        return Err(invalid("Attachment exceeds 30 MiB"));
+    }
+    let data = STANDARD.decode(&blob.blob).invalid_params_err()?;
+    if data.len() > MAX_BYTES {
+        return Err(invalid("Attachment exceeds 30 MiB"));
+    }
+    let path = sessions
+        .storage()
+        .store_attachment(session_id, &data)
+        .await
+        .internal_err()?;
+    let info = json!({"name": name, "mimeType": mime, "path": path});
+    let mut meta = MetaObject::default();
+    meta.0.insert("goose/attachment".into(), info.clone());
+    let label = TextContent::new(format!("\nAttached file: {name} ({mime})"))
+        .with_annotations(Annotations::default().with_audience(vec![Role::User]));
+    let reference = TextContent::new(format!("\nUser attached file: {info}"))
+        .with_meta(meta)
+        .with_annotations(Annotations::default().with_audience(vec![Role::Assistant]));
+    Ok(message
+        .with_content(MessageContent::Text(label))
+        .with_content(MessageContent::Text(reference)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::GooseMode, session::SessionType};
+    use std::path::PathBuf;
+
+    fn pdf(name: &str, data: &[u8]) -> ContentBlock {
+        serde_json::from_value(json!({
+            "type":"resource",
+            "resource":{"uri":format!("{ATTACHMENT_URI}{name}"),"mimeType":"application/pdf","blob":STANDARD.encode(data)}
+        })).unwrap()
+    }
+
+    async fn session(sessions: &SessionManager) -> String {
+        sessions
+            .create_session(
+                PathBuf::from("."),
+                "files".into(),
+                SessionType::User,
+                GooseMode::default(),
+            )
+            .await
+            .unwrap()
+            .id
+    }
+
+    fn file_path(message: &Message) -> PathBuf {
+        let MessageContent::Text(reference) = message.content.last().unwrap() else {
+            panic!("missing attachment")
+        };
+        let info = &reference.meta.as_ref().unwrap().0["goose/attachment"];
+        assert_eq!(info["name"], "report 1.pdf");
+        assert_eq!(info["mimeType"], "application/pdf");
+        PathBuf::from(info["path"].as_str().unwrap())
+    }
+
+    #[tokio::test]
+    async fn acp_attachment_survives_reload_and_is_deleted_with_its_session() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = session(&sessions).await;
+        let other = session(&sessions).await;
+        let bytes = b"%PDF-1.7\n\x00\xff";
+        let block = pdf("report%201.pdf", bytes);
+        let prompt = [
+            ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new(
+                "Explain",
+            )),
+            block,
+        ];
+        let msg = prepare_prompt(&sessions, &id, &prompt).await.unwrap();
+        let path = file_path(&msg);
+        assert!(path.starts_with(root.path()));
+        assert!(!path.ends_with("report 1.pdf"));
+        let visible = msg.user_visible_content().as_concat_text();
+        assert!(visible.contains("report 1.pdf (application/pdf)"));
+        assert!(!visible.contains(path.to_str().unwrap()));
+        assert!(msg
+            .agent_visible_content()
+            .as_concat_text()
+            .contains("Explain"));
+        assert!(!serde_json::to_string(&msg)
+            .unwrap()
+            .contains(&STANDARD.encode(bytes)));
+        sessions.add_message(&id, &msg).await.unwrap();
+        let other_path = file_path(&prepare_prompt(&sessions, &other, &prompt).await.unwrap());
+        assert_ne!(path.parent(), other_path.parent());
+        drop(sessions);
+
+        let sessions = SessionManager::new(root.path().to_owned());
+        let loaded = sessions
+            .get_session(&id, true)
+            .await
+            .unwrap()
+            .conversation
+            .unwrap();
+        let restored = &loaded.messages()[0];
+        assert_eq!(file_path(restored), path);
+        let context = restored.agent_visible_content().as_concat_text();
+        assert!(context.contains(&serde_json::to_string(&path).unwrap()));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        sessions.delete_session(&id).await.unwrap();
+        assert!(!path.parent().unwrap().exists());
+        assert_eq!(std::fs::read(other_path).unwrap(), bytes);
+        assert!(prepare_prompt(&sessions, &id, &prompt).await.is_err());
+        assert!(!path.parent().unwrap().exists());
+    }
+
+    #[tokio::test]
+    async fn acp_attachment_requires_one_explicit_resource() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = session(&sessions).await;
+        let path = "/client/report.pdf";
+        let pasted = ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new(path));
+        let unrelated = serde_json::from_value(
+            json!({"type":"resource","resource":{"uri":"file:///client/report.pdf","blob":"AA=="}}),
+        )
+        .unwrap();
+        let msg = prepare_prompt(&sessions, &id, &[pasted, unrelated])
+            .await
+            .unwrap();
+        assert_eq!(msg.as_concat_text(), path);
+        assert!(!serde_json::to_string(&msg)
+            .unwrap()
+            .contains("goose/attachment"));
+        let invalid = serde_json::from_value(json!({"type":"resource","resource":{"uri":"goose-attachment:///bad","blob":"!not-base64"}})).unwrap();
+        for blocks in [
+            vec![invalid],
+            vec![pdf("..%2Fclient", b"a")],
+            vec![pdf("a", b"1"), pdf("b", b"2")],
+        ] {
+            assert!(prepare_prompt(&sessions, &id, &blocks).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn acp_attachment_limits_decoded_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let id = session(&sessions).await;
+        let bytes = vec![0x5a; 30 * 1024 * 1024 + 1];
+        let msg = prepare_prompt(&sessions, &id, &[pdf("report%201.pdf", &bytes[1..])])
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(file_path(&msg)).unwrap(), &bytes[1..]);
+        assert!(
+            prepare_prompt(&sessions, &id, &[pdf("report%201.pdf", &bytes)])
+                .await
+                .is_err()
+        );
+    }
+}

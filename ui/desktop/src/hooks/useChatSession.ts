@@ -26,6 +26,12 @@ import {
 import { acpSteerSession } from '../acp/prompt';
 import { isAcpRecovering } from '../acp/acpConnection';
 
+function withAttachmentLabel(message: Message, attachment?: UserInput['attachment']): Message {
+  if (!attachment) return message;
+  const text = `Attached file: ${attachment.name} (${attachment.mimeType})`;
+  return { ...message, content: [...message.content, { type: 'text', text }] };
+}
+
 const initialTokenState: TokenState = {
   inputTokens: 0,
   outputTokens: 0,
@@ -137,8 +143,9 @@ export function useChatSession({
   );
 
   const submitToAcpSession = useCallback(
-    async (targetSessionId: string, userMessage: Message) => {
+    async (targetSessionId: string, userMessage: Message, attachment?: UserInput['attachment']) => {
       await acpChatSessionController.submitMessage(targetSessionId, userMessage, {
+        attachment,
         getCurrentSnapshot: () =>
           targetSessionId === sessionId
             ? getCurrentSnapshot()
@@ -186,7 +193,8 @@ export function useChatSession({
 
       const currentMessages = currentSnapshot.messages;
       const hasExistingMessages = currentMessages.length > 0;
-      const hasNewMessage = userMessage.trim().length > 0 || images.length > 0;
+      const hasNewMessage =
+        userMessage.trim().length > 0 || images.length > 0 || !!input.attachment;
       const clearsConversation = hasNewMessage && isClearCommand(userMessage);
 
       if (!hasNewMessage && !hasExistingMessages) {
@@ -206,17 +214,18 @@ export function useChatSession({
       }
 
       const newMessage = hasNewMessage ? createUserMessage(userMessage, images) : lastMessage;
+      const displayed = withAttachmentLabel(newMessage, input.attachment);
       const messagesForStore = clearsConversation
         ? []
         : hasNewMessage
-          ? [...currentMessages, newMessage]
+          ? [...currentMessages, displayed]
           : [...currentMessages];
 
       if (clearsConversation || hasNewMessage) {
         acpChatSessionActions.setMessages(sessionId, messagesForStore);
       }
 
-      await submitToAcpSession(sessionId, newMessage);
+      await submitToAcpSession(sessionId, newMessage, input.attachment);
     },
     [getCurrentSnapshot, sessionId, submitToAcpSession]
   );
@@ -248,9 +257,14 @@ export function useChatSession({
 
       try {
         const steeredMessage = createUserMessage(userMessage, images);
-        const response = await acpSteerSession(sessionId, steeredMessage, activeRunId);
+        const response = await acpSteerSession(
+          sessionId,
+          steeredMessage,
+          activeRunId,
+          input.attachment
+        );
         const localSteerMessage: Message = {
-          ...steeredMessage,
+          ...withAttachmentLabel(steeredMessage, input.attachment),
           id: response.messageId,
           metadata: { ...steeredMessage.metadata, steer: true },
         };

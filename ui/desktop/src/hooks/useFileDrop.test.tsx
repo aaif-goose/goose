@@ -1,5 +1,5 @@
 import type React from 'react';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../toasts', () => ({
@@ -47,26 +47,36 @@ describe('useFileDrop', () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
-  it('rejects dropped non-image files with an external backend and keeps images', async () => {
+  it('reads one external document without consulting a local path', async () => {
     setExternalBackend(true);
     const { result } = renderHook(() => useFileDrop(), { wrapper: IntlTestWrapper });
-
     await act(() => result.current.handleDrop(dropEvent([pdf, png])));
-
-    expect(result.current.droppedFiles.map((f) => f.name)).toEqual(['chart.png']);
-    expect(toastError).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(toastError).mock.calls[0][0].msg).toContain('report.pdf');
+    await waitFor(() =>
+      expect(result.current.droppedFiles[0]).toMatchObject({
+        name: 'report.pdf',
+        path: '',
+        blob: window.btoa('%PDF'),
+        isLoading: false,
+      })
+    );
+    expect(result.current.droppedFiles[1].isImage).toBe(true);
+    expect(window.electron.getPathForFile).not.toHaveBeenCalled();
+    expect(result.current.rejectUnsupportedFiles([pdf])).toEqual([]);
+    expect(toastError).toHaveBeenCalledOnce();
   });
 
-  it('filters picked files the same way', () => {
+  it('limits the selected document by raw size and keeps images', () => {
     setExternalBackend(true);
     const { result } = renderHook(() => useFileDrop(), { wrapper: IntlTestWrapper });
-
-    const untyped = new File(['notes'], 'notes', { type: '' });
-
-    expect(result.current.rejectUnsupportedFiles([pdf])).toEqual([]);
-    expect(result.current.rejectUnsupportedFiles([untyped])).toEqual([]);
-    expect(result.current.rejectUnsupportedFiles([png])).toEqual([png]);
-    expect(toastError).toHaveBeenCalledTimes(2);
+    const limit = 30 * 1024 * 1024;
+    const atLimit = new File([], 'notes');
+    const tooBig = new File([], 'large');
+    Object.defineProperty(atLimit, 'size', { value: limit });
+    Object.defineProperty(tooBig, 'size', { value: limit + 1 });
+    expect(result.current.rejectUnsupportedFiles([tooBig, atLimit, pdf, png])).toEqual([
+      atLimit,
+      png,
+    ]);
+    expect(toastError).toHaveBeenCalledWith(expect.objectContaining({ msg: 'large, report.pdf' }));
   });
 });

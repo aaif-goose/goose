@@ -105,6 +105,7 @@ pub use agent_requests::agent_request_schemas;
 mod agent_mentions;
 use crate::agents::{ActiveRunRegistry, StartRunError};
 mod apps;
+mod attachment;
 mod config;
 mod context_report;
 mod custom_dispatch;
@@ -416,6 +417,7 @@ fn meta_tags(meta: Option<&Meta>) -> Result<Vec<(String, String)>, agent_client_
 fn agent_capabilities_meta() -> Option<Meta> {
     let mut goose = serde_json::Map::new();
     goose.insert("recipeParameterScopes".to_string(), serde_json::json!({}));
+    goose.insert("fileAttachments".to_string(), serde_json::json!({}));
     if cfg!(feature = "local-inference") {
         goose.insert("localInference".to_string(), serde_json::json!({}));
     }
@@ -2334,6 +2336,20 @@ impl AcpConnection {
             return Ok(PromptResponse::new(StopReason::Cancelled));
         }
 
+        let user_message = match attachment::prepare_prompt(
+            &self.services.session_manager,
+            &session_id,
+            &args.prompt,
+        )
+        .await
+        {
+            Ok(message) => message,
+            Err(error) => {
+                self.clear_active_run(&session_id, &run_id).await;
+                return Err(error);
+            }
+        };
+
         if let Err(error) = Self::send_active_run_update(cx, &args.session_id, Some(&run_id)) {
             self.clear_active_run(&session_id, &run_id).await;
             return Err(error);
@@ -2348,7 +2364,6 @@ impl AcpConnection {
             return Err(error);
         }
 
-        let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
         // Without a valid client traceparent, start a new trace instead of adopting the
         // ambient span, which every prompt on the connection shares. The client's trace
         // context must stay attached while the turn's spans and tool calls are polled.
@@ -2412,7 +2427,12 @@ impl AcpConnection {
             .require_active_run(&req.session_id, &req.expected_run_id)
             .await?;
 
-        let message = Self::convert_acp_prompt_to_message(&req.prompt);
+        let message = attachment::prepare_prompt(
+            &self.services.session_manager,
+            &req.session_id,
+            &req.prompt,
+        )
+        .await?;
         if message.content.is_empty() {
             return Err(agent_client_protocol::Error::invalid_params()
                 .data("prompt must contain steerable content"));

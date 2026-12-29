@@ -2613,6 +2613,43 @@ impl SessionStorage {
             .await
     }
 
+    fn attachment_dir(&self, session_id: &str) -> PathBuf {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        let key = URL_SAFE_NO_PAD.encode(Sha256::digest(session_id.as_bytes()));
+        self.session_dir.join(format!("attachments-{key}"))
+    }
+
+    pub(crate) async fn store_attachment(&self, session_id: &str, data: &[u8]) -> Result<PathBuf> {
+        use tokio::io::AsyncWriteExt;
+
+        // Serialize with delete_session so an upload cannot recreate a deleted session's files.
+        let mut tx = self.pool().await?.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("SELECT 1 FROM sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        let dir = self.attachment_dir(session_id);
+        match tokio::fs::create_dir(&dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                anyhow::ensure!(
+                    tokio::fs::symlink_metadata(&dir).await?.is_dir(),
+                    "invalid attachment directory"
+                );
+            }
+            Err(e) => return Err(e.into()),
+        }
+        let (file, path) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
+        let mut file = tokio::fs::File::from_std(file);
+        file.write_all(data).await?;
+        file.flush().await?;
+        drop(file);
+        tx.commit().await?;
+        Ok(path.keep()?)
+    }
+
     async fn delete_session(&self, session_id: &str) -> Result<()> {
         let pool = self.pool().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -2647,6 +2684,11 @@ impl SessionStorage {
             .execute(&mut *tx)
             .await?;
 
+        match tokio::fs::remove_dir_all(self.attachment_dir(session_id)).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         tx.commit().await?;
         Ok(())
     }

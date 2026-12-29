@@ -289,7 +289,14 @@ export function imageDataFromMessage(message: Message): ImageData[] {
     }));
 }
 
+export interface FileAttachment {
+  name: string;
+  mimeType: string;
+  data: string;
+}
+
 export interface UserInput {
+  attachment?: FileAttachment;
   msg: string;
   images: ImageData[];
 }
