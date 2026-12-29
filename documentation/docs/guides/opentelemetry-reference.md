@@ -23,7 +23,11 @@ export OTEL_SERVICE_NAME=goose
 goose run --no-session -t "Read calc.py and say what it does."
 ```
 
-To send them to a backend instead, set `OTEL_EXPORTER_OTLP_ENDPOINT` as shown in [Observability Configuration](/docs/guides/environment-variables#observability-configuration).
+To send them to a backend instead, set `OTEL_EXPORTER_OTLP_ENDPOINT` as shown in [Observability Configuration](/docs/guides/environment-variables#observability-configuration). If you ran the example above in the same shell, unset the console exporters first. Otherwise they take precedence over the endpoint and nothing reaches the backend:
+
+```bash
+unset OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER OTEL_LOGS_EXPORTER
+```
 
 Every span, metric, and log record carries the same resource attributes, including `service.name`, `service.version`, `host.name`, and `user.name`.
 
@@ -126,6 +130,8 @@ goose exports these counters:
 
 Each data point also has a `message` attribute with a short description, such as `Tool call started`.
 
+With [prompt injection detection](/docs/guides/security/prompt-injection-detection) on (`SECURITY_PROMPT_ENABLED=true`), goose also exports counters such as `goose.prompt_injection_scanner_enabled`, `goose.prompt_injection_analysis_performed`, and `goose.prompt_injection_tool_call_passed`.
+
 ## Logs
 
 goose exports `INFO` log records and above by default. Examples include `Using model: ...`, `Tool call started`, and `Session completed`.
@@ -142,18 +148,30 @@ Prompts, replies, and tool data are not exported by default. To include them, se
 export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
 ```
 
-With capture on, these attributes are added to spans:
+With capture on, these attributes are added to spans. To see the full conversation, including history and tool calls, read the `stream_response_from_provider` spans, not `reply`.
 
 | Span | Attribute | Holds |
 |---|---|---|
-| `reply`, `stream_response_from_provider` | `gen_ai.input.messages` | The messages sent to the model |
-| `reply`, `stream_response_from_provider` | `gen_ai.output.messages` | The model's reply, including tool calls |
+| `stream_response_from_provider` | `gen_ai.input.messages` | All messages sent to the model in that call, including history and tool results |
+| `stream_response_from_provider` | `gen_ai.output.messages` | The model's reply in that call, including tool calls |
+| `reply` | `gen_ai.input.messages` | Only your message for this turn |
+| `reply` | `gen_ai.output.messages` | Only the final reply text for this turn |
 | `execute_tool` | `gen_ai.tool.call.arguments` | The tool's input |
 | `execute_tool` | `gen_ai.tool.call.result` | The tool's output, when the call succeeds |
 | `reply` | `user_message`, `trace_input` | Your prompt (legacy field) |
 | `reply` | `trace_output` | The final reply (legacy field) |
 
-Content capture changes spans only. In goose 1.64.0, metrics and logs did not include prompts, replies, or tool data, even with capture on. With capture off and `RUST_LOG=debug`, logs did not include them either.
+Content capture changes span attributes only. In goose 1.64.0 with default settings, metrics and logs did not include prompts, replies, or tool data, even with capture on. With capture off and `RUST_LOG=debug`, logs did not include them either.
+
+:::warning Prompt injection detection
+With prompt injection detection on (`SECURITY_PROMPT_ENABLED=true`), goose sends the full tool call, including its arguments, in a `tool.call_json` attribute. This happens even when content capture is off. In goose 1.64.0, `tool.call_json` showed up in three places:
+
+- an event on the `reply` span
+- a log record
+- the `goose.prompt_injection_tool_call_passed` metric
+
+If you turn on prompt injection detection, treat your traces, metrics, and logs as if they hold tool data.
+:::
 
 :::warning Legacy fields
 Exported traces can include user prompts (`user_message` and `trace_input`), assistant replies (`trace_output`), and tool arguments (`input`) in legacy fields even when `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` is unset or set to `false`. Use a trusted backend whenever you export traces.
