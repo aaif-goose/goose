@@ -302,8 +302,32 @@ mod tests {
                 .await
                 .is_err()
         );
+        let reply = Message::assistant().with_text("read").with_inference(
+            crate::conversation::message::InferenceMetadata {
+                provider: "claude-acp".into(),
+                requested_model: "default".into(),
+                resolved_model: None,
+                provider_session_id: Some("native-source".into()),
+            },
+        );
+        sessions.add_message(&source, &reply).await.unwrap();
         let fork = sessions.copy_session(&source, "fork".into()).await.unwrap();
-        let fork_path = file_path(&fork.conversation.unwrap().messages()[0]);
+        let transcript = fork.conversation.unwrap();
+        assert_eq!(
+            crate::agents::latest_provider_session_id(transcript.messages(), "claude-acp"),
+            None
+        );
+        let original = sessions
+            .get_session(&source, true)
+            .await
+            .unwrap()
+            .conversation
+            .unwrap();
+        assert_eq!(
+            crate::agents::latest_provider_session_id(original.messages(), "claude-acp"),
+            Some("native-source")
+        );
+        let fork_path = file_path(&transcript.messages()[0]);
         assert_ne!(file_path(&msg), fork_path);
         sessions.truncate_conversation(&source, 0).await.unwrap();
         let edit = prepare_prompt(&sessions, &source, &reference)

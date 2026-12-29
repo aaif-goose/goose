@@ -3110,6 +3110,15 @@ impl SessionStorage {
                     });
                 }
             }
+            // Native history still points to the source files. Force a fresh
+            // handoff of the rebound conversation on the next agent connection.
+            if !copied.is_empty() {
+                for message in conversation.messages_mut() {
+                    if let Some(inference) = message.metadata.inference.as_mut() {
+                        inference.provider_session_id = None;
+                    }
+                }
+            }
             self.replace_conversation(target, &conversation).await
         }
         .await;
