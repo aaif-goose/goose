@@ -82,9 +82,9 @@ export function messageToAcpPromptContent(
     prompt.push({
       type: 'resource',
       resource: {
-        uri: `goose-attachment:///${encodeURIComponent(attachment.name)}`,
+        uri: `goose-attachment:///${encodeURIComponent(attachment.name)}?${attachment.data === undefined ? 'ref' : 'id'}=${attachment.id}`,
         mimeType: attachment.mimeType,
-        blob: attachment.data,
+        blob: attachment.data ?? '',
       },
     });
   }

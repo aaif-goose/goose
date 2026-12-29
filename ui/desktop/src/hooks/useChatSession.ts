@@ -9,6 +9,7 @@ import type { Session } from '../types/session';
 
 import {
   createUserMessage,
+  withAttachmentLabel,
   type ImageData,
   type Message,
   type NotificationEvent,
@@ -25,12 +26,6 @@ import {
 } from '../acp/chatSessionStore';
 import { acpSteerSession } from '../acp/prompt';
 import { isAcpRecovering } from '../acp/acpConnection';
-
-function withAttachmentLabel(message: Message, attachment?: UserInput['attachment']): Message {
-  if (!attachment) return message;
-  const text = `Attached file: ${attachment.name} (${attachment.mimeType})`;
-  return { ...message, content: [...message.content, { type: 'text', text }] };
-}
 
 const initialTokenState: TokenState = {
   inputTokens: 0,

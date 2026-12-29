@@ -60,7 +60,12 @@ vi.mock('../acpConnection', () => ({
 }));
 
 describe('document transport', () => {
-  const attachment = { name: 'my #1.pdf', mimeType: 'application/pdf', data: 'JVBERg==' };
+  const attachment = {
+    id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+    name: 'my #1.pdf',
+    mimeType: 'application/pdf',
+    data: 'JVBERg==',
+  };
   const message: Message = {
     role: 'user',
     created: 1,
@@ -74,12 +79,19 @@ describe('document transport', () => {
       {
         type: 'resource',
         resource: {
-          uri: 'goose-attachment:///my%20%231.pdf',
+          uri: 'goose-attachment:///my%20%231.pdf?id=55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
           mimeType: 'application/pdf',
           blob: 'JVBERg==',
         },
       },
     ]);
+  });
+  it('sends a reference instead of uploading again on edit', () => {
+    const { id, name, mimeType } = attachment;
+    expect(messageToAcpPromptContent(message, { id, name, mimeType })[1]).toEqual({
+      type: 'resource',
+      resource: { uri: `goose-attachment:///my%20%231.pdf?ref=${id}`, mimeType, blob: '' },
+    });
   });
   it('does not silently drop a document on a server that only handles embedded text', async () => {
     client.init.mockResolvedValueOnce({

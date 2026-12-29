@@ -56,7 +56,12 @@ export function applyContentChunk(
       return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);
     }
 
-    if (lastContent?.type === 'text' && content.type === 'text') {
+    if (
+      lastContent?.type === 'text' &&
+      content.type === 'text' &&
+      !content._meta?.['goose/document'] &&
+      !lastContent._meta?.['goose/document']
+    ) {
       lastContent.text += content.text;
     } else if (content.type === 'image' && hasImageContent(existing, content)) {
       return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);

@@ -34,6 +34,22 @@ pub(super) async fn prepare_prompt(
     if files.next().is_some() {
         return Err(invalid("Only one document per prompt is supported"));
     }
+    let (encoded, id, reuse) = match encoded.split_once('?') {
+        Some((name, query)) => {
+            let (action, token) = query
+                .split_once('=')
+                .ok_or_else(|| invalid("Missing document ID"))?;
+            if !matches!(action, "id" | "ref") {
+                return Err(invalid("Invalid document reference"));
+            }
+            (
+                name,
+                uuid::Uuid::parse_str(token).invalid_params_err()?,
+                action == "ref",
+            )
+        }
+        None => (encoded, uuid::Uuid::new_v4(), false),
+    };
     let name = urlencoding::decode(encoded).invalid_params_err()?;
     if name.is_empty()
         || name.len() > 255
@@ -59,15 +75,33 @@ pub(super) async fn prepare_prompt(
     if data.len() > MAX_BYTES {
         return Err(invalid("Attachment exceeds 30 MiB"));
     }
-    let path = sessions
-        .storage()
-        .store_attachment(session_id, &data)
-        .await
-        .internal_err()?;
-    let info = json!({"name": name, "mimeType": mime, "path": path});
+    let path = if reuse {
+        if !data.is_empty() {
+            return Err(invalid("Document references cannot include bytes"));
+        }
+        sessions
+            .storage()
+            .resolve_attachment(session_id, id)
+            .await
+            .invalid_params_err()?
+    } else {
+        sessions
+            .storage()
+            .store_attachment(session_id, id, &data)
+            .await
+            .internal_err()?
+    };
+    let id = id.to_string();
+    let mut label_meta = MetaObject::default();
+    label_meta.0.insert(
+        "goose/document".into(),
+        json!({"id": id, "name": name, "mimeType": mime}),
+    );
+    let info = json!({"id":id, "name": name, "mimeType": mime, "path": path});
     let mut meta = MetaObject::default();
     meta.0.insert("goose/attachment".into(), info.clone());
     let label = TextContent::new(format!("\nAttached file: {name} ({mime})"))
+        .with_meta(label_meta)
         .with_annotations(Annotations::default().with_audience(vec![Role::User]));
     let reference = TextContent::new(format!("\nUser attached file: {info}"))
         .with_meta(meta)
@@ -191,6 +225,41 @@ mod tests {
         ] {
             assert!(prepare_prompt(&sessions, &id, &blocks).await.is_err());
         }
+    }
+
+    #[tokio::test]
+    async fn edits_and_forks_keep_only_session_local_files() {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(root.path().to_owned());
+        let source = session(&sessions).await;
+        let token = uuid::Uuid::new_v4();
+        let bytes = b"%PDF-1.7";
+        let upload = [pdf(&format!("report%201.pdf?id={token}"), bytes)];
+        let reference = [pdf(&format!("report%201.pdf?ref={token}"), b"")];
+        let msg = prepare_prompt(&sessions, &source, &upload).await.unwrap();
+        sessions.add_message(&source, &msg).await.unwrap();
+        assert!(prepare_prompt(&sessions, &source, &upload).await.is_err());
+        assert!(
+            prepare_prompt(&sessions, &session(&sessions).await, &reference)
+                .await
+                .is_err()
+        );
+        let fork = sessions.copy_session(&source, "fork".into()).await.unwrap();
+        let fork_path = file_path(&fork.conversation.unwrap().messages()[0]);
+        assert_ne!(file_path(&msg), fork_path);
+        sessions.truncate_conversation(&source, 0).await.unwrap();
+        let edit = prepare_prompt(&sessions, &source, &reference)
+            .await
+            .unwrap();
+        assert_eq!(file_path(&msg), file_path(&edit));
+        sessions.delete_session(&source).await.unwrap();
+        assert!(!file_path(&edit).exists());
+        sessions.truncate_conversation(&fork.id, 0).await.unwrap();
+        let fork_edit = prepare_prompt(&sessions, &fork.id, &reference)
+            .await
+            .unwrap();
+        assert_eq!(file_path(&fork_edit), fork_path);
+        assert_eq!(std::fs::read(fork_path).unwrap(), bytes);
     }
 
     #[tokio::test]

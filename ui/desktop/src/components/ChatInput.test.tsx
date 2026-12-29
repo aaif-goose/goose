@@ -185,6 +185,7 @@ describe('ChatInput attachment picker', () => {
           msg: 'Compare these files',
           images: [{ mimeType: 'image/png', data: window.btoa('chart.png') }],
           attachment: {
+            id: expect.any(String),
             name: 'report.pdf',
             mimeType: 'application/pdf',
             data: window.btoa('report'),

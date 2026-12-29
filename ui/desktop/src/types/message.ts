@@ -290,9 +290,44 @@ export function imageDataFromMessage(message: Message): ImageData[] {
 }
 
 export interface FileAttachment {
+  id: string;
   name: string;
   mimeType: string;
-  data: string;
+  // Only the first send uploads bytes. Edits reference the session's copy.
+  data?: string;
+}
+
+export function withAttachmentLabel(message: Message, attachment?: FileAttachment): Message {
+  if (!attachment) return message;
+  const { id, name, mimeType } = attachment;
+  const text = `\nAttached file: ${name} (${mimeType})`;
+  return {
+    ...message,
+    content: [
+      ...message.content,
+      { type: 'text', text, _meta: { 'goose/document': { id, name, mimeType } } },
+    ],
+  };
+}
+
+export function attachedDocument(message: Message): FileAttachment | undefined {
+  for (const content of message.content) {
+    if (content.type !== 'text') continue;
+    const doc = content._meta?.['goose/document'];
+    if (
+      doc &&
+      typeof doc === 'object' &&
+      'id' in doc &&
+      typeof doc.id === 'string' &&
+      'name' in doc &&
+      typeof doc.name === 'string' &&
+      'mimeType' in doc &&
+      typeof doc.mimeType === 'string'
+    ) {
+      return { id: doc.id, name: doc.name, mimeType: doc.mimeType };
+    }
+  }
+  return undefined;
 }
 
 export interface UserInput {

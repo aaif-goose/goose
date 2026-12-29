@@ -379,6 +379,7 @@ export default function BaseChat({
         shouldStartAgent: boolean;
         editedMessage: string;
         editedImages: ImageData[];
+        attachment?: UserInput['attachment'];
       }>;
       window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
       const { newSessionId, shouldStartAgent, editedMessage, editedImages } = customEvent.detail;
@@ -392,7 +393,11 @@ export default function BaseChat({
       navigate(`/pair?${params.toString()}`, {
         state: {
           disableAnimation: true,
-          initialMessage: { msg: editedMessage, images: editedImages },
+          initialMessage: {
+            msg: editedMessage,
+            images: editedImages,
+            attachment: customEvent.detail.attachment,
+          },
         },
       });
     };

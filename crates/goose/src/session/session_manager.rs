@@ -2620,7 +2620,35 @@ impl SessionStorage {
         self.session_dir.join(format!("attachments-{key}"))
     }
 
-    pub(crate) async fn store_attachment(&self, session_id: &str, data: &[u8]) -> Result<PathBuf> {
+    fn attachment_path(&self, session_id: &str, id: uuid::Uuid) -> PathBuf {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        self.attachment_dir(session_id)
+            .join(URL_SAFE_NO_PAD.encode(Sha256::digest(id.as_bytes())))
+    }
+
+    pub(crate) async fn resolve_attachment(
+        &self,
+        session_id: &str,
+        id: uuid::Uuid,
+    ) -> Result<PathBuf> {
+        let path = self.attachment_path(session_id, id);
+        anyhow::ensure!(
+            tokio::fs::symlink_metadata(self.attachment_dir(session_id))
+                .await?
+                .is_dir()
+                && tokio::fs::symlink_metadata(&path).await?.is_file(),
+            "missing session attachment"
+        );
+        Ok(path)
+    }
+
+    pub(crate) async fn store_attachment(
+        &self,
+        session_id: &str,
+        id: uuid::Uuid,
+        data: &[u8],
+    ) -> Result<PathBuf> {
         use tokio::io::AsyncWriteExt;
 
         // Serialize with delete_session so an upload cannot recreate a deleted session's files.
@@ -2646,8 +2674,10 @@ impl SessionStorage {
         file.write_all(data).await?;
         file.flush().await?;
         drop(file);
+        let target = self.attachment_path(session_id, id);
+        path.persist_noclobber(&target)?;
         tx.commit().await?;
-        Ok(path.keep()?)
+        Ok(target)
     }
 
     async fn delete_session(&self, session_id: &str) -> Result<()> {
@@ -2998,9 +3028,45 @@ impl SessionStorage {
 
         builder.apply().await?;
 
-        if let Some(conversation) = original_session.conversation {
-            self.replace_conversation(&new_session.id, &conversation)
-                .await?;
+        if let Some(mut conversation) = original_session.conversation {
+            let copy = async {
+                let mut copied = std::collections::HashMap::new();
+                for message in conversation.messages_mut() {
+                    for content in &mut message.content {
+                        let MessageContent::Text(text) = content else {
+                            continue;
+                        };
+                        let Some(info) = text
+                            .meta
+                            .as_mut()
+                            .and_then(|meta| meta.0.get_mut("goose/attachment"))
+                        else {
+                            continue;
+                        };
+                        // Never use a path from imported message metadata as a copy source.
+                        let id = uuid::Uuid::parse_str(
+                            info["id"]
+                                .as_str()
+                                .ok_or_else(|| anyhow::anyhow!("missing attachment ID"))?,
+                        )?;
+                        if let std::collections::hash_map::Entry::Vacant(entry) = copied.entry(id) {
+                            let source = self.resolve_attachment(session_id, id).await?;
+                            let data = tokio::fs::read(source).await?;
+                            let target = self.store_attachment(&new_session.id, id, &data).await?;
+                            entry.insert(target);
+                        }
+                        info["path"] = serde_json::to_value(&copied[&id])?;
+                        text.text = format!("\nUser attached file: {info}");
+                    }
+                }
+                self.replace_conversation(&new_session.id, &conversation)
+                    .await
+            }
+            .await;
+            if let Err(err) = copy {
+                self.delete_session(&new_session.id).await?;
+                return Err(err);
+            }
         }
 
         self.get_session(&new_session.id, true).await

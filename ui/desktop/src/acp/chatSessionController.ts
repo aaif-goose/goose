@@ -6,6 +6,8 @@ import type { Session } from '../types/session';
 import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
 import {
   createUserMessage,
+  attachedDocument,
+  withAttachmentLabel,
   getPendingToolConfirmationIds,
   type ImageData,
   type FileAttachment,
@@ -112,6 +114,7 @@ async function forkSessionWithEditedMessage(
       shouldStartAgent: true,
       editedMessage,
       editedImages,
+      attachment: attachedDocument(message),
     },
   });
   window.dispatchEvent(event);
@@ -325,10 +328,14 @@ async function updateMessage(
     const truncatedMessages = currentMessages.filter((m) => m.created < message.created);
     const updatedUserMessage = createUserMessage(newContent, retainedImages);
 
-    const messagesForUI = [...truncatedMessages, updatedUserMessage];
+    const attachment = attachedDocument(message);
+    const messagesForUI = [
+      ...truncatedMessages,
+      withAttachmentLabel(updatedUserMessage, attachment),
+    ];
     acpChatSessionActions.setMessages(sessionId, messagesForUI);
 
-    await submitMessage(sessionId, updatedUserMessage, options);
+    await submitMessage(sessionId, updatedUserMessage, { ...options, attachment });
   } catch (error) {
     acpChatSessionActions.setChatState(sessionId, ChatState.Idle);
     throw error;

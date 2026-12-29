@@ -606,6 +606,7 @@ export default function ChatInput({
       selectedFile?.blob === undefined
         ? undefined
         : {
+            id: window.crypto.randomUUID(),
             name: selectedFile.name,
             mimeType: selectedFile.type || 'application/octet-stream',
             data: selectedFile.blob,

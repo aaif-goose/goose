@@ -71,7 +71,12 @@ describe('useChatSession handleSubmit', () => {
 
   it('submits a file on its own and keeps only its label in the local transcript', async () => {
     const { result } = renderChatSession([]);
-    const attachment = { name: 'report.pdf', mimeType: 'application/pdf', data: 'JVBERg==' };
+    const attachment = {
+      id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      data: 'JVBERg==',
+    };
 
     await act(() => result.current.handleSubmit({ msg: '', images: [], attachment }));
 
@@ -84,7 +89,19 @@ describe('useChatSession handleSubmit', () => {
     expect(mocks.setMessages).toHaveBeenCalledWith('sess-1', [
       {
         ...message,
-        content: [{ type: 'text', text: 'Attached file: report.pdf (application/pdf)' }],
+        content: [
+          {
+            type: 'text',
+            text: '\nAttached file: report.pdf (application/pdf)',
+            _meta: {
+              'goose/document': {
+                id: attachment.id,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+              },
+            },
+          },
+        ],
       },
     ]);
   });
