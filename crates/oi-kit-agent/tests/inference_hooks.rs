@@ -7,7 +7,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use oi_kit_agent::inference::{InferenceEffect, InferenceRunner};
 use oi_kit_agent::machine::{EffectHandler, MachineSession, SessionLoader, StateMachine, Step};
-use oi_kit_agent::operation::{Emitter, MachineEffect, Operation};
+use oi_kit_agent::operation::{
+    Emitter, Inference, InferenceInput, MachineEffect, Operation, OperationResult,
+};
 use oi_kit_provider_types::base::{MessageStream, Provider};
 use oi_kit_provider_types::conversation::message::{Message, MessageContent};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
@@ -285,4 +287,107 @@ async fn cancelling_during_assembled_pass_keeps_streamed_reply() {
             .content
             .iter()
             .any(|content| content.as_tool_request().is_some())));
+}
+
+struct FailingChunkHook;
+
+#[async_trait]
+impl Operation<Session, Effect> for FailingChunkHook {
+    fn name(&self) -> &'static str {
+        "failing_chunk_hook"
+    }
+
+    async fn amend_incoming_message(
+        &self,
+        _session: &Session,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        message: &mut Message,
+    ) -> Result<()> {
+        if message.as_concat_text().contains("fail") {
+            anyhow::bail!("hook failed");
+        }
+        Ok(())
+    }
+}
+
+struct SequenceProvider {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl Provider for SequenceProvider {
+    fn get_name(&self) -> &str {
+        "sequence"
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        let chunks: Vec<Message> = if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            vec![
+                Message::assistant().with_text("first "),
+                Message::assistant().with_text("fail"),
+            ]
+        } else {
+            vec![Message::assistant().with_text("second")]
+        };
+        Ok(Box::pin(futures::stream::iter(
+            chunks.into_iter().map(|chunk| Ok((Some(chunk), None))),
+        )))
+    }
+}
+
+#[tokio::test]
+async fn hook_error_leaves_no_output_for_the_next_attempt() {
+    let runner = InferenceRunner::<Session, Effect>::new(
+        Arc::new(SequenceProvider {
+            calls: AtomicUsize::new(0),
+        }),
+        ModelConfig::new("test"),
+    );
+    let session = Session(Conversation::new_unvalidated(vec![
+        Message::user().with_text("go")
+    ]));
+    let hook: Arc<dyn Operation<Session, Effect>> = Arc::new(FailingChunkHook);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, CancellationToken::new());
+
+    let failed = runner
+        .infer_with_operations(
+            &session,
+            &session.0,
+            InferenceInput::default(),
+            &[Arc::clone(&hook)],
+            &emit,
+        )
+        .await;
+    assert!(failed.is_err());
+
+    let OperationResult::Applied(result) = runner
+        .infer_with_operations(
+            &session,
+            &session.0,
+            InferenceInput::default(),
+            &[hook],
+            &emit,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("inference did not apply");
+    };
+    let texts: Vec<String> = result
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Message(message) => Some(message.as_concat_text()),
+            Effect::Usage => None,
+        })
+        .collect();
+    assert_eq!(texts, vec!["second".to_string()]);
 }

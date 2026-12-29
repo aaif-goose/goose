@@ -592,7 +592,7 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
             .unwrap_or_else(|| self.model_config.clone());
         let span = inference_span(self.provider.as_ref(), &model_config);
 
-        async {
+        let result = async {
             let permitted_tools: Vec<String> = input
                 .execution_tools
                 .iter()
@@ -786,7 +786,12 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
             applied(self.take_output())
         }
         .instrument(span)
-        .await
+        .await;
+
+        if result.is_err() {
+            *self.output() = InferenceOutput::default();
+        }
+        result
     }
 }
 
