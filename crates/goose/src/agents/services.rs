@@ -1172,7 +1172,24 @@ impl StateMachineServices {
             });
         }
 
-        Ok(self.turn(session_config, cancel, turn_guard, true))
+        let turn = self.turn(session_config, cancel, turn_guard, true);
+        if self.hook_manager.load_warnings().is_empty() {
+            return Ok(turn);
+        }
+        let services = Arc::clone(self);
+        Ok(Box::pin(async_stream::try_stream! {
+            let mut turn = turn;
+            let warnings = services.pending_hook_load_warnings(&session_id);
+            if !warnings.is_empty() {
+                for warning in warnings {
+                    yield AgentEvent::Message(warning);
+                }
+                services.runtime.mark_hook_warnings_shown(&session_id);
+            }
+            while let Some(event) = turn.next().await {
+                yield event?;
+            }
+        }))
     }
 
     /// Runs a subagent on the conversation saved for it.
@@ -2197,7 +2214,7 @@ mod tests {
         }
     }
 
-    use crate::conversation::message::InferenceMetadata;
+    use crate::conversation::message::{InferenceMetadata, SystemNotificationType};
     use crate::plugins::discovery::{DiscoveredPlugin, PluginScope};
     use crate::providers::base::{stream_from_single_message, MessageStream, ModelInfo};
     use crate::session::session_manager::SessionType;
@@ -3366,6 +3383,163 @@ echo start >> "$PLUGIN_ROOT/hook.log"
 
         assert_eq!(env.hook_invocations(), 1);
         assert_eq!(provider.call_count(), 2);
+        Ok(())
+    }
+
+    fn broken_guard_plugin(root: &std::path::Path) -> Result<DiscoveredPlugin> {
+        let plugin_dir = root.join("guard");
+        std::fs::create_dir_all(plugin_dir.join("hooks"))?;
+        std::fs::write(
+            plugin_dir.join("hooks/hooks.json"),
+            r#"{"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "exit 2"}]}, ""]}}"#,
+        )?;
+        Ok(DiscoveredPlugin {
+            name: "guard".into(),
+            root: plugin_dir,
+            scope: PluginScope::Project,
+        })
+    }
+
+    fn inline_notices(messages: &[Message]) -> Vec<&str> {
+        messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|content| match content {
+                MessageContent::SystemNotification(notification)
+                    if notification.notification_type == SystemNotificationType::InlineMessage =>
+                {
+                    Some(notification.msg.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn malformed_plugin_hooks_warn_once_per_open_session_and_keep_other_plugins() -> Result<()>
+    {
+        let env = SessionStartHookTestEnv::new()?;
+        let broken = broken_guard_plugin(env.temp_dir.path())?;
+        let expected_path = broken.root.join("hooks").join("hooks.json");
+        let hook_manager = crate::hooks::HookManager::from_plugins_for_test(vec![
+            broken,
+            DiscoveredPlugin {
+                name: "session-start".into(),
+                root: env.temp_dir.path().join("session-start"),
+                scope: PluginScope::Project,
+            },
+        ]);
+        let provider = Arc::new(CountingTextProvider::new());
+        let (services, session_id) =
+            create_test_agent(env.data_dir(), hook_manager, provider.clone(), None).await?;
+
+        assert!(!services
+            .hook_manager
+            .has_hooks(crate::hooks::HookEvent::PreToolUse));
+
+        let unpolled = services
+            .reply(
+                Message::user().with_text("dropped"),
+                SessionConfig {
+                    id: session_id.clone(),
+                    schedule_id: None,
+                    max_turns: Some(10),
+                },
+                None,
+            )
+            .await?;
+        drop(unpolled);
+
+        let first = run_stop_hook_test_turn(&services, &session_id, "first").await?;
+        let second = run_stop_hook_test_turn(&services, &session_id, "second").await?;
+
+        let notices = inline_notices(&first);
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains("`guard`"), "{notices:?}");
+        assert!(
+            notices[0].contains(&expected_path.display().to_string()),
+            "{notices:?}"
+        );
+        assert!(!notices[0].contains("exit 2"), "{notices:?}");
+        assert_eq!(
+            inline_notices(&first[..1]).len(),
+            1,
+            "the warning comes before the model's output"
+        );
+        assert_eq!(visible_texts(&first[1..]), vec!["provider response 0"]);
+        assert!(inline_notices(&second).is_empty());
+        assert_eq!(env.hook_invocations(), 1);
+
+        let stored = services
+            .session_manager
+            .get_session(&session_id, true)
+            .await?
+            .conversation
+            .expect("session should have stored conversation");
+        assert!(inline_notices(stored.messages()).is_empty());
+
+        services.release_session(&session_id).await;
+        services
+            .update_provider(
+                provider.clone(),
+                oi_kit_providers::model::ModelConfig::new("mock-model"),
+                &session_id,
+            )
+            .await?;
+        let reopened = run_stop_hook_test_turn(&services, &session_id, "third").await?;
+        assert_eq!(inline_notices(&reopened).len(), 1);
+
+        let mut stale = services
+            .reply(
+                Message::user().with_text("stale"),
+                SessionConfig {
+                    id: session_id.clone(),
+                    schedule_id: None,
+                    max_turns: Some(10),
+                },
+                None,
+            )
+            .await?;
+        services.release_session(&session_id).await;
+        while stale.next().await.is_some() {}
+        drop(stale);
+        services
+            .update_provider(
+                provider,
+                oi_kit_providers::model::ModelConfig::new("mock-model"),
+                &session_id,
+            )
+            .await?;
+        let after_stale_release = run_stop_hook_test_turn(&services, &session_id, "fourth").await?;
+        assert_eq!(inline_notices(&after_stale_release).len(), 1);
+
+        services
+            .attach_session(
+                &session_id,
+                1,
+                Attachment {
+                    client: client_context(&GoosePlatform::GooseCli, None),
+                    session_names: None,
+                },
+            )
+            .await;
+        services.detach_connection(1).await;
+        let after_disconnect = run_stop_hook_test_turn(&services, &session_id, "fifth").await?;
+        assert_eq!(inline_notices(&after_disconnect).len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn valid_plugin_hooks_do_not_warn() -> Result<()> {
+        let env = SessionStartHookTestEnv::new()?;
+        let provider = Arc::new(CountingTextProvider::new());
+        let (services, session_id) =
+            create_test_agent(env.data_dir(), env.hook_manager(), provider, None).await?;
+
+        let messages = run_stop_hook_test_turn(&services, &session_id, "first").await?;
+
+        assert!(inline_notices(&messages).is_empty());
+        assert_eq!(env.hook_invocations(), 1);
         Ok(())
     }
 

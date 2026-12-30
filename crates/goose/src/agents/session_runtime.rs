@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -27,6 +27,7 @@ pub struct SessionRuntime {
     attachments: Mutex<HashMap<String, IndexMap<u64, Attachment>>>,
     steer_queues: Mutex<HashMap<String, SteerQueue>>,
     lifetimes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    hook_warnings_shown: Mutex<HashSet<String>>,
     pub(super) confirmations: ToolConfirmationCoordinator,
     pub runs: Arc<ActiveRunRegistry>,
 }
@@ -39,6 +40,7 @@ impl SessionRuntime {
             attachments: Mutex::new(HashMap::new()),
             steer_queues: Mutex::new(HashMap::new()),
             lifetimes: Mutex::new(HashMap::new()),
+            hook_warnings_shown: Mutex::new(HashSet::new()),
             confirmations: ToolConfirmationCoordinator::new(),
             runs: Arc::new(ActiveRunRegistry::default()),
         }
@@ -120,12 +122,21 @@ impl SessionRuntime {
     /// Removes the connection from the session and returns who the session talks to now,
     /// `None` when no connection has it open any more.
     pub(super) fn detach(&self, session_id: &str, connection: u64) -> Option<Attachment> {
-        let mut attachments = self.attachments.lock().expect("session runtime poisoned");
-        let connections = attachments.get_mut(session_id)?;
-        connections.shift_remove(&connection);
-        let latest = connections.last().map(|(_, attachment)| attachment.clone());
+        let latest = {
+            let mut attachments = self.attachments.lock().expect("session runtime poisoned");
+            let connections = attachments.get_mut(session_id)?;
+            connections.shift_remove(&connection);
+            let latest = connections.last().map(|(_, attachment)| attachment.clone());
+            if latest.is_none() {
+                attachments.remove(session_id);
+            }
+            latest
+        };
         if latest.is_none() {
-            attachments.remove(session_id);
+            self.hook_warnings_shown
+                .lock()
+                .expect("session runtime poisoned")
+                .remove(session_id);
         }
         latest
     }
@@ -172,6 +183,23 @@ impl SessionRuntime {
             .remove(session_id);
     }
 
+    pub(super) fn hook_warnings_shown(&self, session_id: &str) -> bool {
+        self.hook_warnings_shown
+            .lock()
+            .expect("session runtime poisoned")
+            .contains(session_id)
+    }
+
+    pub(super) fn mark_hook_warnings_shown(&self, session_id: &str) {
+        let resident = self.resident.lock().expect("session runtime poisoned");
+        if resident.contains(session_id) {
+            self.hook_warnings_shown
+                .lock()
+                .expect("session runtime poisoned")
+                .insert(session_id.to_string());
+        }
+    }
+
     /// Whether an eviction candidate must stay: touched again since it was chosen, or busy
     /// (then it goes back to the resident set).
     pub(super) fn keep_resident(&self, session_id: &str) -> bool {
@@ -195,10 +223,14 @@ impl SessionRuntime {
 
     /// Drops everything kept for the session and cancels its run.
     pub(super) fn forget(&self, session_id: &str) {
-        self.resident
-            .lock()
-            .expect("session runtime poisoned")
-            .pop(session_id);
+        {
+            let mut resident = self.resident.lock().expect("session runtime poisoned");
+            resident.pop(session_id);
+            self.hook_warnings_shown
+                .lock()
+                .expect("session runtime poisoned")
+                .remove(session_id);
+        }
         self.attachments
             .lock()
             .expect("session runtime poisoned")
