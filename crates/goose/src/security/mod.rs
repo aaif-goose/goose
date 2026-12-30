@@ -251,8 +251,10 @@ mod tests {
     use tracing_subscriber::layer::{Context, Layer};
     use tracing_subscriber::prelude::*;
 
+    type CapturedEvents = Arc<Mutex<Vec<(String, HashMap<String, String>)>>>;
+
     #[derive(Clone, Default)]
-    struct EventCapture(Arc<Mutex<Vec<(String, HashMap<String, String>)>>>);
+    struct EventCapture(CapturedEvents);
 
     struct FieldVisitor(HashMap<String, String>);
 
