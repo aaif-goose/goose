@@ -12,7 +12,7 @@ use agent_client_protocol::{
     on_receive_dispatch, on_receive_request, Agent, ByteStreams, Client, ConnectionTo, Dispatch,
     Error, Handled, Responder,
 };
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt as _;
@@ -55,6 +55,7 @@ pub struct MockAgent {
     pub config_options: Vec<SessionConfigOption>,
     pub opening_updates: Vec<SessionUpdate>,
     pub load_session_error: Option<Error>,
+    pub set_mode_errors: HashMap<String, Error>,
     pub set_config_option_error: Option<Error>,
     /// A request with this method is never answered.
     pub ignores: Option<&'static str>,
@@ -149,6 +150,7 @@ impl MockAgent {
             config_options,
             opening_updates,
             load_session_error,
+            set_mode_errors,
             set_config_option_error,
             ignores,
             crashes_on,
@@ -243,7 +245,10 @@ impl MockAgent {
                 on_receive_request!(),
             )
             .on_receive_request(
-                async |_: SetSessionModeRequest, responder, _cx| {
+                async move |request: SetSessionModeRequest, responder, _cx| {
+                    if let Some(error) = set_mode_errors.get(request.mode_id.0.as_ref()) {
+                        return responder.respond_with_error(error.clone());
+                    }
                     responder.respond(SetSessionModeResponse::new())
                 },
                 on_receive_request!(),
