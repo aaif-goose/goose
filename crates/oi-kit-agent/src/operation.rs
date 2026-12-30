@@ -179,6 +179,20 @@ pub trait Operation<S, E: MaybeSend + 'static = ConversationEffect>: MaybeSend +
         Ok(())
     }
 
+    /// Extra rewrite pass on the assembled message, run after
+    /// `amend_incoming_message` once streaming completes. Override to defer
+    /// work that cannot run on partial chunks, such as marker text split across
+    /// chunks or inside fences opened by an earlier chunk.
+    async fn amend_assembled_message(
+        &self,
+        _session: &S,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        _message: &mut Message,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Tools this operation may run without advertising them.
     async fn execution_tools(&self, _session: &S) -> Result<Vec<Tool>> {
         Ok(Vec::new())

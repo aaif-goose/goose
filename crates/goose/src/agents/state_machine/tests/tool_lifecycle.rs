@@ -416,6 +416,52 @@ async fn wrapper_quoted_tool_call_examples_stay_text() -> Result<()> {
 }
 
 #[tokio::test]
+async fn wrapper_fenced_example_split_across_chunks_stays_text() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    // The double space after the opening fence splits the reply so the fence
+    // opens in one chunk and the marker arrives in the next.
+    let quoted = format!("Example:\n```bash  [TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}\n```");
+    api.on("show a fenced example").reply(quoted);
+    api.on("result: 1").reply("unexpected");
+
+    let result = pipeline.run(["show a fenced example"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 0);
+    assert_eq!(api.call_count(), 1);
+    assert!(result.conversation().messages().iter().any(|message| {
+        message.as_concat_text().contains("[TOOL_CALLS]")
+            && message.as_concat_text().contains("```")
+    }));
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrapper_recovers_calls_split_across_chunks_with_trailing_fragment() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    // The double space inside the second call's arguments splits the reply so
+    // the first call completes in one chunk and the second spans into the next.
+    api.on("add both in chunks").reply(format!(
+        "[TOOL_CALLS]{ADD}[ARGS]{{\"value\":1}}[TOOL_CALLS]{ADD}[ARGS]{{  \"value\":2}}"
+    ));
+    api.on("result: 3").reply("three");
+
+    let result = pipeline.run(["add both in chunks"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 3);
+    assert_eq!(api.call_count(), 2);
+    assert!(result
+        .conversation()
+        .messages()
+        .iter()
+        .all(|message| !message.as_concat_text().contains("[TOOL_CALLS]")));
+    result.assert_message(-2, ToolResponse, "result: 3");
+    result.assert_message(-1, Agent, "three");
+    Ok(())
+}
+
+#[tokio::test]
 async fn deferred_tools_follow_the_conversation_lifecycle() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_deferred_tools();

@@ -13,10 +13,11 @@ is a function of the persisted conversation, not of in-memory loop state.
 - **`Operation<S, E>`** — one step. Implement `run` to act on the conversation,
   plus any of `inference_tools`, `prompt_parts`, and `moim_parts` to contribute
   to the model request. `amend_outgoing_messages` and `amend_incoming_message`
-  rewrite the messages crossing the provider boundary (the incoming hook runs
-  per streamed chunk and again on the assembled message, so keep it
-  idempotent), and `execution_tools` names tools an operation may run without
-  advertising them. Returns `OperationResult::NotApplicable` to pass, or
+  rewrite the messages crossing the provider boundary (`amend_incoming_message`
+  runs per streamed chunk and again on the assembled message, so keep it
+  idempotent; `amend_assembled_message` is an extra assembled-message pass for
+  work that cannot run on partial chunks), and `execution_tools` names tools an
+  operation may run without advertising them. Returns `OperationResult::NotApplicable` to pass, or
   `applied(..)` / `yielded(..)` to take the step. Helpers: `not_applicable()`,
   `applied()`, `yielded()`, `yielded_with()`.
 - **`Inference<S, E>`** — the step that reaches the provider. Before calling it,

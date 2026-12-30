@@ -745,6 +745,13 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
                                 amended = Err(error);
                                 break;
                             }
+                            if let Err(error) = operation
+                                .amend_assembled_message(session, conversation, &tools, message)
+                                .await
+                            {
+                                amended = Err(error);
+                                break;
+                            }
                         }
                         if amended.is_err() {
                             break;

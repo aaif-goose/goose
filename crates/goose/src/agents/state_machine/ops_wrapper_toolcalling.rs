@@ -132,6 +132,40 @@ impl WrapperToolOperation {
         ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await
     }
 
+    // Leaked marker text is only recovered on the assembled message: per chunk
+    // the Markdown context may live in another chunk and a recovered request
+    // would split text that Conversation::push cannot rejoin.
+    async fn amend_message(
+        &self,
+        session: &Session,
+        tools: &[Tool],
+        message: &mut Message,
+        recover_leaked: bool,
+    ) -> Result<()> {
+        let relevant = message.content.iter().any(|content| match content {
+            MessageContent::ToolRequest(_) => true,
+            MessageContent::Text(text) => {
+                recover_leaked
+                    && message.role == Role::Assistant
+                    && text.text.contains("[TOOL_CALLS]")
+            }
+            _ => false,
+        });
+        if !relevant {
+            return Ok(());
+        }
+        let snapshot = self.snapshot(session).await?;
+        if !Self::wrapper_active(&snapshot) {
+            return Ok(());
+        }
+        let available = self.available_tools(&snapshot).await;
+        if recover_leaked {
+            recover_leaked_tool_calls(message, tools, &available);
+        }
+        prepare_tool_requests(message, tools, &available);
+        Ok(())
+    }
+
     async fn available_tools(&self, snapshot: &Arc<ToolSnapshot>) -> Arc<Vec<Tool>> {
         if let Some(cached) = self.available.lock().unwrap().as_ref() {
             if Arc::ptr_eq(&cached.snapshot, snapshot) {
@@ -363,24 +397,17 @@ impl Operation<Session, GooseEffect> for WrapperToolOperation {
         tools: &[Tool],
         message: &mut Message,
     ) -> Result<()> {
-        let relevant = message.content.iter().any(|content| match content {
-            MessageContent::ToolRequest(_) => true,
-            MessageContent::Text(text) => {
-                message.role == Role::Assistant && text.text.contains("[TOOL_CALLS]")
-            }
-            _ => false,
-        });
-        if !relevant {
-            return Ok(());
-        }
-        let snapshot = self.snapshot(session).await?;
-        if !Self::wrapper_active(&snapshot) {
-            return Ok(());
-        }
-        let available = self.available_tools(&snapshot).await;
-        recover_leaked_tool_calls(message, tools, &available);
-        prepare_tool_requests(message, tools, &available);
-        Ok(())
+        self.amend_message(session, tools, message, false).await
+    }
+
+    async fn amend_assembled_message(
+        &self,
+        session: &Session,
+        _conversation: &Conversation,
+        tools: &[Tool],
+        message: &mut Message,
+    ) -> Result<()> {
+        self.amend_message(session, tools, message, true).await
     }
 }
 
