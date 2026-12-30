@@ -211,6 +211,18 @@
     ]
   },
   {
+    "id": "dealportrait",
+    "name": "DealPortrait",
+    "description": "Create personalized interactive B2B sales proposals, Digital Sales Rooms, ROI calculators, and track ?u= internal forwards",
+    "url": "https://mcp.dealportrait.com/mcp",
+    "link": "https://github.com/dealportrait/dealportrait-mcp",
+    "installation_notes": "Hosted remote Streamable HTTP MCP server. Sign in with your free DealPortrait account (2 live rooms, no card required) via OAuth 2.1 on first connect.",
+    "is_builtin": false,
+    "endorsed": false,
+    "environmentVariables": [],
+    "type": "streamable-http"
+  },
+  {
     "id": "code_execution",
     "name": "Code Mode",
     "description": "Execute JavaScript code to interact with MCP tools efficiently",
