@@ -193,6 +193,7 @@ impl AcpConnection {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler

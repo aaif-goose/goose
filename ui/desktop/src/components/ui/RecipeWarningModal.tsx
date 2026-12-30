@@ -12,8 +12,18 @@ import { Button } from './button';
 import MarkdownContent from '../MarkdownContent';
 import { cn } from '../../utils';
 import { defineMessages, useIntl } from '../../i18n';
+import type { RecipeAssetRequest } from '../../acp/errors';
+import { escapeBidiControls } from '../../utils/textDirection';
 
 const i18n = defineMessages({
+  assetApprovalTitle: {
+    id: 'recipeWarningModal.assetApprovalTitle',
+    defaultMessage: 'Allow access to recipe companion files?',
+  },
+  allowAssetAccess: {
+    id: 'recipeWarningModal.allowAssetAccess',
+    defaultMessage: 'Allow Access',
+  },
   securityWarningTitle: {
     id: 'recipeWarningModal.securityWarningTitle',
     defaultMessage: '⚠️ Security Warning',
@@ -65,11 +75,12 @@ interface RecipeWarningModalProps {
   isOpen: boolean;
   onConfirm: () => void;
   onCancel: () => void;
-  recipeDetails: {
+  recipeDetails?: {
     title?: string;
     description?: string;
     instructions?: string;
   };
+  assets?: RecipeAssetRequest;
   hasSecurityWarnings?: boolean;
 }
 
@@ -78,6 +89,7 @@ export function RecipeWarningModal({
   onConfirm,
   onCancel,
   recipeDetails,
+  assets,
   hasSecurityWarnings = false,
 }: RecipeWarningModalProps) {
   const intl = useIntl();
@@ -95,13 +107,25 @@ export function RecipeWarningModal({
         >
           <DialogHeader className="flex-shrink-0 p-6 pb-0">
             <DialogTitle>
-              {hasSecurityWarnings
-                ? intl.formatMessage(i18n.securityWarningTitle)
-                : intl.formatMessage(i18n.newRecipeWarningTitle)}
+              {intl.formatMessage(
+                assets
+                  ? i18n.assetApprovalTitle
+                  : hasSecurityWarnings
+                    ? i18n.securityWarningTitle
+                    : i18n.newRecipeWarningTitle
+              )}
             </DialogTitle>
             <DialogDescription>
-              {!hasSecurityWarnings && intl.formatMessage(i18n.firstTimeDescription)}
-              {intl.formatMessage(i18n.trustSource)}
+              {assets ? (
+                <bdi className="whitespace-pre-wrap break-all">
+                  {escapeBidiControls(JSON.stringify(assets.source))}
+                </bdi>
+              ) : (
+                <>
+                  {!hasSecurityWarnings && intl.formatMessage(i18n.firstTimeDescription)}
+                  {intl.formatMessage(i18n.trustSource)}
+                </>
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -120,39 +144,55 @@ export function RecipeWarningModal({
           )}
 
           <div className="flex-1 overflow-y-auto p-6 pt-4">
-            <div className="bg-background-secondary p-4 rounded-lg">
-              <h3 className="font-medium mb-3 text-text-primary">
-                {intl.formatMessage(i18n.recipePreview)}
-              </h3>
-              <div className="space-y-4">
-                {recipeDetails.title && (
-                  <p className="text-text-primary">
-                    <strong>{intl.formatMessage(i18n.titleLabel)}</strong> {recipeDetails.title}
-                  </p>
-                )}
-                {recipeDetails.description && (
-                  <p className="text-text-primary">
-                    <strong>{intl.formatMessage(i18n.descriptionLabel)}</strong>{' '}
-                    {recipeDetails.description}
-                  </p>
-                )}
-                {recipeDetails.instructions && (
-                  <div>
-                    <h4 className="font-medium text-text-primary mb-1">
-                      {intl.formatMessage(i18n.instructionsLabel)}
-                    </h4>
-                    <MarkdownContent content={recipeDetails.instructions} className="text-sm" />
+            {assets ? (
+              <ul className="list-disc space-y-2 pl-5">
+                {assets.paths.map((path) => (
+                  <li key={path}>
+                    <bdi className="whitespace-pre-wrap break-all font-mono">
+                      {escapeBidiControls(JSON.stringify(path))}
+                    </bdi>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              recipeDetails && (
+                <div className="bg-background-secondary p-4 rounded-lg">
+                  <h3 className="font-medium mb-3 text-text-primary">
+                    {intl.formatMessage(i18n.recipePreview)}
+                  </h3>
+                  <div className="space-y-4">
+                    {recipeDetails.title && (
+                      <p className="text-text-primary">
+                        <strong>{intl.formatMessage(i18n.titleLabel)}</strong> {recipeDetails.title}
+                      </p>
+                    )}
+                    {recipeDetails.description && (
+                      <p className="text-text-primary">
+                        <strong>{intl.formatMessage(i18n.descriptionLabel)}</strong>{' '}
+                        {recipeDetails.description}
+                      </p>
+                    )}
+                    {recipeDetails.instructions && (
+                      <div>
+                        <h4 className="font-medium text-text-primary mb-1">
+                          {intl.formatMessage(i18n.instructionsLabel)}
+                        </h4>
+                        <MarkdownContent content={recipeDetails.instructions} className="text-sm" />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </div>
+                </div>
+              )
+            )}
           </div>
 
           <DialogFooter className="flex-shrink-0 p-6 pt-0">
             <Button variant="outline" onClick={onCancel}>
               {intl.formatMessage(i18n.cancel)}
             </Button>
-            <Button onClick={onConfirm}>{intl.formatMessage(i18n.trustAndExecute)}</Button>
+            <Button onClick={onConfirm}>
+              {intl.formatMessage(assets ? i18n.allowAssetAccess : i18n.trustAndExecute)}
+            </Button>
           </DialogFooter>
         </DialogPrimitive.Content>
       </DialogPortal>

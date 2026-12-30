@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "기본 제공업체 사용"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "접근 허용"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "레시피의 관련 파일에 대한 접근을 허용할까요?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "취소"
   },

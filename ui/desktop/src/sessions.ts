@@ -8,7 +8,11 @@ import { acpChatSessionController } from './acp/chatSessionController';
 import { getConfiguredGooseExtensions, gooseExtensionName } from './acp/extensions';
 import { beginConfiguredRecipeParameterScope } from './acp/recipeParamRequests';
 import { getAcpFeatureCapabilities } from './acp/capabilities';
-import { RecipeDeclinedError, RecipeParameterScopesUnsupportedError } from './acp/errors';
+import {
+  RecipeDeclinedError,
+  RecipeParameterScopesUnsupportedError,
+  recipeAssetRequest,
+} from './acp/errors';
 import { decodeRecipe } from './acp/recipe';
 import { scanRecipe, type Recipe } from './recipe';
 import { listSavedRecipes } from './recipe/recipe_management';
@@ -123,12 +127,31 @@ async function createAcpSession(
       }
     }
     const gooseExtensions = await resolveGooseExtensions(selectedExtensionConfigs(options));
-    return await acpChatSessionController.createSession(workingDir, gooseExtensions, {
+    const recipeOptions = {
       recipeId: options?.recipeId,
       recipeDeeplink: options?.recipeDeeplink,
       recipeParameterScopeId: configuredParameterScope?.id,
       scheduledJobId: options?.scheduledJobId,
-    });
+    };
+    try {
+      return await acpChatSessionController.createSession(
+        workingDir,
+        gooseExtensions,
+        recipeOptions
+      );
+    } catch (error) {
+      const assets = options?.recipeId ? recipeAssetRequest(error) : undefined;
+      if (!assets) {
+        throw error;
+      }
+      if (!(await requestRecipeConsent({ assets }))) {
+        throw new RecipeDeclinedError();
+      }
+      return await acpChatSessionController.createSession(workingDir, gooseExtensions, {
+        ...recipeOptions,
+        recipeAssetApproval: assets.approval,
+      });
+    }
   } finally {
     configuredParameterScope?.finish();
   }

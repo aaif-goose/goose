@@ -1504,6 +1504,81 @@ fn test_new_session_prefers_recipe_title_over_meta_session_title() {
 }
 
 #[test]
+fn file_backed_recipe_requests_companion_approval_before_session_setup() {
+    run_test(async {
+        let data_root = tempfile::tempdir().unwrap();
+        let conn = new_connection(data_root.path()).await;
+        let work_dir = tempfile::tempdir().unwrap();
+        let library = goose::recipe::local_recipes::get_recipe_library_dir(true);
+        std::fs::create_dir_all(&library).unwrap();
+        let recipe_file = tempfile::Builder::new()
+            .suffix(".yaml")
+            .tempfile_in(&library)
+            .unwrap();
+        let companion_name = format!(
+            "{}.txt",
+            recipe_file.path().file_stem().unwrap().to_str().unwrap()
+        );
+        let companion_path = library.join(&companion_name);
+        let content = format!(
+            "---\ntemplate_assets: [{companion_name}]\n---\ntitle: Fixture recipe\ndescription: Recipe with a companion\ninstructions: |\n  {{% include \"{companion_name}\" %}}\n"
+        );
+        std::fs::write(recipe_file.path(), &content).unwrap();
+        let recipe_path = recipe_file.path().canonicalize().unwrap();
+        let recipe_id = goose::recipe::manifest::short_id_from_path(recipe_path.to_str().unwrap());
+        let meta = serde_json::Map::from_iter([("recipeId".into(), serde_json::json!(recipe_id))]);
+        let read_approval = |error: anyhow::Error| {
+            let error = error.downcast::<agent_client_protocol::Error>().unwrap();
+            let data = error.data.unwrap();
+            assert_eq!(data["reason"], "recipe_assets_need_approval", "{data}");
+            assert_eq!(data["assets"]["paths"], serde_json::json!([companion_name]));
+            data["assets"]["approval"].as_str().unwrap().to_string()
+        };
+
+        let error = new_session_with_meta(&conn, work_dir.path(), meta.clone())
+            .await
+            .unwrap_err();
+        let token = read_approval(error);
+        let manager = SessionManager::new(data_root.path().to_path_buf());
+        assert!(manager.list_all_sessions().await.unwrap().is_empty());
+        std::fs::write(&companion_path, "First approved text").unwrap();
+
+        let mut approval = meta.clone();
+        approval.insert("recipeAssetApproval".into(), serde_json::json!(token));
+        let session = new_session_with_meta(&conn, work_dir.path(), approval.clone())
+            .await
+            .unwrap();
+        let loaded = manager.get_session(&session, false).await.unwrap();
+        assert_eq!(
+            loaded.recipe.unwrap().instructions.unwrap().trim(),
+            "First approved text"
+        );
+
+        std::fs::write(&companion_path, "Changed text").unwrap();
+        let error = new_session_with_meta(&conn, work_dir.path(), approval)
+            .await
+            .unwrap_err();
+        let replacement = read_approval(error);
+        assert_ne!(replacement, token);
+
+        let recipe = Recipe::builder()
+            .title("Shared recipe")
+            .description("Shared recipe with no companion directory")
+            .instructions(format!("{{% include \"{companion_name}\" %}}"))
+            .build()
+            .unwrap();
+        let meta = serde_json::Map::from_iter([(
+            "recipeDeeplink".into(),
+            serde_json::json!(recipe_deeplink::encode(&recipe).unwrap()),
+        )]);
+        assert!(new_session_with_meta(&conn, work_dir.path(), meta)
+            .await
+            .is_err());
+        std::fs::remove_file(companion_path).unwrap();
+    });
+}
+
+#[test]
 fn test_new_session_without_meta_session_title_uses_default_name() {
     run_test(async {
         let data_root = tempfile::tempdir().unwrap();

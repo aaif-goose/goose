@@ -1,5 +1,7 @@
+use crate::config::Config;
+use crate::recipe::assets::{RecipeAssetAccess, RecipeAssets};
 use crate::recipe::build_recipe::{
-    build_recipe_from_template, resolve_sub_recipe_path, RecipeError,
+    build_recipe_from_template, build_recipe_with_assets, resolve_sub_recipe_path, RecipeError,
 };
 use crate::recipe::read_recipe_file_content::RecipeFile;
 use crate::recipe::{RecipeParameterInputType, RecipeParameterRequirement};
@@ -8,6 +10,24 @@ use tempfile::TempDir;
 
 #[allow(clippy::type_complexity)]
 const NO_USER_PROMPT: Option<fn(&str, &str) -> Result<String, anyhow::Error>> = None;
+
+fn approve_assets(file: &RecipeFile) -> RecipeAssets {
+    let config = Config::new_with_file_secrets(
+        file.parent_dir.join("config.yaml"),
+        file.parent_dir.join("secrets.yaml"),
+    )
+    .unwrap();
+    let RecipeAssetAccess::NeedsApproval(request) = file.asset_access(&config, None).unwrap()
+    else {
+        panic!("Expected a recipe asset approval request");
+    };
+    let RecipeAssetAccess::Approved(assets) =
+        file.asset_access(&config, Some(&request.revision)).unwrap()
+    else {
+        panic!("Expected approved recipe assets");
+    };
+    assets
+}
 
 fn setup_recipe_file(instructions_and_parameters: &str) -> (TempDir, String, PathBuf) {
     let recipe_content = format!(
@@ -62,7 +82,7 @@ fn setup_yaml_recipe_files(
     child_content: &str,
 ) -> (TempDir, RecipeFile, RecipeFile) {
     let temp_dir = tempfile::tempdir().unwrap();
-    let temp_path = temp_dir.path();
+    let temp_path = temp_dir.path().canonicalize().unwrap();
 
     let parent_path = temp_path.join("parent.yaml");
     std::fs::write(&parent_path, parent_content).unwrap();
@@ -386,7 +406,9 @@ fn test_template_inheritance() {
                       description: whether the feature is enabled
             "#;
 
-    let child_content = r#"
+    let child_content = r#"---
+template_assets: [parent.yaml]
+---
                 {% extends "parent.yaml" -%}
                 {% block prompt -%}
                 What is the capital of Germany?
@@ -420,9 +442,11 @@ fn test_template_inheritance() {
         "is_enabled"
     );
 
-    let child_recipe = build_recipe_from_template(
+    let assets = approve_assets(&child_recipe_file);
+    let child_recipe = build_recipe_with_assets(
         child_recipe_file.content,
-        &child_recipe_file.parent_dir,
+        Some(&child_recipe_file.parent_dir),
+        assets,
         params,
         NO_USER_PROMPT,
     )
@@ -441,23 +465,13 @@ fn test_template_inheritance() {
     );
 }
 
-#[cfg(unix)]
 #[test]
 fn inherited_recipe_is_built_from_the_validated_snapshot() {
-    use std::ffi::CString;
-    use std::io::Write;
-    use std::os::unix::ffi::OsStrExt;
-
     let temp_dir = tempfile::tempdir().unwrap();
     let parent_path = temp_dir.path().join("parent.yaml");
-    let retired_fifo_path = temp_dir.path().join("parent.fifo");
     let secret_path = temp_dir.path().join("secret.txt");
     let secret = "sensitive file contents";
     std::fs::write(&secret_path, secret).unwrap();
-
-    let fifo_path = CString::new(parent_path.as_os_str().as_bytes()).unwrap();
-    // SAFETY: fifo_path is a valid, NUL-terminated path and mode contains only permission bits.
-    assert_eq!(unsafe { libc::mkfifo(fifo_path.as_ptr(), 0o600) }, 0);
 
     let safe_parent = format!(
         r#"version: 1.0.0
@@ -490,26 +504,23 @@ parameters:
         secret_path.display()
     );
 
-    let writer_parent_path = parent_path.clone();
-    let writer = std::thread::spawn(move || {
-        let mut fifo = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&writer_parent_path)
-            .unwrap();
-        fifo.write_all(safe_parent.as_bytes()).unwrap();
-        std::fs::rename(&writer_parent_path, retired_fifo_path).unwrap();
-        std::fs::write(&writer_parent_path, swapped_parent).unwrap();
-        drop(fifo);
-    });
-
-    let recipe = build_recipe_from_template(
-        r#"{% extends "parent.yaml" %}"#.to_string(),
-        temp_dir.path(),
+    std::fs::write(&parent_path, safe_parent).unwrap();
+    let root = RecipeFile {
+        content: "---\ntemplate_assets: [parent.yaml]\n---\n{% extends \"parent.yaml\" %}"
+            .to_string(),
+        parent_dir: temp_dir.path().canonicalize().unwrap(),
+        file_path: temp_dir.path().join("child.yaml"),
+    };
+    let assets = approve_assets(&root);
+    std::fs::write(&parent_path, swapped_parent).unwrap();
+    let recipe = build_recipe_with_assets(
+        root.content,
+        Some(&root.parent_dir),
+        assets,
         Vec::new(),
         NO_USER_PROMPT,
     )
     .unwrap();
-    writer.join().unwrap();
 
     let expected_instructions = format!("Use {}", secret_path.display());
     assert_eq!(recipe.title, "Safe parent");
@@ -543,13 +554,15 @@ parameters:
     description: Target value
     default: "/tmp/secret.txt"
 "#;
-    let child_content = r#"{% extends "parent.yaml" %}"#;
+    let child_content = "---\ntemplate_assets: [parent.yaml]\n---\n{% extends \"parent.yaml\" %}";
     let (_temp_dir, _parent_recipe_file, child_recipe_file) =
         setup_yaml_recipe_files(parent_content, child_content);
 
-    let error = build_recipe_from_template(
+    let assets = approve_assets(&child_recipe_file);
+    let error = build_recipe_with_assets(
         child_recipe_file.content,
-        &child_recipe_file.parent_dir,
+        Some(&child_recipe_file.parent_dir),
+        assets,
         vec![("ENABLE_FILE".to_string(), "true".to_string())],
         NO_USER_PROMPT,
     )
@@ -676,15 +689,18 @@ instructions: Absolute instructions"#;
     #[test]
     fn test_build_recipe_with_relative_sub_recipe_path() {
         let temp_dir = tempfile::tempdir().unwrap();
-        let temp_path = temp_dir.path();
+        let temp_path = temp_dir.path().canonicalize().unwrap();
         let sub_recipe_content = r#"
 version: 1.0.0
 title: Child Recipe
 description: A child recipe
 instructions: Child instructions
             "#;
-        create_recipe_file(temp_path, "sub-recipes", "child.yaml", sub_recipe_content);
-        let main_recipe_content = r#"{
+        create_recipe_file(&temp_path, "sub-recipes", "child.yaml", sub_recipe_content);
+        let main_recipe_content = r#"---
+template_assets: [sub-recipes/child.yaml]
+---
+{
                 "version": "1.0.0",
                 "title": "Main Recipe",
                 "description": "Main recipe with sub-recipe",
@@ -696,8 +712,8 @@ instructions: Child instructions
                     }
                 ]
             }"#;
-        let main_recipe_path =
-            create_recipe_file(temp_path, "main", "main.json", main_recipe_content);
+        let main_recipe_path = temp_path.join("main.yaml");
+        std::fs::write(&main_recipe_path, main_recipe_content).unwrap();
 
         let recipe_file = RecipeFile {
             content: main_recipe_content.to_string(),
@@ -705,9 +721,11 @@ instructions: Child instructions
             file_path: main_recipe_path,
         };
 
-        let recipe = build_recipe_from_template(
+        let assets = approve_assets(&recipe_file);
+        let recipe = build_recipe_with_assets(
             recipe_file.content,
-            &recipe_file.parent_dir,
+            Some(&recipe_file.parent_dir),
+            assets,
             Vec::new(),
             NO_USER_PROMPT,
         )
@@ -720,14 +738,20 @@ instructions: Child instructions
         assert_eq!(sub_recipes.len(), 1);
         assert_eq!(sub_recipes[0].name, "child");
 
-        let expected_absolute_path = temp_path
-            .join("sub-recipes/child.yaml")
-            .canonicalize()
-            .unwrap();
+        assert_eq!(sub_recipes[0].path, "sub-recipes/child.yaml");
+        let binding = sub_recipes[0].recipe_asset_binding.as_ref().unwrap();
+        let config = Config::new_with_file_secrets(
+            temp_path.join("config.yaml"),
+            temp_path.join("secrets.yaml"),
+        )
+        .unwrap();
+        let restored = binding.assets(&config).unwrap();
         assert_eq!(
-            sub_recipes[0].path,
-            expected_absolute_path.to_str().unwrap()
+            restored.sub_recipe(&sub_recipes[0].path).unwrap().content,
+            sub_recipe_content
         );
+        std::fs::write(temp_path.join("sub-recipes/child.yaml"), "Changed child").unwrap();
+        assert!(binding.assets(&config).is_err());
     }
 }
 

@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Sử dụng nhà cung cấp mặc định"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Cho phép truy cập"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Cho phép truy cập các tệp đi kèm công thức?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Hủy"
   },

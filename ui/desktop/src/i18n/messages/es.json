@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Usar el proveedor por defecto"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Permitir acceso"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "¿Permitir el acceso a los archivos complementarios de la receta?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Cancelar"
   },

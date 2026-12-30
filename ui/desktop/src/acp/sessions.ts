@@ -233,6 +233,7 @@ export interface AcpRecipeOptions {
   recipeId?: string;
   recipeDeeplink?: string;
   recipeParameterScopeId?: string;
+  recipeAssetApproval?: string;
   scheduledJobId?: string;
 }
 
@@ -258,6 +259,9 @@ export async function acpNewSession(
   }
   if (recipe?.recipeParameterScopeId) {
     meta.recipeParameterScopeId = recipe.recipeParameterScopeId;
+  }
+  if (recipe?.recipeAssetApproval) {
+    meta.recipeAssetApproval = recipe.recipeAssetApproval;
   }
   if (recipe?.scheduledJobId) {
     meta.scheduledJobId = recipe.scheduledJobId;

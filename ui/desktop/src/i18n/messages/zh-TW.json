@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "使用預設提供者"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "允許存取"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "允許存取配方的附帶檔案嗎？"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "取消"
   },

@@ -18,7 +18,7 @@ Subrecipes are an experimental feature in active development. Behavior and confi
 The "main recipe" registers its subrecipes in the `sub_recipes` field, which contains the following fields:
 
 - `name`: Unique identifier for the subrecipe, used to generate the tool name
-- `path`: File path to the subrecipe file (relative or absolute)
+- `path`: Path to the subrecipe file relative to the recipe that references it. List each subrecipe in the main recipe's [companion file header](/docs/guides/recipes/recipe-reference#companion-files).
 - `values`: (Optional) Pre-configured parameter values that are always passed to the subrecipe
 
 When the main recipe is run, goose generates a tool for each subrecipe that:
@@ -59,6 +59,11 @@ goose run --recipe code-review-pipeline.yaml --params repository_path=/path/to/r
 **Main Recipe:**
 
 ```yaml
+---
+template_assets:
+  - subrecipes/security-analysis.yaml
+  - subrecipes/quality-analysis.yaml
+---
 # code-review-pipeline.yaml
 version: "1.0.0"
 title: "Code Review Pipeline"
@@ -175,6 +180,11 @@ goose run --recipe smart-analyzer.yaml --params repository_path=/path/to/project
 **Main Recipe:**
 
 ```yaml
+---
+template_assets:
+  - subrecipes/web-security.yaml
+  - subrecipes/api-docs.yaml
+---
 # smart-analyzer.yaml
 version: "1.0.0"
 title: "Smart Project Analyzer"
@@ -308,6 +318,11 @@ goose run --recipe travel-planner.yaml
 **Main Recipe:**
 
 ```yaml
+---
+template_assets:
+  - subrecipes/weather-data.yaml
+  - subrecipes/activity-suggestions.yaml
+---
 # travel-planner.yaml
 version: "1.0.0"
 title: "Travel Activity Planner"

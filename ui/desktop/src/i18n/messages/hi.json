@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "डिफ़ॉल्ट प्रदाता का उपयोग करें"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "पहुँच की अनुमति दें"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "क्या रेसिपी की सहायक फ़ाइलों तक पहुँच की अनुमति दें?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "रद्द करें"
   },

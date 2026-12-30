@@ -35,6 +35,7 @@ pub fn extract_recipe_info_from_cli(
                         values: None,
                         sequential_when_repeated: true,
                         description: None,
+                        recipe_asset_binding: None,
                     };
                     all_sub_recipes.push(additional_sub_recipe);
                 }
@@ -108,18 +109,7 @@ mod tests {
         assert_eq!(settings.goose_model, Some("test_model".to_string()));
         assert_eq!(settings.temperature, Some(0.7));
 
-        assert!(sub_recipes.is_some());
-        let sub_recipes = sub_recipes.unwrap();
-        assert!(sub_recipes.len() == 1);
-        let full_sub_recipe_path = recipe_path
-            .parent()
-            .unwrap()
-            .join("existing_sub_recipe.yaml")
-            .to_string_lossy()
-            .to_string();
-        assert_eq!(sub_recipes[0].path, full_sub_recipe_path);
-        assert_eq!(sub_recipes[0].name, "existing_sub_recipe".to_string());
-        assert!(sub_recipes[0].values.is_none());
+        assert!(sub_recipes.is_none());
         assert!(response.is_some());
         let response = response.unwrap();
         assert_eq!(
@@ -178,36 +168,27 @@ mod tests {
 
         assert!(sub_recipes.is_some());
         let sub_recipes = sub_recipes.unwrap();
-        assert!(sub_recipes.len() == 3);
-        let full_sub_recipe_path = recipe_path
-            .parent()
-            .unwrap()
-            .join("existing_sub_recipe.yaml")
-            .to_string_lossy()
-            .to_string();
-        assert_eq!(sub_recipes[0].path, full_sub_recipe_path);
-        assert_eq!(sub_recipes[0].name, "existing_sub_recipe".to_string());
-        assert!(sub_recipes[0].values.is_none());
+        assert_eq!(sub_recipes.len(), 2);
         assert_eq!(
-            sub_recipes[1].path,
+            sub_recipes[0].path,
             sub_recipe1_path
                 .canonicalize()
                 .unwrap()
                 .to_string_lossy()
                 .to_string()
         );
-        assert_eq!(sub_recipes[1].name, "sub_recipe1".to_string());
-        assert!(sub_recipes[1].values.is_none());
+        assert_eq!(sub_recipes[0].name, "sub_recipe1".to_string());
+        assert!(sub_recipes[0].values.is_none());
         assert_eq!(
-            sub_recipes[2].path,
+            sub_recipes[1].path,
             sub_recipe2_path
                 .canonicalize()
                 .unwrap()
                 .to_string_lossy()
                 .to_string()
         );
-        assert_eq!(sub_recipes[2].name, "sub_recipe2".to_string());
-        assert!(sub_recipes[2].values.is_none());
+        assert_eq!(sub_recipes[1].name, "sub_recipe2".to_string());
+        assert!(sub_recipes[1].values.is_none());
         assert!(response.is_some());
         let response = response.unwrap();
         assert_eq!(
@@ -236,9 +217,6 @@ settings:
   goose_provider: test_provider
   goose_model: test_model
   temperature: 0.7
-sub_recipes:
-- path: existing_sub_recipe.yaml
-  name: existing_sub_recipe
 response:
   json_schema:
     type: object
@@ -246,18 +224,10 @@ response:
       result:
         type: string
 "#;
-        let sub_recipe_content = r#"
-title: existing_sub_recipe
-description: An existing sub recipe
-instructions: sub recipe instructions
-prompt: sub recipe prompt
-"#;
         let temp_dir = tempfile::tempdir().unwrap();
         let recipe_path: std::path::PathBuf = temp_dir.path().join("test_recipe.yaml");
-        let sub_recipe_path: std::path::PathBuf = temp_dir.path().join("existing_sub_recipe.yaml");
 
         std::fs::write(&recipe_path, test_recipe_content).unwrap();
-        std::fs::write(&sub_recipe_path, sub_recipe_content).unwrap();
         let canonical_recipe_path = recipe_path.canonicalize().unwrap();
         (temp_dir, canonical_recipe_path)
     }

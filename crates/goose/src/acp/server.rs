@@ -339,6 +339,7 @@ pub struct AcpConnection {
     additional_source_roots: Vec<SourceRoot>,
     session_cwd: Option<PathBuf>,
     recipe_path_cache: Arc<Mutex<HashMap<String, PathBuf>>>,
+    pending_recipe_assets: Mutex<HashMap<String, recipe::PendingRecipeAssetApproval>>,
 }
 
 impl Drop for AcpConnection {
@@ -1044,6 +1045,7 @@ impl AcpConnection {
             additional_source_roots: options.additional_source_roots,
             session_cwd: options.session_cwd,
             recipe_path_cache: Arc::new(Mutex::new(HashMap::new())),
+            pending_recipe_assets: Mutex::default(),
         })
     }
 

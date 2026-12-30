@@ -1,9 +1,7 @@
-use std::{
-    collections::{HashMap, HashSet},
-    path::{Component, Path},
-};
+use std::collections::{HashMap, HashSet};
 
-use crate::recipe::{Recipe, BUILT_IN_RECIPE_DIR_PARAM};
+use crate::recipe::assets::{split_asset_header, RecipeAssets};
+use crate::recipe::Recipe;
 use anyhow::Result;
 use minijinja::{Environment, UndefinedBehavior};
 use regex::Regex;
@@ -37,7 +35,6 @@ impl ParsedRecipeTemplate {
     ) -> Result<(String, HashSet<String>)> {
         self.environment
             .set_undefined_behavior(UndefinedBehavior::Strict);
-        self.environment.set_loader(|_| Ok(None));
         let template = self.environment.get_template(CURRENT_TEMPLATE_NAME)?;
         let rendered = template
             .render(params)
@@ -134,7 +131,7 @@ pub fn render_recipe_content_with_params(
 
     let env = add_template_in_env(
         &content_with_safe_variables,
-        params.get(BUILT_IN_RECIPE_DIR_PARAM).cloned(),
+        RecipeAssets::default(),
         UndefinedBehavior::Strict,
     )?;
     let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
@@ -146,77 +143,31 @@ pub fn render_recipe_content_with_params(
 
 fn add_template_in_env(
     content: &str,
-    recipe_dir: Option<String>,
+    assets: RecipeAssets,
     undefined_behavior: UndefinedBehavior,
 ) -> Result<Environment<'static>> {
     let mut env = minijinja::Environment::new();
     env.set_undefined_behavior(undefined_behavior);
 
-    if let Some(recipe_dir) = recipe_dir {
-        env.set_loader(move |name| {
-            load_template_from_recipe_dir(Path::new(recipe_dir.as_str()), name)
-        });
-    }
+    env.set_loader(move |name| {
+        assets
+            .get(name)
+            .map(|content| Some(content.to_string()))
+            .map_err(|error| {
+                minijinja::Error::new(minijinja::ErrorKind::InvalidOperation, error.to_string())
+            })
+    });
 
     env.add_template_owned(CURRENT_TEMPLATE_NAME, content.to_string())?;
     Ok(env)
 }
 
-fn load_template_from_recipe_dir(
-    recipe_dir: &Path,
-    name: &str,
-) -> Result<Option<String>, minijinja::Error> {
-    if Path::new(name).components().any(|component| {
-        matches!(
-            component,
-            Component::ParentDir | Component::RootDir | Component::Prefix(_)
-        )
-    }) {
-        return Err(minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            "template path must stay within the recipe directory",
-        ));
-    }
-
-    let recipe_dir = match std::fs::canonicalize(recipe_dir) {
-        Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(template_loader_error(error)),
-    };
-    let path = match std::fs::canonicalize(recipe_dir.join(name)) {
-        Ok(path) => path,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(template_loader_error(error)),
-    };
-
-    if !path.starts_with(&recipe_dir) {
-        return Err(minijinja::Error::new(
-            minijinja::ErrorKind::InvalidOperation,
-            "template path must stay within the recipe directory",
-        ));
-    }
-
-    match std::fs::read_to_string(path) {
-        Ok(content) => Ok(Some(content)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(template_loader_error(error)),
-    }
-}
-
-fn template_loader_error(error: std::io::Error) -> minijinja::Error {
-    minijinja::Error::new(
-        minijinja::ErrorKind::InvalidOperation,
-        "could not read template",
-    )
-    .with_source(error)
-}
-
 fn get_env_with_template_variables(
     content: &str,
-    recipe_dir: Option<String>,
+    assets: RecipeAssets,
     undefined_behavior: UndefinedBehavior,
 ) -> Result<(Environment<'static>, HashSet<String>)> {
-    let env = add_template_in_env(content, recipe_dir, undefined_behavior)?;
+    let env = add_template_in_env(content, assets, undefined_behavior)?;
     let template_variables = {
         let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
         let captured = template.render_captured(())?;
@@ -245,14 +196,12 @@ pub fn parse_recipe_content(
 
 fn prepare_recipe_template_with_environment(
     content: &str,
-    recipe_dir: Option<String>,
+    assets: RecipeAssets,
 ) -> Result<(String, HashSet<String>, Environment<'static>)> {
+    let (_, content) = split_asset_header(content)?;
     let preprocessed_content = preprocess_template_variables(content)?;
-    let (env, template_variables) = get_env_with_template_variables(
-        &preprocessed_content,
-        recipe_dir,
-        UndefinedBehavior::Lenient,
-    )?;
+    let (env, template_variables) =
+        get_env_with_template_variables(&preprocessed_content, assets, UndefinedBehavior::Lenient)?;
     let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
     let recipe_content = if uses_template_inheritance(&preprocessed_content) {
         template
@@ -264,21 +213,28 @@ fn prepare_recipe_template_with_environment(
     Ok((recipe_content, template_variables, env))
 }
 
-pub(crate) fn prepare_recipe_template(
+pub(crate) fn prepare_authorized_recipe_template(
     content: &str,
-    recipe_dir: Option<String>,
+    assets: RecipeAssets,
 ) -> Result<(String, HashSet<String>)> {
     let (recipe_content, template_variables, _) =
-        prepare_recipe_template_with_environment(content, recipe_dir)?;
+        prepare_recipe_template_with_environment(content, assets)?;
     Ok((recipe_content, template_variables))
 }
 
 pub(crate) fn parse_recipe_template(
     content: &str,
-    recipe_dir: Option<String>,
+    _recipe_dir: Option<String>,
+) -> Result<ParsedRecipeTemplate> {
+    parse_authorized_recipe_template(content, RecipeAssets::default())
+}
+
+pub(crate) fn parse_authorized_recipe_template(
+    content: &str,
+    assets: RecipeAssets,
 ) -> Result<ParsedRecipeTemplate> {
     let (recipe_content, template_variables, environment) =
-        prepare_recipe_template_with_environment(content, recipe_dir)?;
+        prepare_recipe_template_with_environment(content, assets)?;
     let recipe = Recipe::from_content(&recipe_content)?;
     Ok(ParsedRecipeTemplate {
         recipe,
@@ -407,16 +363,15 @@ instructions: "Return:
         }
 
         #[test]
-        fn renders_nested_templates_within_recipe_directory() {
+        fn recipe_dir_parameter_does_not_authorize_an_existing_template() {
             let temp_dir = tempfile::tempdir().unwrap();
             let recipe_dir = temp_dir.path().join("recipe");
             let nested_dir = recipe_dir.join("nested");
             fs::create_dir_all(&nested_dir).unwrap();
             fs::write(nested_dir.join("partial.txt"), "nested content").unwrap();
 
-            let rendered = render(r#"{% include "nested/partial.txt" %}"#, &recipe_dir).unwrap();
-
-            assert_eq!(rendered, "nested content");
+            let error = render(r#"{% include "nested/partial.txt" %}"#, &recipe_dir).unwrap_err();
+            assert!(error.to_string().contains("template_assets"));
         }
     }
 

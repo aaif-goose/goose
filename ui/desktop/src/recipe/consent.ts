@@ -1,11 +1,12 @@
 import { v7 as uuidv7 } from 'uuid';
 import type { Recipe } from '.';
+import type { RecipeAssetRequest } from '../acp/errors';
 
-export interface RecipeConsentRequest {
-  id: string;
-  recipe: Recipe;
-  hasSecurityWarnings: boolean;
-}
+type RecipeConsentInput =
+  | { recipe: Recipe; hasSecurityWarnings: boolean; assets?: never }
+  | { assets: RecipeAssetRequest; recipe?: never; hasSecurityWarnings?: never };
+
+export type RecipeConsentRequest = RecipeConsentInput & { id: string };
 
 interface PendingConsent {
   request: RecipeConsentRequest;
@@ -34,9 +35,7 @@ export function getRecipeConsentRequestsSnapshot(): RecipeConsentRequest[] {
   return snapshot;
 }
 
-export function requestRecipeConsent(
-  input: Omit<RecipeConsentRequest, 'id'>
-): Promise<boolean> {
+export function requestRecipeConsent(input: RecipeConsentInput): Promise<boolean> {
   const request: RecipeConsentRequest = { id: `recipe_consent_${uuidv7()}`, ...input };
   return new Promise<boolean>((resolve) => {
     pendingRequests.set(request.id, { request, resolve });
