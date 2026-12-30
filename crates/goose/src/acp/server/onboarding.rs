@@ -521,6 +521,7 @@ fn apply_claude_desktop_candidate(
         let key = serde_yaml::Value::String(name_to_key(&name));
         let entry = crate::config::extensions::ExtensionEntry {
             enabled: enable_imported_extensions,
+            trusted_oauth_issuer: None,
             config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
                 name,
                 description: "Imported from Claude Desktop".to_string(),

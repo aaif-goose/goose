@@ -1,4 +1,5 @@
 mod persist;
+mod trusted_issuer;
 
 pub use persist::GooseCredentialStore;
 
@@ -9,8 +10,9 @@ use axum::Router;
 use minijinja::{context, Environment};
 use oauth2::{Scope, TokenResponse};
 use rmcp::transport::auth::{
-    AuthError, AuthorizationRequest, CredentialStore, OAuthClientConfig, OAuthState,
-    OAuthTokenResponse, StoredCredentials, WWWAuthenticateParams,
+    AuthError, AuthorizationRequest, AuthorizationSession, CredentialStore,
+    InMemoryCredentialStore, OAuthClientConfig, OAuthState, OAuthTokenResponse, StoredCredentials,
+    WWWAuthenticateParams,
 };
 use rmcp::transport::AuthorizationManager;
 use serde::Deserialize;
@@ -217,8 +219,15 @@ pub(crate) fn stored_access_token(
     resource_url: &str,
     static_client: Option<&StaticOAuthClientConfig>,
 ) -> Option<String> {
-    let (stored, requested_scopes) =
-        GooseCredentialStore::for_resource(name.into(), resource_url).bound_credentials()?;
+    let trusted_issuer = crate::config::extensions::trusted_oauth_issuer(
+        crate::config::Config::global(),
+        name,
+        resource_url,
+    )
+    .ok()?;
+    let (stored, requested_scopes) = GooseCredentialStore::for_resource(name.into(), resource_url)
+        .with_trusted_issuer(trusted_issuer)
+        .bound_credentials()?;
     let env_client = env_static_oauth_client();
     let static_client = static_client.or(env_client.as_ref());
     if configured_client_changed(static_client, &stored.client_id)
@@ -330,8 +339,25 @@ pub async fn oauth_flow_with_challenge(
 ) -> Result<AuthorizationManager, anyhow::Error> {
     let env_client = env_static_oauth_client();
     let static_client = static_client.or(env_client.as_ref());
-    let credential_store = GooseCredentialStore::for_resource(name.clone(), mcp_server_url);
-    let mut auth_manager = AuthorizationManager::new(mcp_server_url).await?;
+    let trusted_issuer = crate::config::extensions::trusted_oauth_issuer(
+        crate::config::Config::global(),
+        name,
+        mcp_server_url,
+    )?;
+    let (mut auth_manager, issuer_scopes) = if let Some(issuer) = &trusted_issuer {
+        anyhow::ensure!(
+            static_client.is_some(),
+            "trusted_oauth_issuer requires a pre-registered OAuth client"
+        );
+        let trusted =
+            trusted_issuer::TrustedIssuer::discover(mcp_server_url, issuer, challenge.as_deref())
+                .await?;
+        (trusted.manager, trusted.scopes)
+    } else {
+        (AuthorizationManager::new(mcp_server_url).await?, Vec::new())
+    };
+    let credential_store = GooseCredentialStore::for_resource(name.clone(), mcp_server_url)
+        .with_trusted_issuer(trusted_issuer.clone());
     auth_manager.set_credential_store(credential_store.clone());
 
     let stored_credentials = credential_store.load().await?;
@@ -345,7 +371,12 @@ pub async fn oauth_flow_with_challenge(
     // previously successful authorization), a refresh cannot satisfy the new
     // scope requirement: skip straight to a full re-authorization that
     // requests the union of scopes.
-    if auth_manager.initialize_from_store().await? && challenge.is_none() {
+    if auth_manager
+        .initialize_from_store()
+        .await
+        .map_err(discovery_error)?
+        && challenge.is_none()
+    {
         let stored_credentials = stored_credentials
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("OAuth credentials disappeared during startup"))?;
@@ -388,7 +419,7 @@ pub async fn oauth_flow_with_challenge(
                     credential_store
                         .save_with_requested_scopes(refreshed_credentials, requested_scopes)?;
 
-                    if restored_omitted_scopes {
+                    if restored_omitted_scopes && trusted_issuer.is_none() {
                         let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
                         oauth_state
                             .set_credentials(&refreshed_client_id, token_response)
@@ -455,25 +486,39 @@ pub async fn oauth_flow_with_challenge(
         .unwrap_or(0);
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
     let used_addr = listener.local_addr()?;
+    let redirect_uri = format!("http://127.0.0.1:{}/oauth_callback", used_addr.port());
+    let mut request = build_authorization_request(
+        redirect_uri.clone(),
+        static_client,
+        challenge,
+        mcp_server_url,
+        &previously_granted_scopes,
+    );
+    let mut oauth_state = if trusted_issuer.is_some() {
+        if request.scopes.is_empty() {
+            request.scopes = issuer_scopes;
+        }
+        auth_manager.set_credential_store(InMemoryCredentialStore::new());
+        OAuthState::Session(
+            AuthorizationSession::new(auth_manager, request)
+                .await
+                .map_err(|(_, error)| error)?,
+        )
+    } else {
+        let mut state = OAuthState::new(mcp_server_url, None).await?;
+        state
+            .start_authorization(request)
+            .await
+            .map_err(discovery_error)?;
+        state
+    };
+    let authorization_url = oauth_state.get_authorization_url().await?;
     let server_handle = tokio::spawn(async move {
         if let Err(e) = axum::serve(listener, app).await {
             eprintln!("Callback server error: {}", e);
         }
     });
 
-    let mut oauth_state = OAuthState::new(mcp_server_url, None).await?;
-    let redirect_uri = format!("http://127.0.0.1:{}/oauth_callback", used_addr.port());
-    oauth_state
-        .start_authorization(build_authorization_request(
-            redirect_uri.clone(),
-            static_client,
-            challenge,
-            mcp_server_url,
-            &previously_granted_scopes,
-        ))
-        .await?;
-
-    let authorization_url = oauth_state.get_authorization_url().await?;
     let callback_url = async {
         if let Some(callback_url) =
             complete_automatic_authorization(authorization_url.as_str(), &redirect_uri).await?
@@ -520,13 +565,39 @@ pub async fn oauth_flow_with_challenge(
                     .map(|duration| duration.as_secs())
                     .unwrap_or(0),
             ),
-        ),
+        )
+        .with_issuer(trusted_issuer),
         static_client.map(|client| client.scopes.clone()),
     )?;
 
     auth_manager.set_credential_store(credential_store);
 
     Ok(auth_manager)
+}
+
+fn discovery_error(error: AuthError) -> anyhow::Error {
+    if let AuthError::AuthorizationServersUnavailable {
+        authorization_servers,
+        ..
+    } = &error
+    {
+        if let Some(issuer) = authorization_servers.iter().find(|issuer| {
+            url::Url::parse(issuer)
+                .ok()
+                .and_then(|url| {
+                    url.host().map(|host| match host {
+                        url::Host::Ipv4(ip) => ip.is_private(),
+                        url::Host::Ipv6(ip) => ip.is_unique_local(),
+                        url::Host::Domain(_) => false,
+                    })
+                })
+                .unwrap_or(false)
+        }) {
+            let message = format!("OAuth discovery stopped at private authorization server {issuer}. If you trust it, set trusted_oauth_issuer to its exact issuer URL on this extension");
+            return anyhow::Error::new(error).context(message);
+        }
+    }
+    error.into()
 }
 
 #[cfg(test)]

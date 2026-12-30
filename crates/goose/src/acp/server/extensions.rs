@@ -184,10 +184,7 @@ impl AcpConnection {
             .collect();
         crate::config::extensions::set_extension_preserving_transport_settings(
             Config::global(),
-            ExtensionEntry {
-                enabled: req.enabled,
-                config: conversion.config,
-            },
+            ExtensionEntry::new(conversion.config, req.enabled),
             req.config_key.as_deref(),
             &updated_env_keys,
         );

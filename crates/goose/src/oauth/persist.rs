@@ -11,6 +11,8 @@ struct PersistedCredentials {
     requested_scopes: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     resource_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trusted_issuer: Option<String>,
 }
 
 /// Goose-specific credential store that uses the Config system
@@ -22,6 +24,7 @@ struct PersistedCredentials {
 pub struct GooseCredentialStore {
     name: String,
     resource_url: Option<String>,
+    trusted_issuer: Option<String>,
 }
 
 impl GooseCredentialStore {
@@ -29,6 +32,7 @@ impl GooseCredentialStore {
         Self {
             name,
             resource_url: None,
+            trusted_issuer: None,
         }
     }
 
@@ -36,13 +40,19 @@ impl GooseCredentialStore {
         Self {
             name,
             resource_url: Some(url.to_owned()),
+            trusted_issuer: None,
         }
+    }
+
+    pub(super) fn with_trusted_issuer(mut self, issuer: Option<String>) -> Self {
+        self.trusted_issuer = issuer;
+        self
     }
 
     #[cfg(feature = "mcp-connection-test")]
     pub(super) fn bound_credentials(&self) -> Option<(StoredCredentials, Option<Vec<String>>)> {
         let resource = self.resource_url.as_ref()?;
-        let stored = self.load_persisted().ok()??;
+        let stored = self.load_for_policy().ok()??;
         (stored.resource_url.as_ref() == Some(resource))
             .then_some((stored.credentials, stored.requested_scopes))
     }
@@ -61,6 +71,17 @@ impl GooseCredentialStore {
         }
     }
 
+    fn load_for_policy(&self) -> Result<Option<PersistedCredentials>, AuthError> {
+        Ok(self.load_persisted()?.filter(|stored| {
+            self.resource_url.is_none()
+                || (stored.trusted_issuer == self.trusted_issuer
+                    && self.trusted_issuer.as_ref().is_none_or(|issuer| {
+                        stored.resource_url == self.resource_url
+                            && stored.credentials.issuer.as_ref() == Some(issuer)
+                    }))
+        }))
+    }
+
     fn save_persisted(&self, credentials: PersistedCredentials) -> Result<(), AuthError> {
         let config = Config::global();
         let key = self.secret_key();
@@ -72,7 +93,7 @@ impl GooseCredentialStore {
 
     pub fn load_requested_scopes(&self) -> Result<Option<Vec<String>>, AuthError> {
         Ok(self
-            .load_persisted()?
+            .load_for_policy()?
             .and_then(|credentials| credentials.requested_scopes))
     }
 
@@ -84,13 +105,14 @@ impl GooseCredentialStore {
         // A refresh can retain a binding established during authorization. It
         // cannot establish one for a legacy grant or a different destination.
         let resource_url = self
-            .load_persisted()?
+            .load_for_policy()?
             .and_then(|stored| stored.resource_url)
             .filter(|url| Some(url) == self.resource_url.as_ref());
         self.save_persisted(PersistedCredentials {
             credentials,
             requested_scopes,
             resource_url,
+            trusted_issuer: self.trusted_issuer.clone(),
         })
     }
 
@@ -103,6 +125,7 @@ impl GooseCredentialStore {
             credentials,
             requested_scopes,
             resource_url: self.resource_url.clone(),
+            trusted_issuer: self.trusted_issuer.clone(),
         })
     }
 }
@@ -111,7 +134,7 @@ impl GooseCredentialStore {
 impl CredentialStore for GooseCredentialStore {
     async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
         Ok(self
-            .load_persisted()?
+            .load_for_policy()?
             .map(|credentials| credentials.credentials))
     }
 
@@ -160,6 +183,7 @@ mod tests {
             credentials: credentials(),
             requested_scopes: Some(vec!["scope.read".to_string(), "scope.write".to_string()]),
             resource_url: Some("https://example.com/mcp".into()),
+            trusted_issuer: None,
         };
         let value = serde_json::to_value(persisted).unwrap();
         let credentials: StoredCredentials = serde_json::from_value(value).unwrap();

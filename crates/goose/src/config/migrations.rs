@@ -116,7 +116,7 @@ fn migrate_platform_extensions(config: &mut Mapping) -> bool {
                 }
             };
 
-            let new_entry = ExtensionEntry { config, enabled };
+            let new_entry = ExtensionEntry::new(config, enabled);
 
             if let Ok(value) = serde_yaml::to_value(&new_entry) {
                 extensions_map.insert(ext_key, value);
@@ -298,6 +298,7 @@ mod tests {
         let mut config = Mapping::new();
         let mut extensions = Mapping::new();
         let todo_entry = ExtensionEntry {
+            trusted_oauth_issuer: None,
             config: ExtensionConfig::Platform {
                 name: "todo".to_string(),
                 description: "old description".to_string(),
@@ -342,6 +343,7 @@ mod tests {
         let mut config = Mapping::new();
         let mut extensions = Mapping::new();
         let todo_entry = ExtensionEntry {
+            trusted_oauth_issuer: None,
             config: ExtensionConfig::Builtin {
                 name: def.name.to_string(),
                 description: "old description".to_string(),

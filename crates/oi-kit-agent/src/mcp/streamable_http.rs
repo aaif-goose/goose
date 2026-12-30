@@ -654,7 +654,9 @@ pub(super) async fn connect(
                 "[OAuth:{}] Browser authorization flow failed: {:#}",
                 name, e
             );
-            Ok(Box::new(client_res?))
+            Err(ExtensionError::SetupError(format!(
+                "OAuth authorization failed: {e:#}"
+            )))
         }
     }
 }
