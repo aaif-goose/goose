@@ -1172,18 +1172,20 @@ impl StateMachineServices {
             });
         }
 
-        let turn = self.turn(session_config, cancel, turn_guard, true);
+        let turn = self.turn(session_config, cancel.clone(), turn_guard, true);
         if self.hook_manager.load_warnings().is_empty() {
             return Ok(turn);
         }
         let services = Arc::clone(self);
         Ok(Box::pin(async_stream::try_stream! {
             let mut turn = turn;
-            let warnings = services.pending_hook_load_warnings(&session_id);
-            if !warnings.is_empty() {
-                for warning in warnings {
+            if !cancel.is_cancelled() {
+                for warning in services.pending_hook_load_warnings(&session_id) {
                     yield AgentEvent::Message(warning);
                 }
+            }
+            // Callers discard what arrives after a cancel, so the warnings stay pending then.
+            if !cancel.is_cancelled() {
                 services.runtime.mark_hook_warnings_shown(&session_id);
             }
             while let Some(event) = turn.next().await {
@@ -3526,6 +3528,43 @@ echo start >> "$PLUGIN_ROOT/hook.log"
         services.detach_connection(1).await;
         let after_disconnect = run_stop_hook_test_turn(&services, &session_id, "fifth").await?;
         assert_eq!(inline_notices(&after_disconnect).len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_prompt_keeps_malformed_hooks_warning_pending() -> Result<()> {
+        let env = SessionStartHookTestEnv::new()?;
+        let hook_manager =
+            crate::hooks::HookManager::from_plugins_for_test(vec![broken_guard_plugin(
+                env.temp_dir.path(),
+            )?]);
+        let provider = Arc::new(CountingTextProvider::new());
+        let (services, session_id) =
+            create_test_agent(env.data_dir(), hook_manager, provider, None).await?;
+
+        for cancel_before_first_event in [true, false] {
+            let cancel = CancellationToken::new();
+            let session_config = SessionConfig {
+                id: session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(10),
+            };
+            let mut stream = services
+                .reply(
+                    Message::user().with_text("cancelled"),
+                    session_config,
+                    Some(cancel.clone()),
+                )
+                .await?;
+            if !cancel_before_first_event {
+                assert!(stream.next().await.is_some());
+            }
+            cancel.cancel();
+            while stream.next().await.is_some() {}
+        }
+
+        let next = run_stop_hook_test_turn(&services, &session_id, "next").await?;
+        assert_eq!(inline_notices(&next).len(), 1);
         Ok(())
     }
 
