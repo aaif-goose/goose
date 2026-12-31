@@ -342,6 +342,7 @@ fn keyring_disabled_value(value: &serde_yaml::Value) -> bool {
 
 const EXTENSIONS_KEY: &str = "extensions";
 const PROVIDERS_KEY: &str = "providers";
+const COMMANDS_KEY: &str = "commands";
 
 pub fn merge_config_values(base: &mut Mapping, overlay: Mapping) {
     let extensions_key = serde_yaml::Value::String(EXTENSIONS_KEY.to_string());
@@ -367,6 +368,19 @@ pub fn merge_config_values(base: &mut Mapping, overlay: Mapping) {
                 (base_prov.as_mapping_mut(), overlay_value.as_mapping())
             {
                 merge_nested_entries(base_map, overlay_map);
+            } else {
+                base.insert(key, overlay_value);
+            }
+        } else if key.as_str() == Some(COMMANDS_KEY) {
+            let base_commands = base
+                .entry(key.clone())
+                .or_insert_with(|| serde_yaml::Value::Mapping(Mapping::new()));
+            if let (Some(base_map), Some(overlay_map)) =
+                (base_commands.as_mapping_mut(), overlay_value.as_mapping())
+            {
+                for (cmd_key, overlay_cmd) in overlay_map {
+                    base_map.insert(cmd_key.clone(), overlay_cmd.clone());
+                }
             } else {
                 base.insert(key, overlay_value);
             }
@@ -630,6 +644,13 @@ impl Config {
         crate::config::migrations::run_read_migrations(&mut merged);
 
         Ok(merged)
+    }
+
+    pub(crate) fn load_yaml_value(
+        &self,
+        key: &str,
+    ) -> Result<Option<serde_yaml::Value>, ConfigError> {
+        Ok(self.load()?.remove(key))
     }
 
     pub fn all_values(&self) -> Result<HashMap<String, Value>, ConfigError> {
@@ -2646,6 +2667,42 @@ mod tests {
         assert_eq!(base.get("key1").unwrap().as_str().unwrap(), "overlay_value");
         assert_eq!(base.get("key2").unwrap().as_str().unwrap(), "keep_me");
         assert_eq!(base.get("key3").unwrap().as_str().unwrap(), "new_value");
+    }
+
+    #[test]
+    fn test_merge_commands_by_name() {
+        let mut base = serde_yaml::from_str("commands: {web: {cmd: acp2web}}").unwrap();
+        let overlay = serde_yaml::from_str("commands: {review: {args: [run]}}").unwrap();
+
+        merge_config_values(&mut base, overlay);
+
+        let expected: Mapping =
+            serde_yaml::from_str("commands: {web: {cmd: acp2web}, review: {args: [run]}}").unwrap();
+        assert_eq!(base, expected);
+    }
+
+    #[test]
+    fn test_merge_commands_replaces_entire_entry() {
+        let mut base = serde_yaml::from_str(
+            "commands: {review: {cmd: external-review, install: install-review, env: {KEY: value}}}",
+        )
+        .unwrap();
+        let overlay = serde_yaml::from_str("commands: {review: {args: [run]}}").unwrap();
+
+        merge_config_values(&mut base, overlay);
+
+        let expected: Mapping = serde_yaml::from_str("commands: {review: {args: [run]}}").unwrap();
+        assert_eq!(base, expected);
+    }
+
+    #[test]
+    fn test_merge_commands_null_clears_lower_layer() {
+        let mut base = serde_yaml::from_str("commands: {web: {cmd: acp2web}}").unwrap();
+        let overlay = serde_yaml::from_str("commands: null").unwrap();
+
+        merge_config_values(&mut base, overlay);
+
+        assert_eq!(base.get("commands"), Some(&serde_yaml::Value::Null));
     }
 
     #[test]
