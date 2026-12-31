@@ -426,6 +426,7 @@ pub(crate) struct HookDenial {
 #[derive(Debug, Default, Clone)]
 pub struct HookManager {
     rules: Arc<HashMap<HookEvent, Vec<LoadedRule>>>,
+    load_warnings: Arc<Vec<String>>,
 }
 
 impl HookManager {
@@ -442,6 +443,7 @@ impl HookManager {
 
     fn from_plugins(plugins: Vec<DiscoveredPlugin>) -> Self {
         let mut rules: HashMap<HookEvent, Vec<LoadedRule>> = HashMap::new();
+        let mut load_warnings = Vec::new();
         let mut total = 0usize;
 
         for plugin in plugins {
@@ -456,12 +458,20 @@ impl HookManager {
                         rules.entry(event).or_default().extend(plugin_rules);
                     }
                 }
-                Err(err) => warn!(
-                    plugin = %plugin.name,
-                    path = %hooks_path.display(),
-                    error = %err,
-                    "Failed to load plugin hooks; skipping",
-                ),
+                Err(err) => {
+                    warn!(
+                        plugin = %plugin.name,
+                        path = %hooks_path.display(),
+                        error = %err,
+                        "Failed to load plugin hooks; skipping",
+                    );
+                    load_warnings.push(format!(
+                        "Warning: none of the hooks of plugin `{}` are active, because {} failed \
+                         to load. See the goose log for the reason.",
+                        plugin.name,
+                        hooks_path.display(),
+                    ));
+                }
             }
         }
 
@@ -475,7 +485,13 @@ impl HookManager {
 
         Self {
             rules: Arc::new(rules),
+            load_warnings: Arc::new(load_warnings),
         }
+    }
+
+    /// One user-facing warning per plugin whose `hooks/hooks.json` failed to load.
+    pub(crate) fn load_warnings(&self) -> &[String] {
+        &self.load_warnings
     }
 
     /// Returns true if any rule is registered for `event`.
@@ -2060,6 +2076,7 @@ mod tests {
             scope: PluginScope::User,
         }]);
         assert!(!mgr.has_hooks(HookEvent::PostToolUse));
+        assert!(mgr.load_warnings().is_empty());
     }
 
     #[tokio::test]

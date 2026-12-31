@@ -1,7 +1,7 @@
 use anyhow::Result;
 
 use crate::agents::StateMachineServices;
-use crate::conversation::message::Message;
+use crate::conversation::message::{Message, SystemNotificationType};
 use crate::hooks::{HookContext, HookEvent};
 use crate::session::Session;
 
@@ -60,6 +60,22 @@ impl StateMachineServices {
             .add_message(session_id, &session_start_message(&banners))
             .await?;
         Ok(banners)
+    }
+
+    /// Warnings about plugin hooks that failed to load, until this live session has seen them.
+    /// They are only shown, never saved, so they do not reach the model.
+    pub(super) fn pending_hook_load_warnings(&self, session_id: &str) -> Vec<Message> {
+        let warnings = self.hook_manager.load_warnings();
+        if warnings.is_empty() || self.runtime.hook_warnings_shown(session_id) {
+            return Vec::new();
+        }
+        warnings
+            .iter()
+            .map(|warning| {
+                Message::assistant()
+                    .with_system_notification(SystemNotificationType::InlineMessage, warning)
+            })
+            .collect()
     }
 
     pub(crate) async fn emit_hooks_for_saved_prompt(&self, session_id: &str) -> Result<()> {
