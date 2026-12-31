@@ -51,6 +51,15 @@ export interface InterruptionMatch {
 }
 
 /**
+ * Whether `variation` stands on its own in `text`. Matching it anywhere would
+ * read "backend" as "end" and "unstoppable" as "stop", interrupting the agent
+ * over an ordinary instruction.
+ */
+function matchesWholeWord(text: string, variation: string): boolean {
+  return new RegExp(`\\b${variation}\\b`).test(text);
+}
+
+/**
  * Analyzes input text for interruption keywords
  */
 export function detectInterruption(input: string): InterruptionMatch | null {
@@ -95,7 +104,7 @@ export function detectInterruption(input: string): InterruptionMatch | null {
   if (normalizedInput.length <= 20) {
     for (const keyword of INTERRUPTION_KEYWORDS) {
       for (const variation of keyword.variations) {
-        if (normalizedInput.includes(variation)) {
+        if (matchesWholeWord(normalizedInput, variation)) {
           return {
             keyword,
             matchedText: variation,

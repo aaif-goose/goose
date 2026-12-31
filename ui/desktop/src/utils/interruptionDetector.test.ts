@@ -84,13 +84,15 @@ describe('interruptionDetector', () => {
         expect(mediumPriority?.shouldInterrupt).toBe(false);
       });
 
-      it('detects contained keywords in short inputs', () => {
-        // The implementation actually DOES match keywords contained in short inputs
-        // This is by design - it uses .includes() for short messages
-        const result = detectInterruption('unstoppable');
-        expect(result).not.toBeNull();
-        expect(result?.matchedText).toBe('stop');
-        expect(result?.confidence).toBe(0.7);
+      it('matches a keyword only as a whole word', () => {
+        // "unstoppable" is not "stop", and "backend" read as "end" would stop
+        // the agent over an ordinary instruction.
+        expect(detectInterruption('unstoppable')).toBeNull();
+        expect(detectInterruption('fix the backend')).toBeNull();
+        expect(detectInterruption('send it')).toBeNull();
+
+        // A keyword standing on its own in a short input still matches
+        expect(detectInterruption('ok hold on')?.shouldInterrupt).toBe(true);
 
         // Words that don't contain any keyword variations should return null
         expect(detectInterruption('continuing')).toBeNull();
@@ -110,24 +112,6 @@ describe('interruptionDetector', () => {
     });
 
     describe('edge cases', () => {
-      it('detects contained keywords in short inputs', () => {
-        // The implementation actually DOES match keywords contained in short inputs
-        // This is by design - it uses .includes() for short messages
-        const result = detectInterruption('unstoppable');
-        expect(result).not.toBeNull();
-        expect(result?.matchedText).toBe('stop');
-        expect(result?.confidence).toBe(0.7);
-
-        // Words that don't contain any keyword variations should return null
-        expect(detectInterruption('continuing')).toBeNull();
-        expect(detectInterruption('proceeding')).toBeNull();
-
-        // Long messages should not match even if they contain keywords
-        expect(
-          detectInterruption('this is a very long message with stop in it somewhere')
-        ).toBeNull();
-      });
-
       it('handles multiple keyword matches by returning first match', () => {
         const result = detectInterruption('stop wait');
         expect(result?.matchedText).toBe('stop');
