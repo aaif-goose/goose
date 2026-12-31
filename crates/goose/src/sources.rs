@@ -20,7 +20,7 @@ use tracing::warn;
 pub fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     content: &str,
 ) -> Result<Option<(T, String)>, serde_yaml::Error> {
-    let Some((yaml_content, body)) = split_frontmatter(content) else {
+    let Some((_, yaml_content, body)) = split_frontmatter(content) else {
         return Ok(None);
     };
 
@@ -28,10 +28,10 @@ pub fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     Ok(Some((metadata, body.trim().to_string())))
 }
 
-/// Splits `content` into its frontmatter and body. The frontmatter opens at the first line that is
-/// only `---`, so a comment above it is skipped, and ends at the next one, so `---` inside a value
-/// or in the body is kept.
-fn split_frontmatter(content: &str) -> Option<(String, String)> {
+/// Splits `content` into the text above its frontmatter, the frontmatter and the body. The
+/// frontmatter opens at the first line that is only `---`, so a comment above it is allowed, and
+/// ends at the next one, so `---` inside a value or in the body is kept.
+pub(crate) fn split_frontmatter(content: &str) -> Option<(String, String, String)> {
     let lines: Vec<&str> = content
         .trim_start_matches('\u{feff}')
         .trim_start()
@@ -41,7 +41,11 @@ fn split_frontmatter(content: &str) -> Option<(String, String)> {
     let open = lines.iter().position(is_delimiter)?;
     let rest = &lines[open + 1..];
     let close = rest.iter().position(is_delimiter)?;
-    Some((rest[..close].concat(), rest[close + 1..].concat()))
+    Some((
+        lines[..open].concat(),
+        rest[..close].concat(),
+        rest[close + 1..].concat(),
+    ))
 }
 
 fn require_mutable_type(source_type: SourceType) -> Result<(), Error> {
