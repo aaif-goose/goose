@@ -9,18 +9,6 @@ use super::tool_calls::enrichment::tool_chain_summary;
 use super::*;
 use agent_client_protocol::schema::v1::ToolCall;
 
-fn replay_audience_annotations(audience: &[Role]) -> Annotations {
-    Annotations::new().audience(
-        audience
-            .iter()
-            .map(|role| match role {
-                Role::Assistant => agent_client_protocol::schema::v1::Role::Assistant,
-                Role::User => agent_client_protocol::schema::v1::Role::User,
-            })
-            .collect::<Vec<_>>(),
-    )
-}
-
 fn messages_for_acp_replay(conversation: &Conversation) -> Vec<Message> {
     let mut output_limit = OutputTokenLimitTracker::default();
     conversation
@@ -138,7 +126,7 @@ fn replay_conversation_to_client(
                     if let Some(audience) =
                         text.annotations.as_ref().and_then(|a| a.audience.as_ref())
                     {
-                        tc = tc.annotations(replay_audience_annotations(audience));
+                        tc = tc.annotations(acp_audience_annotations(audience));
                     }
                     send_replay_content_chunk(cx, &session_id, message, ContentBlock::Text(tc))?;
                 }
@@ -149,7 +137,7 @@ fn replay_conversation_to_client(
                         image.annotations.as_ref().and_then(|a| a.audience.as_ref())
                     {
                         image_content =
-                            image_content.annotations(replay_audience_annotations(audience));
+                            image_content.annotations(acp_audience_annotations(audience));
                     }
                     send_replay_content_chunk(
                         cx,

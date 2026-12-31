@@ -745,6 +745,18 @@ fn rmcp_audience_annotations(annotations: Option<&Annotations>) -> Option<RmcpAn
     Some(RmcpAnnotations::default().with_audience(audience))
 }
 
+pub(super) fn acp_audience_annotations(audience: &[Role]) -> Annotations {
+    Annotations::new().audience(
+        audience
+            .iter()
+            .map(|role| match role {
+                Role::Assistant => agent_client_protocol::schema::v1::Role::Assistant,
+                Role::User => agent_client_protocol::schema::v1::Role::User,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
 fn annotated_prompt_text(text: &str, annotations: Option<&Annotations>) -> RmcpTextContent {
     let content = RmcpTextContent::new(sanitize_unicode_tags(text));
     match rmcp_audience_annotations(annotations) {
@@ -1386,10 +1398,12 @@ impl AcpConnection {
 
         match content_item {
             MessageContent::Text(text) => {
-                let chunk = content_chunk_for_message(
-                    message,
-                    ContentBlock::Text(TextContent::new(text.text.clone())),
-                );
+                let mut text_content = TextContent::new(text.text.clone());
+                if let Some(audience) = text.annotations.as_ref().and_then(|a| a.audience.as_ref())
+                {
+                    text_content = text_content.annotations(acp_audience_annotations(audience));
+                }
+                let chunk = content_chunk_for_message(message, ContentBlock::Text(text_content));
                 let update = match role {
                     Role::User => SessionUpdate::UserMessageChunk(chunk),
                     Role::Assistant => SessionUpdate::AgentMessageChunk(chunk),
@@ -1463,19 +1477,7 @@ impl AcpConnection {
                     ImageContent::new(image.data.clone(), image.mime_type.clone());
                 if let Some(audience) = image.annotations.as_ref().and_then(|a| a.audience.as_ref())
                 {
-                    image_content = image_content.annotations(
-                        Annotations::new().audience(
-                            audience
-                                .iter()
-                                .map(|r| match r {
-                                    Role::Assistant => {
-                                        agent_client_protocol::schema::v1::Role::Assistant
-                                    }
-                                    Role::User => agent_client_protocol::schema::v1::Role::User,
-                                })
-                                .collect::<Vec<_>>(),
-                        ),
-                    );
+                    image_content = image_content.annotations(acp_audience_annotations(audience));
                 }
                 let chunk = content_chunk_for_message(message, ContentBlock::Image(image_content));
                 let update = match role {
@@ -4257,5 +4259,187 @@ print(\"hello, world\")
         )
         .await;
         wait_for(observer, sessions[1].id.clone(), serde_json::Value::Null).await;
+    }
+
+    #[tokio::test]
+    async fn handle_message_content_preserves_text_audience_annotations() {
+        use agent_client_protocol::schema::v1::Role as AcpRole;
+
+        let root = tempfile::tempdir().unwrap();
+        let (server, session) = effort_update_server(root.path()).await;
+
+        let (client_read, server_write) = tokio::io::duplex(64 * 1024);
+        let (server_read, client_write) = tokio::io::duplex(64 * 1024);
+        let (notification_tx, mut notification_rx) =
+            mpsc::unbounded_channel::<SessionNotification>();
+        let client = tokio::spawn(async move {
+            Client
+                .builder()
+                .on_receive_notification(
+                    async move |notification: SessionNotification, _cx| {
+                        let _ = notification_tx.send(notification);
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .connect_to(ByteStreams::new(
+                    client_write.compat_write(),
+                    client_read.compat(),
+                ))
+                .await
+        });
+
+        let session_id = session.id.clone();
+        let acp_session_id = SessionId::new(session_id.clone());
+        let server_clone = Arc::clone(&server);
+        let received = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let received_clone = Arc::clone(&received);
+        SacpAgent
+            .builder()
+            .name("text-audience-test")
+            .connect_with(
+                ByteStreams::new(server_write.compat_write(), server_read.compat()),
+                async move |cx: ConnectionTo<Client>| {
+                    let target = SessionTarget {
+                        session_id: session_id.clone(),
+                        cancel_token: None,
+                    };
+                    let tool_requests = HashMap::new();
+
+                    let user_only_notice = Message::assistant().with_content(MessageContent::Text(
+                        RmcpTextContent::new("handoff summary").with_annotations(
+                            RmcpAnnotations::default().with_audience(vec![Role::User]),
+                        ),
+                    ));
+                    server_clone
+                        .handle_message_content(
+                            &user_only_notice.content[0],
+                            &user_only_notice,
+                            &acp_session_id,
+                            &target,
+                            &tool_requests,
+                            &cx,
+                        )
+                        .await
+                        .unwrap();
+
+                    let assistant_only_user = Message::user().with_content(MessageContent::Text(
+                        RmcpTextContent::new("assistant instruction").with_annotations(
+                            RmcpAnnotations::default().with_audience(vec![Role::Assistant]),
+                        ),
+                    ));
+                    server_clone
+                        .handle_message_content(
+                            &assistant_only_user.content[0],
+                            &assistant_only_user,
+                            &acp_session_id,
+                            &target,
+                            &tool_requests,
+                            &cx,
+                        )
+                        .await
+                        .unwrap();
+
+                    let empty_audience = Message::assistant().with_content(MessageContent::Text(
+                        RmcpTextContent::new("hidden text")
+                            .with_annotations(RmcpAnnotations::default().with_audience(Vec::new())),
+                    ));
+                    server_clone
+                        .handle_message_content(
+                            &empty_audience.content[0],
+                            &empty_audience,
+                            &acp_session_id,
+                            &target,
+                            &tool_requests,
+                            &cx,
+                        )
+                        .await
+                        .unwrap();
+
+                    let plain_text = Message::assistant().with_text("plain text");
+                    server_clone
+                        .handle_message_content(
+                            &plain_text.content[0],
+                            &plain_text,
+                            &acp_session_id,
+                            &target,
+                            &tool_requests,
+                            &cx,
+                        )
+                        .await
+                        .unwrap();
+
+                    let mut collected = received_clone.lock().await;
+                    for _ in 0..4 {
+                        let notification =
+                            tokio::time::timeout(Duration::from_secs(1), notification_rx.recv())
+                                .await
+                                .expect("timed out waiting for text chunk notification")
+                                .expect("client notification channel closed");
+                        collected.push(notification);
+                    }
+
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        client.await.unwrap().unwrap();
+
+        let received = received.lock().await;
+        assert_eq!(received.len(), 4);
+
+        match &received[0].update {
+            SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+                ContentBlock::Text(text) => {
+                    assert_eq!(text.text, "handoff summary");
+                    assert_eq!(
+                        text.annotations.as_ref().and_then(|a| a.audience.as_ref()),
+                        Some(&vec![AcpRole::User])
+                    );
+                }
+                other => panic!("expected text content, got {other:?}"),
+            },
+            other => panic!("expected AgentMessageChunk, got {other:?}"),
+        }
+
+        match &received[1].update {
+            SessionUpdate::UserMessageChunk(chunk) => match &chunk.content {
+                ContentBlock::Text(text) => {
+                    assert_eq!(text.text, "assistant instruction");
+                    assert_eq!(
+                        text.annotations.as_ref().and_then(|a| a.audience.as_ref()),
+                        Some(&vec![AcpRole::Assistant])
+                    );
+                }
+                other => panic!("expected text content, got {other:?}"),
+            },
+            other => panic!("expected UserMessageChunk, got {other:?}"),
+        }
+
+        match &received[2].update {
+            SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+                ContentBlock::Text(text) => {
+                    assert_eq!(text.text, "hidden text");
+                    assert_eq!(
+                        text.annotations.as_ref().and_then(|a| a.audience.as_ref()),
+                        Some(&Vec::<AcpRole>::new())
+                    );
+                }
+                other => panic!("expected text content, got {other:?}"),
+            },
+            other => panic!("expected AgentMessageChunk, got {other:?}"),
+        }
+
+        match &received[3].update {
+            SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+                ContentBlock::Text(text) => {
+                    assert_eq!(text.text, "plain text");
+                    assert!(text.annotations.is_none());
+                }
+                other => panic!("expected text content, got {other:?}"),
+            },
+            other => panic!("expected AgentMessageChunk, got {other:?}"),
+        }
     }
 }
