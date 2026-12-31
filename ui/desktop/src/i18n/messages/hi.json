@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "ऐप्स"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "रद्द करें"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "क्रेडेंशियल शामिल करें"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "बैकअप सहेजा नहीं जा सका। ऐसे फ़ोल्डर में नई फ़ाइल चुनें जहाँ लिखने की अनुमति हो।"
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "पूरा बैकअप सहेजा गया"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "पूरा बैकअप सहेजें"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "इस बैकअप में एक्सटेंशन की सेटिंग में सीधे दर्ज किए गए क्रेडेंशियल शामिल हैं। इसे किसी निजी स्थान पर सहेजें।"
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "यह सक्रिय प्रदाता है. जब तक आप कोई अन्य क्रेडेंशियल कॉन्फ़िगर नहीं करते तब तक नए अनुरोध विफल हो सकते हैं।"
   },

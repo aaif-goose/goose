@@ -455,7 +455,8 @@ if (process.platform !== 'darwin') {
         const parsedUrl = new URL(protocolUrl);
         // If it's a bot/recipe URL, reuse an existing window or open a new one
         if (parsedUrl.hostname === 'bot' || parsedUrl.hostname === 'recipe') {
-          app.whenReady()
+          app
+            .whenReady()
             .then(() => handleRecipeDeepLink(protocolUrl, parsedUrl))
             .catch((error) => log.error('[Main] Failed to open recipe link:', errorMessage(error)));
           return; // Skip the rest of the handler
@@ -2322,11 +2323,15 @@ ipcMain.handle('check-ollama', async () => {
   }
 });
 
-ipcMain.handle('write-file', async (_event, filePath, content) => {
+ipcMain.handle('write-file', async (_event, filePath, content, privateFile?: boolean) => {
   try {
     // Expand tilde to home directory
     const expandedPath = expandTilde(filePath);
-    await fs.writeFile(expandedPath, content, { encoding: 'utf8' });
+    await fs.writeFile(
+      expandedPath,
+      content,
+      privateFile ? { encoding: 'utf8', flag: 'wx', mode: 0o600 } : { encoding: 'utf8' }
+    );
     return true;
   } catch (error) {
     console.error('Error writing to file:', error);

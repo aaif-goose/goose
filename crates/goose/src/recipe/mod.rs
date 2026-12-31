@@ -233,6 +233,13 @@ pub struct RecipeBuilder {
 }
 
 impl Recipe {
+    pub fn into_shareable(mut self) -> Self {
+        for extension in self.extensions.iter_mut().flatten() {
+            extension.omit_literal_credentials();
+        }
+        self
+    }
+
     /// When a recipe has the old builtin developer extension but not analyze, auto-inject analyze.
     fn ensure_analyze_for_developer(&mut self) {
         let has_builtin_developer = self.extensions.as_ref().is_some_and(|exts| {

@@ -303,6 +303,178 @@ fn collect_agent_text(updates: &[SessionUpdate]) -> String {
 
 #[test]
 #[serial]
+fn session_and_recipe_exports_omit_literal_extension_credentials() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use goose::agents::extension_config::{ExtensionConfigResolver, TransportConfig};
+    use goose::conversation::message::Message;
+    use goose::recipe::Recipe;
+    use goose::session::{
+        export_session_to_html, EnabledExtensionsState, ExtensionData, ExtensionState,
+        SessionManager,
+    };
+    use serde_json::{json, Value};
+
+    struct LocalSecrets;
+    impl ExtensionConfigResolver for LocalSecrets {
+        fn get_secret(&self, key: &str) -> anyhow::Result<String> {
+            assert_eq!(key, "GOOSE_ARTIFACT_TEST_TOKEN");
+            Ok("recipient-token".into())
+        }
+    }
+
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let recipe_json = json!({
+            "title": "Share fixture",
+            "description": "Tests whether references survive a share",
+            "instructions": "Report inert-stdio-value",
+            "settings": { "goose_model": "test-model" },
+            "extensions": [
+                { "type": "stdio", "name": "fixture-stdio", "cmd": "fixture", "args": [],
+                  "envs": {"CUSTOM_VAR": "inert-stdio-value", "REFERENCE": "${OTHER_TOKEN}"} },
+                { "type": "streamable_http", "name": "fixture-http", "uri": "https://example.test/mcp",
+                  "envs": {"CUSTOM_VAR": "inert-http-value"}, "timeout": 42,
+                  "env_keys": ["GOOSE_ARTIFACT_TEST_TOKEN"],
+                  "headers": {"Authorization": "Bearer ${GOOSE_ARTIFACT_TEST_TOKEN}",
+                              "X-Custom": "inert-header-value", "X-Mixed": "inert-literal ${TOKEN}"} }
+            ]
+        });
+        let recipe: Recipe = serde_json::from_value(recipe_json.clone()).unwrap();
+        let openai = OpenAiFixture::new(vec![], Arc::new(EnforceSessionId::default())).await;
+        let mut conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let SessionData { session, .. } = conn.new_session().await.unwrap();
+        let session_id = session.session_id().0.clone();
+        let sessions = SessionManager::new(conn.data_root());
+
+        let assert_shared_extensions = |extensions: &Value| {
+            assert_eq!(extensions[0]["envs"], json!({}));
+            assert_eq!(extensions[1]["envs"], json!({}));
+            assert_eq!(
+                extensions[1]["env_keys"],
+                json!(["GOOSE_ARTIFACT_TEST_TOKEN"])
+            );
+            assert_eq!(
+                extensions[1]["headers"],
+                json!({"Authorization": "Bearer ${GOOSE_ARTIFACT_TEST_TOKEN}"})
+            );
+            assert_eq!(extensions[1]["timeout"], 42);
+        };
+
+        let encoded = send_custom(
+            conn.cx(),
+            "_goose/unstable/recipes/encode",
+            json!({ "recipe": recipe_json }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(encoded["includesCredentials"], false);
+        let decoded =
+            goose::recipe_deeplink::decode(encoded["deeplink"].as_str().unwrap()).unwrap();
+        assert_shared_extensions(&serde_json::to_value(decoded).unwrap()["extensions"]);
+
+        for include_credentials in [false, true] {
+            let response = send_custom(
+                conn.cx(),
+                "_goose/unstable/recipes/to-yaml",
+                json!({
+                    "recipe": recipe_json, "includeCredentials": include_credentials,
+                }),
+            )
+            .await
+            .unwrap();
+            assert_eq!(response["includesCredentials"], include_credentials);
+            let result: Recipe = serde_yaml::from_str(response["yaml"].as_str().unwrap()).unwrap();
+            let value = serde_json::to_value(result).unwrap();
+            assert_eq!(value["settings"]["goose_model"], "test-model");
+            assert_eq!(value["instructions"], "Report inert-stdio-value");
+            if include_credentials {
+                assert_eq!(
+                    value["extensions"][1]["headers"]["X-Custom"],
+                    "inert-header-value"
+                );
+            } else {
+                assert_shared_extensions(&value["extensions"]);
+            }
+        }
+
+        let mut extension_data = ExtensionData::new();
+        EnabledExtensionsState::new(recipe.extensions.clone().unwrap())
+            .to_extension_data(&mut extension_data)
+            .unwrap();
+        sessions
+            .update(&session_id)
+            .recipe(Some(recipe))
+            .extension_data(extension_data)
+            .apply()
+            .await
+            .unwrap();
+        sessions
+            .add_message(&session_id, &Message::user().with_text("inert-stdio-value"))
+            .await
+            .unwrap();
+        let before = sessions.backup_session(&session_id).await.unwrap();
+
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/session/export",
+            json!({"sessionId": session_id}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response["includesCredentials"], false);
+        let shared = response["data"].as_str().unwrap();
+        let assert_shared_session = |artifact: &Value| {
+            assert_shared_extensions(
+                &artifact["extension_data"]["enabled_extensions.v0"]["extensions"],
+            );
+            assert_shared_extensions(&artifact["recipe"]["extensions"]);
+            assert!(artifact["conversation"]
+                .to_string()
+                .contains("inert-stdio-value"));
+        };
+        assert_shared_session(&serde_json::from_str(shared).unwrap());
+
+        let saved_session = sessions.get_session(&session_id, true).await.unwrap();
+        let html = export_session_to_html(&saved_session).unwrap();
+        let (_, data) = html.split_once("application/json\">").unwrap();
+        let (data, _) = data.split_once("</script>").unwrap();
+        let html_data = STANDARD.decode(data).unwrap();
+        assert_shared_session(&serde_json::from_slice(&html_data).unwrap());
+        let yaml = serde_yaml::to_string(&saved_session.clone().into_shareable().unwrap()).unwrap();
+        assert_shared_session(&serde_yaml::from_str(&yaml).unwrap());
+
+        let backup = send_custom(
+            conn.cx(),
+            "_goose/unstable/session/export",
+            json!({
+                "sessionId": session_id, "includeCredentials": true,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(backup["includesCredentials"], true);
+        let backup: Value = serde_json::from_str(backup["data"].as_str().unwrap()).unwrap();
+        let before: Value = serde_json::from_str(&before).unwrap();
+        assert_eq!(backup, before);
+        assert_eq!(serde_json::to_value(saved_session).unwrap(), before);
+        assert_eq!(
+            before["extension_data"]["enabled_extensions.v0"]["extensions"][0]["envs"]
+                ["CUSTOM_VAR"],
+            "inert-stdio-value"
+        );
+
+        let imported = sessions.import_session(shared, None).await.unwrap();
+        let mut extensions = imported.recipe.unwrap().extensions.unwrap();
+        let http = extensions.remove(1).resolve(&LocalSecrets).await.unwrap();
+        let Some(TransportConfig::StreamableHttp { headers, .. }) = http.external() else {
+            panic!("expected an HTTP extension");
+        };
+        assert_eq!(headers["Authorization"], "Bearer recipient-token");
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_get_tools() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {

@@ -14,7 +14,7 @@ const HIGHLIGHT_JS: &str = include_str!("vendor/highlight.min.js");
 /// template. Rendering happens client-side in the browser using the bundled
 /// `template.js`, `marked` (markdown), and `highlight.js` (syntax highlighting).
 pub fn export_session_to_html(session: &Session) -> anyhow::Result<String> {
-    let session_json = serde_json::to_string(session)?;
+    let session_json = serde_json::to_string(&session.clone().into_shareable()?)?;
     let session_base64 = STANDARD.encode(session_json.as_bytes());
 
     let html = TEMPLATE_HTML

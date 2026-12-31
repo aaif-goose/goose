@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Apps"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Cancelar"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Incluir credenciales"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "No se pudo guardar la copia. Elige un archivo nuevo en una carpeta con permisos de escritura."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Copia de seguridad completa guardada"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Guardar copia de seguridad completa"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Esta copia incluye las credenciales escritas directamente en la configuración de las extensiones. Guárdala en un lugar privado."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Este es el proveedor activo. Las nuevas solicitudes pueden fallar hasta que configures otra credencial."
   },

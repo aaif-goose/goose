@@ -163,6 +163,35 @@ impl ExtensionConfig {
             _ => None,
         }
     }
+
+    pub(crate) fn omit_literal_credentials(&mut self) {
+        let envs = match self {
+            Self::External(TransportConfig::Stdio { envs, .. }) => envs,
+            Self::External(TransportConfig::StreamableHttp { envs, headers, .. }) => {
+                headers.retain(|name, value| {
+                    is_secret_reference(value)
+                        || (name.eq_ignore_ascii_case("authorization")
+                            && value.split_once(' ').is_some_and(|(scheme, reference)| {
+                                (scheme.eq_ignore_ascii_case("bearer")
+                                    || scheme.eq_ignore_ascii_case("basic"))
+                                    && is_secret_reference(reference.trim())
+                            }))
+                });
+                envs
+            }
+            Self::Builtin { .. } | Self::Platform { .. } => return,
+        };
+        // Transport resolution treats inline environment values as literal strings.
+        *envs = Envs::default();
+    }
+}
+
+fn is_secret_reference(value: &str) -> bool {
+    static REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\A(?:\$\{\s*[^{}\s]+\s*\}|\$[A-Za-z_][A-Za-z0-9_]*)\z")
+            .expect("valid secret reference regex")
+    });
+    REFERENCE.is_match(value)
 }
 impl std::fmt::Display for ExtensionConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

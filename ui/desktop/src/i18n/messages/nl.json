@@ -74,6 +74,24 @@
   "appsView.title": {
     "defaultMessage": "Apps"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Annuleren"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Inloggegevens opnemen"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "De back-up kon niet worden opgeslagen. Kies een nieuw bestand in een map waarin je kunt schrijven."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Volledige back-up opgeslagen"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Volledige back-up opslaan"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Deze back-up bevat inloggegevens die rechtstreeks in de extensieconfiguratie zijn ingevuld. Bewaar de back-up op een privélocatie."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Dit is de actieve provider. Nieuwe aanvragen kunnen mislukken totdat je andere inloggegevens instelt."
   },

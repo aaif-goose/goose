@@ -48,6 +48,9 @@ import { acpChatSessionActions } from '../../acp/chatSessionStore';
 import { cancelAcpPermissionRequestsForSession } from '../../acp/permissionRequests';
 import { cancelAcpElicitationRequestsForSession } from '../../acp/elicitationRequests';
 import { getSearchShortcutText } from '../../utils/keyboardShortcuts';
+import { backupMessages, saveCompleteBackup } from '../../utils/completeBackup';
+
+type ExportChoice = SessionExportFormat | 'backup';
 
 const i18n = defineMessages({
   editSessionTitle: { id: 'sessions.edit.title', defaultMessage: 'Edit Session Description' },
@@ -580,8 +583,15 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   }, []);
 
   const handleExportSession = useCallback(
-    async (session: SessionListItem, format: SessionExportFormat) => {
+    async (session: SessionListItem, format: ExportChoice) => {
       try {
+        if (format === 'backup') {
+          const saved = await saveCompleteBackup(intl, `${session.id}-backup.json`, () =>
+            acpExportSession(session.id, 'json', true)
+          );
+          if (saved) toast.success(intl.formatMessage(backupMessages.saved));
+          return;
+        }
         const data = await acpExportSession(session.id, format);
         const isMarkdown = format === 'markdown';
         const blob = new Blob([data], {
@@ -674,7 +684,7 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
     onEditClick: (session: SessionListItem) => void;
     onDuplicateClick: (session: SessionListItem) => void;
     onDeleteClick: (session: SessionListItem) => void;
-    onExportClick: (session: SessionListItem, format: SessionExportFormat) => void;
+    onExportClick: (session: SessionListItem, format: ExportChoice) => void;
     onOpenInNewWindow: (session: SessionListItem, e: React.MouseEvent) => void;
   }) {
     const handleEditClick = useCallback(
@@ -706,7 +716,7 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
     }, [session.id]);
 
     const handleExportSelect = useCallback(
-      (format: SessionExportFormat) => {
+      (format: ExportChoice) => {
         onExportClick(session, format);
       },
       [onExportClick, session]
@@ -801,6 +811,9 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
                 <div className="flex flex-col">
                   <span>{intl.formatMessage(i18n.exportAsMarkdown)}</span>
                 </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => handleExportSelect('backup')}>
+                {intl.formatMessage(backupMessages.title)}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

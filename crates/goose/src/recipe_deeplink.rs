@@ -11,7 +11,7 @@ pub enum DecodeError {
 }
 
 pub fn encode(recipe: &Recipe) -> Result<String, serde_json::Error> {
-    let recipe_json = serde_json::to_string(recipe)?;
+    let recipe_json = serde_json::to_string(&recipe.clone().into_shareable())?;
     let encoded = URL_SAFE_NO_PAD.encode(recipe_json.as_bytes());
     Ok(encoded)
 }

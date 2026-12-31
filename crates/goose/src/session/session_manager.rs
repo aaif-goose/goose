@@ -124,6 +124,25 @@ pub struct Session {
     pub container: Option<Container>,
 }
 
+impl Session {
+    pub fn into_shareable(mut self) -> Result<Self> {
+        if let Some(value) = self.extension_data.get_extension_state(
+            EnabledExtensionsState::EXTENSION_NAME,
+            EnabledExtensionsState::VERSION,
+        ) {
+            let mut state = EnabledExtensionsState::from_value(value).map_err(|_| {
+                anyhow::anyhow!("Cannot share unrecognized session extension settings")
+            })?;
+            for extension in &mut state.extensions {
+                extension.omit_literal_credentials();
+            }
+            state.to_extension_data(&mut self.extension_data)?;
+        }
+        self.recipe = self.recipe.map(Recipe::into_shareable);
+        Ok(self)
+    }
+}
+
 impl From<&Session> for TokenState {
     fn from(session: &Session) -> Self {
         Self {
@@ -590,7 +609,13 @@ impl SessionManager {
     }
 
     pub async fn export_session(&self, id: &str) -> Result<String> {
-        self.storage.export_session(id).await
+        let session = self.get_session(id, true).await?.into_shareable()?;
+        Ok(serde_json::to_string_pretty(&session)?)
+    }
+
+    pub async fn backup_session(&self, id: &str) -> Result<String> {
+        let session = self.get_session(id, true).await?;
+        Ok(serde_json::to_string_pretty(&session)?)
     }
 
     pub async fn export_session_markdown(&self, id: &str) -> Result<String> {
@@ -2855,11 +2880,6 @@ impl SessionStorage {
                 .with_cache_tokens(Some(cache_read), Some(cache_write)),
             accumulated_cost: cost,
         })
-    }
-
-    async fn export_session(&self, id: &str) -> Result<String> {
-        let session = self.get_session(id, true).await?;
-        serde_json::to_string_pretty(&session).map_err(Into::into)
     }
 
     async fn import_session(

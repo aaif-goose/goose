@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Apl"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Batal"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Sertakan bukti kelayakan"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Sandaran tidak dapat disimpan. Pilih fail baharu dalam folder yang boleh ditulis."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Sandaran lengkap disimpan"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Simpan sandaran lengkap"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Sandaran ini mengandungi bukti kelayakan yang dimasukkan terus dalam konfigurasi sambungan. Simpan di lokasi peribadi."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Ini ialah pembekal aktif. Permintaan baharu mungkin gagal sehingga anda mengkonfigurasi kelayakan lain."
   },

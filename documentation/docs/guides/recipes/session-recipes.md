@@ -401,7 +401,7 @@ Recipes package tools, goals, and instructions into reusable workflows that othe
 Share your recipe with goose users using a recipe link or recipe file.
 
 :::info Privacy & Isolation
-Each recipient gets their own private session when using your shared recipe. No data is shared between users, and your original session and recipe remain unaffected.
+Recipe links and YAML exports omit literal extension environment and HTTP header values. Secret references stay in the recipe, so recipients can provide their own credentials. Instructions, prompt text, and parameter values are included as written. The original recipe stays as saved.
 :::
 
 ### Share via Recipe Link
@@ -450,12 +450,22 @@ You can share a recipe with Desktop or CLI users by sending the recipe file dire
   </TabItem>
   <TabItem value="cli" label="goose CLI">
 
-  Exporting or copying recipe content is only available through the Desktop, but you can copy local recipe files directly.
+  To save shareable YAML from the CLI, run `goose run --recipe <FILE> --render-recipe > shared-recipe.yaml`. Copying the original file directly includes all its values.
 
   CLI users can run a shared recipe file using `goose run --recipe <FILE>` or open it directly in goose Desktop with `goose recipe open <FILE>`. See the [CLI Commands guide](/docs/guides/goose-cli-commands#recipe) for details.
 
   </TabItem>
 </Tabs>
+
+### Save a Complete Recipe Backup
+
+To keep literal extension credentials, use `Save complete backup` from the Desktop recipe menu and confirm `Include credentials`. In the CLI, pass `--include-credentials` to `goose recipe backup`.
+
+```sh
+goose recipe backup <FILE> --include-credentials --output recipe-backup.yaml
+```
+
+Save the backup to a new file in a private location.
 
 ## Schedule Recipe
 <Tabs groupId="interface">

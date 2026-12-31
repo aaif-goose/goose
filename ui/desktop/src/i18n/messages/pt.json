@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Aplicações"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Cancelar"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Incluir credenciais"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Não foi possível salvar o backup. Escolha um novo arquivo em uma pasta com permissão de gravação."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Backup completo salvo"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Salvar backup completo"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "Este backup inclui as credenciais inseridas diretamente na configuração das extensões. Salve-o em um local privado."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Este é o fornecedor ativo. Os novos pedidos podem falhar até configurar outra credencial."
   },

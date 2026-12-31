@@ -294,6 +294,7 @@ pub async fn handle_session_export(
     session_id: String,
     output_path: Option<PathBuf>,
     format: String,
+    complete_backup: bool,
 ) -> Result<()> {
     let session_manager = SessionManager::instance();
     let session = match session_manager.get_session(&session_id, true).await {
@@ -307,9 +308,21 @@ pub async fn handle_session_export(
         }
     };
 
+    if complete_backup {
+        let path = output_path.context("A complete backup requires --output")?;
+        let output = match format.as_str() {
+            "json" => serde_json::to_string_pretty(&session)?,
+            "yaml" => serde_yaml::to_string(&session)?,
+            _ => anyhow::bail!("A complete backup requires --format json or --format yaml"),
+        };
+        super::write_complete_backup(&path, &output)?;
+        println!("Complete session backup saved to {}", path.display());
+        return Ok(());
+    }
+
     let output = match format.as_str() {
-        "json" => serde_json::to_string_pretty(&session)?,
-        "yaml" => serde_yaml::to_string(&session)?,
+        "json" => serde_json::to_string_pretty(&session.into_shareable()?)?,
+        "yaml" => serde_yaml::to_string(&session.into_shareable()?)?,
         "markdown" => {
             let conversation = session
                 .conversation

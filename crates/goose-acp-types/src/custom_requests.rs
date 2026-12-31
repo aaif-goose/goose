@@ -928,6 +928,9 @@ pub struct ExportSessionRequest {
     pub session_id: String,
     #[serde(default)]
     pub format: SessionExportFormat,
+    /// Include literal extension credentials in a JSON backup after explicit consent.
+    #[serde(default)]
+    pub include_credentials: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -941,8 +944,11 @@ pub enum SessionExportFormat {
 /// Export session response — raw JSON of the goose session with `conversation`,
 /// or a markdown transcript when `format` is `markdown`.
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportSessionResponse {
     pub data: String,
+    /// Older backends do not attest whether literal extension credentials were omitted.
+    pub includes_credentials: Option<bool>,
 }
 
 /// Import a session from a serialized session JSON string.

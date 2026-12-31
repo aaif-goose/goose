@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "앱"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "취소"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "자격 증명 포함"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "백업을 저장할 수 없습니다. 쓰기 권한이 있는 폴더에서 새 파일을 선택하세요."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "전체 백업을 저장했습니다"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "전체 백업 저장"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "이 백업에는 확장 프로그램 설정에 직접 입력된 자격 증명이 포함됩니다. 비공개 위치에 저장하세요."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "현재 사용 중인 제공업체입니다. 다른 자격 증명을 설정할 때까지 새 요청이 실패할 수 있습니다."
   },

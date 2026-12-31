@@ -53,6 +53,24 @@
   "appsView.title": {
     "defaultMessage": "Приложения"
   },
+  "artifactBackup.cancel": {
+    "defaultMessage": "Отмена"
+  },
+  "artifactBackup.confirm": {
+    "defaultMessage": "Включить учётные данные"
+  },
+  "artifactBackup.failed": {
+    "defaultMessage": "Не удалось сохранить резервную копию. Выберите новый файл в папке с правом записи."
+  },
+  "artifactBackup.saved": {
+    "defaultMessage": "Полная резервная копия сохранена"
+  },
+  "artifactBackup.title": {
+    "defaultMessage": "Сохранить полную резервную копию"
+  },
+  "artifactBackup.warning": {
+    "defaultMessage": "В эту копию входят учётные данные, указанные прямо в настройках расширений. Сохраните её в закрытом месте."
+  },
   "authSettings.activeProviderWarning": {
     "defaultMessage": "Это активный провайдер. Новые запросы могут завершаться ошибкой, пока вы не настроите другие учетные данные."
   },

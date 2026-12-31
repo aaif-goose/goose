@@ -38,7 +38,7 @@ pub fn load_recipe(recipe_name: &str, params: Vec<(String, String)>) -> Result<R
 }
 
 pub fn render_recipe_as_yaml(recipe_name: &str, params: Vec<(String, String)>) -> Result<()> {
-    let recipe = load_recipe(recipe_name, params)?;
+    let recipe = load_recipe(recipe_name, params)?.into_shareable();
     match serde_yaml::to_string(&recipe) {
         Ok(yaml_content) => {
             println!("{}", yaml_content);
