@@ -442,6 +442,7 @@ fn skill_source_entry(skill: Skill) -> SourceEntry {
         source_type: match skill.kind {
             SkillKind::Filesystem => SourceType::Skill,
             SkillKind::Builtin => SourceType::BuiltinSkill,
+            SkillKind::Mcp => SourceType::McpSkill,
         },
         name: skill.name,
         description: skill.description,

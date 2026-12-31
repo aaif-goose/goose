@@ -4,6 +4,8 @@
 mod arguments;
 #[cfg(not(target_arch = "wasm32"))]
 mod discovery;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod mcp;
 mod operation;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,6 +20,8 @@ use std::path::Path;
 pub enum SkillKind {
     Filesystem,
     Builtin,
+    /// Served by one of the session's MCP extensions.
+    Mcp,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,6 +71,7 @@ pub fn loaded_skill_context(skill: &Skill, content: &str) -> String {
     let kind = match skill.kind {
         SkillKind::Filesystem => "skill",
         SkillKind::Builtin => "builtin skill",
+        SkillKind::Mcp => "MCP skill",
     };
     let title = format!("{} ({kind})", skill.name);
     let mut output = format!(

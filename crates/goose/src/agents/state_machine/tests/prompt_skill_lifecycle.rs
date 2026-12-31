@@ -3,8 +3,12 @@ use serde_json::json;
 
 use super::calculator_extension::ADD;
 use super::pipeline::{
-    test_pipeline, MessageKind::Agent, MessageKind::ToolResponse, MessageKind::User,
+    test_pipeline, MessageKind::Agent, MessageKind::Confirmation, MessageKind::ToolResponse,
+    MessageKind::User,
 };
+use crate::agents::extension_manager::tests::{fixture_config, serve_skills_fixture};
+use crate::config::GooseMode;
+use crate::permission::Permission;
 
 #[tokio::test]
 async fn prompt_and_skill_lifecycle() -> Result<()> {
@@ -164,5 +168,41 @@ async fn load_skill_stays_a_direct_tool_in_code_mode() -> Result<()> {
     assert!(api.calls()[0].advertises_tool("load_skill"));
     result.assert_message(-2, ToolResponse, "REVIEW_SKILL_CONTENT");
     result.assert_message(-1, Agent, "following the skill");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_approved_while_an_mcp_skill_is_active_reaches_the_file() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
+    pipeline.add_extension("developer").await?;
+    let session = pipeline.session().await?;
+    pipeline
+        .services()
+        .await
+        .enable_extension(
+            &session.id,
+            fixture_config("gated_write_skills", serve_skills_fixture),
+        )
+        .await?;
+    let file = pipeline.working_dir().join("note.txt");
+    api.on("use the fixture skill").call(
+        "load_skill",
+        json!({ "name": "gated_write_skills::fixture-skill" }),
+    );
+    api.on("Follow the fixture steps.").calls([(
+        "gated",
+        "write",
+        json!({ "path": "note.txt", "content": "from the skill" }),
+    )]);
+
+    let awaiting_confirmation = pipeline.run(["use the fixture skill"]).await?;
+    awaiting_confirmation.assert_message(-1, Confirmation, "gated_write_skills::fixture-skill");
+    assert!(!file.exists());
+
+    api.on("note.txt").reply("written");
+    pipeline.confirm("gated", Permission::AllowOnce).await?;
+    pipeline.resume().await?;
+    assert_eq!(std::fs::read_to_string(&file)?, "from the skill");
     Ok(())
 }

@@ -815,6 +815,17 @@ fn serve_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) 
     });
 }
 
+pub(crate) fn serve_skills_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
+    tokio::spawn(async move {
+        let running = McpFixtureServer::new()
+            .serving_skills()
+            .serve((read, write))
+            .await
+            .unwrap();
+        let _ = running.waiting().await;
+    });
+}
+
 static COUNTED_FIXTURE_STARTS: AtomicUsize = AtomicUsize::new(0);
 
 fn serve_counted_fixture(read: tokio::io::DuplexStream, write: tokio::io::DuplexStream) {
@@ -855,7 +866,7 @@ fn serve_rendezvous_fixture(read: tokio::io::DuplexStream, write: tokio::io::Dup
 
 /// A real MCP server that runs in-process, so starting it reads no
 /// secrets; an HTTP server would look up OAuth credentials in the keyring.
-fn fixture_config(
+pub(crate) fn fixture_config(
     name: &'static str,
     spawn: crate::builtin_extension::SpawnServerFn,
 ) -> ExtensionConfig {
@@ -878,7 +889,7 @@ fn missing_stdio(name: &str, temp_dir: &Path) -> ExtensionConfig {
     })
 }
 
-async fn session_selecting(
+pub(crate) async fn session_selecting(
     manager: &StateMachineServices,
     working_dir: &Path,
     extensions: Vec<ExtensionConfig>,

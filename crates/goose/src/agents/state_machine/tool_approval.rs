@@ -99,19 +99,9 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
                     InspectionAction::RequireApproval(Some(message)) => Some(message.clone()),
                     _ => None,
                 });
-            if let Ok(call) = &request.tool_call {
-                if call.name == "write" {
-                    let tools =
-                        ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
-                    if let Err(error) = tools.prepare_write_approval(&request.id, call).await {
-                        decisions.push(ApprovalDecision::Deny {
-                            reason: format!(
-                                "Cannot verify the write destination for approval: {error}"
-                            ),
-                        });
-                        continue;
-                    }
-                }
+            if let Some(reason) = self.prepare_confirmation(session, request).await? {
+                decisions.push(ApprovalDecision::Deny { reason });
+                continue;
             }
             let metadata = get_security_finding_id_from_results(&request.id, &inspection_results)
                 .map(|finding_id| {
@@ -126,6 +116,27 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
             decisions.push(ApprovalDecision::Ask { prompt, metadata });
         }
         Ok(decisions)
+    }
+
+    async fn prepare_confirmation(
+        &self,
+        session: &Session,
+        request: &ToolRequest,
+    ) -> Result<Option<String>> {
+        let Some(call) = request
+            .tool_call
+            .as_ref()
+            .ok()
+            .filter(|call| call.name == "write")
+        else {
+            return Ok(None);
+        };
+        let tools = ToolSnapshot::for_session(&self.tools, &self.services, &session.id).await?;
+        Ok(tools
+            .prepare_write_approval(&request.id, call)
+            .await
+            .err()
+            .map(|error| format!("Cannot verify the write destination for approval: {error}")))
     }
 
     fn confirmation_arguments(
