@@ -83,8 +83,17 @@ impl ToolApproval<Session> for GooseToolApproval<'_> {
         let mut decisions = Vec::with_capacity(requests.len());
         for request in requests {
             if denied.contains(request.id.as_str()) {
+                // The permission inspector denies only on the user's own "never allow" setting.
+                let reason = inspection_results
+                    .iter()
+                    .find(|result| {
+                        result.tool_request_id == request.id
+                            && result.action == InspectionAction::Deny
+                            && result.inspector_name != "permission"
+                    })
+                    .map_or(DECLINED_RESPONSE, |result| result.reason.as_str());
                 decisions.push(ApprovalDecision::Deny {
-                    reason: DECLINED_RESPONSE.to_string(),
+                    reason: reason.to_string(),
                 });
                 continue;
             }
