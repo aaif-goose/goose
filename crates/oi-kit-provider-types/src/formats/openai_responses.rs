@@ -9,7 +9,7 @@ use crate::errors::ProviderError;
 use crate::formats::anthropic::thinking_block_is_stale;
 use crate::formats::openai::{
     describe_json_value, extract_reasoning_effort, openai_reasoning_effort_for_thinking,
-    sanitize_function_name,
+    output_token_limit_tool_error, sanitize_function_name,
 };
 use crate::json::{parse_tool_arguments, truncation_error_message};
 use crate::maybe_send::MaybeSend;
@@ -46,6 +46,8 @@ pub struct ResponsesApiResponse {
     #[serde(default)]
     pub created_at: f64,
     pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incomplete_details: Option<ResponseIncompleteDetails>,
     pub model: String,
     pub output: Vec<ResponseOutputItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1127,9 +1129,17 @@ fn tool_request_from_arguments(
     id: String,
     name: &str,
     arguments: &str,
+    output_token_limit_reached: bool,
 ) -> anyhow::Result<MessageContentBlock> {
     if let Some(value) = parse_tool_arguments(arguments) {
         return tool_request_from_value(id, name, value, Some(arguments));
+    }
+    if output_token_limit_reached {
+        let mut error = output_token_limit_tool_error(&strip_unicode_tags(name), &id);
+        error.message.to_mut().push_str(
+            ". Try increasing max_output_tokens for this provider or breaking the task into smaller steps.",
+        );
+        return Ok(MessageContentBlock::tool_request(id, Err(error)));
     }
     let message_text = truncation_error_message(arguments)
         .map(|msg| strip_unicode_tags(&msg))
@@ -1154,6 +1164,8 @@ fn sanitize_tool_request_id(id: &str, seen_ids: &mut HashSet<String>) -> anyhow:
 pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Result<Message> {
     let mut content = Vec::new();
     let mut tool_request_ids = HashSet::new();
+    let output_token_limit_reached =
+        response_reached_output_token_limit(&response.status, response.incomplete_details.as_ref());
 
     for item in &response.output {
         match item {
@@ -1211,7 +1223,12 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let block = tool_request_from_arguments(request_id, name, arguments)?;
+                let block = tool_request_from_arguments(
+                    request_id,
+                    name,
+                    arguments,
+                    output_token_limit_reached,
+                )?;
                 content.push(block);
             }
         }
@@ -1220,6 +1237,7 @@ pub fn responses_api_to_message(response: &ResponsesApiResponse) -> anyhow::Resu
     let mut message = Message::new(Role::Assistant, chrono::Utc::now().timestamp(), content);
 
     message = message.with_id(response.id.clone());
+    message.metadata.output_token_limit_reached = output_token_limit_reached;
 
     Ok(message)
 }
@@ -1234,6 +1252,7 @@ pub fn get_responses_usage(response: &ResponsesApiResponse) -> Usage {
 fn process_streaming_output_items(
     output_items: Vec<ResponseOutputItemInfo>,
     is_text_response: bool,
+    output_token_limit_reached: bool,
 ) -> anyhow::Result<Vec<MessageContentBlock>> {
     let mut content = Vec::new();
     let mut tool_request_ids = HashSet::new();
@@ -1278,7 +1297,12 @@ fn process_streaming_output_items(
                             arguments,
                         } => {
                             let id = sanitize_tool_request_id(&id, &mut tool_request_ids)?;
-                            let block = tool_request_from_arguments(id, &name, &arguments)?;
+                            let block = tool_request_from_arguments(
+                                id,
+                                &name,
+                                &arguments,
+                                output_token_limit_reached,
+                            )?;
                             content.push(block);
                         }
                     }
@@ -1295,7 +1319,12 @@ fn process_streaming_output_items(
                     anyhow!("Responses function_call output missing call_id and id")
                 })?;
                 let request_id = sanitize_tool_request_id(&request_id, &mut tool_request_ids)?;
-                let block = tool_request_from_arguments(request_id, &name, &arguments)?;
+                let block = tool_request_from_arguments(
+                    request_id,
+                    &name,
+                    &arguments,
+                    output_token_limit_reached,
+                )?;
                 content.push(block);
             }
         }
@@ -1542,7 +1571,11 @@ where
         let final_usage = final_usage.map(|usage| usage.with_first_token_at(first_token_at));
 
         // Process final output items and yield usage data
-        let content = process_streaming_output_items(output_items, is_text_response)?;
+        let content = process_streaming_output_items(
+            output_items,
+            is_text_response,
+            output_token_limit_reached,
+        )?;
 
         if !content.is_empty() {
             let mut message = Message::new(Role::Assistant, chrono::Utc::now().timestamp(), content);
@@ -2261,6 +2294,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![ResponseOutputItem::FunctionCall {
                 id: Some("fc_123".to_string()),
@@ -2288,6 +2322,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::Message {
@@ -2340,6 +2375,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::Message {
@@ -2385,6 +2421,7 @@ mod tests {
                 object: "response".to_string(),
                 created_at: 0.0,
                 status: "completed".to_string(),
+                incomplete_details: None,
                 model: "gpt-5.3-codex".to_string(),
                 output: vec![ResponseOutputItem::Message {
                     id: Some("msg_1".to_string()),
@@ -2404,6 +2441,7 @@ mod tests {
                 object: "response".to_string(),
                 created_at: 0.0,
                 status: "completed".to_string(),
+                incomplete_details: None,
                 model: "gpt-5.3-codex".to_string(),
                 output: vec![ResponseOutputItem::FunctionCall {
                     id: None,
@@ -3329,7 +3367,7 @@ mod tests {
         }))
         .unwrap();
 
-        let content = process_streaming_output_items(vec![item], false).unwrap();
+        let content = process_streaming_output_items(vec![item], false, false).unwrap();
         let text = content
             .iter()
             .filter_map(MessageContentBlock::as_text)
@@ -3462,7 +3500,7 @@ mod tests {
         }"#;
 
         let item: ResponseOutputItemInfo = serde_json::from_str(json).unwrap();
-        let content = process_streaming_output_items(vec![item], false)?;
+        let content = process_streaming_output_items(vec![item], false, false)?;
         assert_eq!(content.len(), 1);
         if let MessageContentBlock::Text(t) = &content[0] {
             assert_eq!(t.text, "I'm unable to assist.");
@@ -3497,13 +3535,13 @@ mod tests {
             }],
         }];
 
-        let content = process_streaming_output_items(output_items.clone(), true)?;
+        let content = process_streaming_output_items(output_items.clone(), true, false)?;
         assert!(
             content.is_empty(),
             "refusal should be suppressed when already streamed"
         );
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(
             content.len(),
             1,
@@ -3540,7 +3578,7 @@ mod tests {
             }],
         }];
 
-        let content = process_streaming_output_items(output_items, true)?;
+        let content = process_streaming_output_items(output_items, true, false)?;
         assert_eq!(content.len(), 1, "reasoning text should be kept");
         assert!(
             matches!(content[0], MessageContentBlock::Thinking(_)),
@@ -3560,7 +3598,7 @@ mod tests {
             arguments: "{}".to_string(),
         }];
 
-        let error = process_streaming_output_items(output_items, false).unwrap_err();
+        let error = process_streaming_output_items(output_items, false, false).unwrap_err();
         assert!(
             error.to_string().contains("missing call_id and id"),
             "unexpected error: {error}"
@@ -3593,7 +3631,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         for (content, expected_id) in content.into_iter().zip(["call_1", "call_2"]) {
             let MessageContentBlock::ToolRequest(tool_request) = content else {
                 panic!("expected tool request content");
@@ -3636,7 +3674,7 @@ mod tests {
             },
         ];
 
-        let error = process_streaming_output_items(output_items, false).unwrap_err();
+        let error = process_streaming_output_items(output_items, false, false).unwrap_err();
         assert!(
             error
                 .to_string()
@@ -3675,7 +3713,8 @@ mod tests {
         ];
 
         for output_item in output_items {
-            let error = process_streaming_output_items(vec![output_item], false).unwrap_err();
+            let error =
+                process_streaming_output_items(vec![output_item], false, false).unwrap_err();
             assert!(
                 error
                     .to_string()
@@ -3962,6 +4001,7 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![
                 ResponseOutputItem::FunctionCall {
@@ -4036,7 +4076,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(content.len(), 2);
 
         for (block, expected_id) in content.iter().zip(["call_bad", "call_null"]) {
@@ -4096,11 +4136,12 @@ mod tests {
             object: "response".to_string(),
             created_at: 0.0,
             status: "completed".to_string(),
+            incomplete_details: None,
             model: "gpt-5.3-codex".to_string(),
             output: vec![ResponseOutputItem::FunctionCall {
                 id: None,
                 status: Some("completed".to_string()),
-                call_id: Some("call_trunc".to_string()),
+                call_id: Some("call_incomplete".to_string()),
                 name: "read_file".to_string(),
                 arguments: "{\"path\":\"README\u{E0041}.md\"".to_string(),
             }],
@@ -4110,14 +4151,14 @@ mod tests {
 
         let message = responses_api_to_message(&response)?;
         assert_eq!(message.content.len(), 1);
-        let MessageContentBlock::ToolRequest(trunc_req) = &message.content[0] else {
+        let MessageContentBlock::ToolRequest(request) = &message.content[0] else {
             panic!("expected tool request");
         };
-        let trunc_err = trunc_req.tool_call.as_ref().unwrap_err();
-        assert_eq!(trunc_err.code, ErrorCode::INVALID_PARAMS);
-        assert!(trunc_err.message.contains("truncated"));
-        assert!(trunc_err.message.contains("README.md"));
-        assert!(!has_tag(&trunc_err.message));
+        let error = request.tool_call.as_ref().unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(error.message.contains("malformed tool arguments"));
+        assert!(error.message.contains("README.md"));
+        assert!(!has_tag(&error.message));
 
         let output_items = vec![
             ResponseOutputItemInfo::FunctionCall {
@@ -4136,7 +4177,7 @@ mod tests {
             },
         ];
 
-        let content = process_streaming_output_items(output_items, false)?;
+        let content = process_streaming_output_items(output_items, false, false)?;
         assert_eq!(content.len(), 2);
 
         let MessageContentBlock::ToolRequest(malformed_req) = &content[0] else {

@@ -542,9 +542,10 @@ impl OpenAiProvider {
             let mut usage = ProviderUsage::new(model_config.model_name.clone(), usage_data);
             usage.request_id = request_id;
             usage.response_id = Some(parsed.id.clone());
-            let finish_reason = json
-                .pointer("/incomplete_details/reason")
-                .and_then(serde_json::Value::as_str)
+            let finish_reason = parsed
+                .incomplete_details
+                .as_ref()
+                .and_then(|details| details.reason.as_deref())
                 .unwrap_or(&parsed.status);
             usage.finish_reasons = Some(vec![finish_reason.to_string()]);
             if let Some(cost) = get_cost(usage_json) {
@@ -2124,6 +2125,57 @@ mod tests {
             .stream(&ModelConfig::new("test-model"), "", &[], &[])
             .await
             .expect("legitimate non-streaming response should be accepted");
+    }
+
+    #[tokio::test]
+    async fn nonstreaming_responses_preserves_tool_argument_token_limit() -> anyhow::Result<()> {
+        use crate::conversation::message::MessageContentBlock;
+        use futures::TryStreamExt;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "resp_1",
+                "object": "response",
+                "status": "incomplete",
+                "model": "test-model",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": [{
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "name": "shell",
+                    "arguments": r#"{"command": "echo hi""#,
+                }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut provider = make_provider_with_custom_models(
+            &server.uri(),
+            "v1/responses",
+            vec!["test-model".to_string()],
+        );
+        provider.supports_streaming = false;
+        let mut stream = provider
+            .stream(&ModelConfig::new("test-model"), "", &[], &[])
+            .await?;
+        let (message, usage) = stream.try_next().await?.expect("expected a response");
+        let message = message.expect("expected a tool request message");
+        assert!(message.metadata.output_token_limit_reached);
+        let [MessageContentBlock::ToolRequest(request)] = message.content.as_slice() else {
+            panic!("expected a single tool request");
+        };
+        let error = request.tool_call.as_ref().expect_err("invalid arguments");
+        assert!(error.message.contains("output token limit"));
+        assert_eq!(
+            usage.unwrap().finish_reasons,
+            Some(vec!["max_output_tokens".into()])
+        );
+        Ok(())
     }
 
     #[tokio::test]
