@@ -3,7 +3,7 @@ import type {
   RequestPermissionResponse,
 } from '@agentclientprotocol/sdk/unstable';
 import type { Permission } from '../types/permissions';
-import { acpChatSessionActions, acpPermissionUserInputRequestId } from './chatSessionStore';
+import { acpChatSessionActions } from './chatSessionStore';
 import type { AcpPermissionRequest } from './permissionRequestTypes';
 
 interface PendingPermissionRequest {
@@ -46,10 +46,7 @@ export function resolveAcpPermissionRequest(
   }
 
   pendingRequests.delete(key);
-  acpChatSessionActions.resolveUserInputRequest(
-    sessionId,
-    acpPermissionUserInputRequestId(toolCallId)
-  );
+  acpChatSessionActions.finishPermissionRequest(sessionId, toolCallId, generation);
   pending.resolve(permissionResponseForAction(pending.request, action));
   return true;
 }
@@ -58,7 +55,7 @@ export function cancelAcpPermissionRequestsForSession(sessionId: string): void {
   for (const [key, pending] of pendingRequests) {
     if (pending.request.sessionId === sessionId) {
       pendingRequests.delete(key);
-      acpChatSessionActions.cancelPermissionRequest(
+      acpChatSessionActions.finishPermissionRequest(
         sessionId,
         pending.request.toolCall.toolCallId,
         pending.generation

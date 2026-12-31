@@ -718,7 +718,7 @@ describe('acpChatSessionStore', () => {
     const request = permissionRequest(currentSessionId, 'tool-1');
     acpChatSessionActions.applyPermissionRequest(request);
 
-    const snapshot = acpChatSessionActions.cancelPermissionRequest(
+    const snapshot = acpChatSessionActions.finishPermissionRequest(
       currentSessionId,
       'tool-1',
       request.generation
