@@ -308,10 +308,7 @@ async fn handle_manual_provider_setup(config: &Config) {
                 style("Tip").green().italic(),
                 style("goose configure").cyan()
             );
-            set_extension(ExtensionEntry {
-                enabled: true,
-                config: ExtensionConfig::default(),
-            });
+            set_extension(ExtensionEntry::new(ExtensionConfig::default(), true));
         }
         Ok(false) => {
             let _ = config.clear();
@@ -1316,10 +1313,7 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
         }
     };
 
-    set_extension(ExtensionEntry {
-        enabled: true,
-        config,
-    });
+    set_extension(ExtensionEntry::new(config, true));
 
     cliclack::outro(format!("Enabled {} extension", style(extension).green()))?;
     Ok(())
@@ -1354,6 +1348,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
 
     set_extension(ExtensionEntry {
         enabled: true,
+        trusted_oauth_issuer: None,
         config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: name.clone(),
             cmd,
@@ -1398,6 +1393,7 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
 
     set_extension(ExtensionEntry {
         enabled: true,
+        trusted_oauth_issuer: None,
         config: ExtensionConfig::External(
             oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
                 name: name.clone(),
@@ -2094,6 +2090,7 @@ pub async fn handle_openrouter_auth() -> anyhow::Result<()> {
                     if !has_developer {
                         set_extension(ExtensionEntry {
                             enabled: true,
+                            trusted_oauth_issuer: None,
                             config: ExtensionConfig::Platform {
                                 name: "developer".to_string(),
                                 description: "Developer extension".to_string(),
@@ -2164,6 +2161,7 @@ pub async fn handle_tetrate_auth() -> anyhow::Result<()> {
                     if !has_developer {
                         set_extension(ExtensionEntry {
                             enabled: true,
+                            trusted_oauth_issuer: None,
                             config: ExtensionConfig::Platform {
                                 name: "developer".to_string(),
                                 description: "Developer extension".to_string(),

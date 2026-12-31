@@ -1,4 +1,4 @@
-use super::base::Config;
+use super::base::{Config, ConfigError};
 use crate::agents::extension::{Envs, TransportConfig, PLATFORM_EXTENSIONS};
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
@@ -15,8 +15,20 @@ const EXTENSIONS_CONFIG_KEY: &str = "extensions";
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ExtensionEntry {
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_oauth_issuer: Option<String>,
     #[serde(flatten)]
     pub config: ExtensionConfig,
+}
+
+impl ExtensionEntry {
+    pub fn new(config: ExtensionConfig, enabled: bool) -> Self {
+        Self {
+            enabled,
+            trusted_oauth_issuer: None,
+            config,
+        }
+    }
 }
 
 pub use oi_kit_agent::extension::name_to_key;
@@ -95,6 +107,64 @@ enum ExtensionMutation {
     Noop,
 }
 
+fn oauth_resource(config: &ExtensionConfig) -> Option<(&str, &str)> {
+    match config.external()? {
+        TransportConfig::StreamableHttp {
+            name,
+            uri,
+            socket: None,
+            ..
+        } => Some((name, uri)),
+        _ => None,
+    }
+}
+
+pub(crate) fn trusted_oauth_issuer(
+    config: &Config,
+    name: &str,
+    uri: &str,
+) -> anyhow::Result<Option<String>> {
+    let raw = match config.get_param_strict::<Mapping>(EXTENSIONS_CONFIG_KEY) {
+        Ok(raw) => raw,
+        Err(ConfigError::NotFound(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let extensions = parse_extensions_map(&raw);
+    let mut issuers = extensions.iter().filter_map(|(key, entry)| {
+        (oauth_resource(&entry.config) == Some((name, uri)))
+            .then(|| {
+                entry
+                    .trusted_oauth_issuer
+                    .as_ref()
+                    .map(|issuer| (key, issuer))
+            })
+            .flatten()
+    });
+    let Some((key, issuer)) = issuers.next() else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        issuers.next().is_none(),
+        "Multiple trusted OAuth issuers are configured for '{name}'"
+    );
+    // A higher-priority file can overlay the URI without replacing the whole entry.
+    let sources = config.get_param_source_values::<Mapping>(EXTENSIONS_CONFIG_KEY)?;
+    let declares_resource_and_issuer = sources.iter().any(|source| {
+        source.get(key.as_str()).is_some_and(|entry| {
+            entry.get("uri").and_then(serde_yaml::Value::as_str) == Some(uri)
+                && entry
+                    .get("trusted_oauth_issuer")
+                    .and_then(serde_yaml::Value::as_str)
+                    == Some(issuer.as_str())
+        })
+    });
+    anyhow::ensure!(
+        declares_resource_and_issuer,
+        "Configure trusted_oauth_issuer and uri together for '{name}'"
+    );
+    Ok(Some(issuer.clone()))
+}
+
 fn with_raw_extensions_mapping<F>(config: &Config, mutate: F)
 where
     F: FnOnce(&mut IndexMap<String, ExtensionEntry>) -> ExtensionMutation,
@@ -104,14 +174,26 @@ where
         let mut extensions = parse_extensions_map(&raw);
 
         match mutate(&mut extensions) {
-            ExtensionMutation::Upsert(key, entry) => match serde_yaml::to_value(entry) {
-                Ok(value) => {
-                    raw.insert(serde_yaml::Value::String(key), value);
+            ExtensionMutation::Upsert(key, mut entry) => {
+                if entry.trusted_oauth_issuer.is_none() {
+                    if let Some(saved) = extensions.get(&key).filter(|saved| {
+                        oauth_resource(&entry.config).is_some()
+                            && oauth_resource(&entry.config) == oauth_resource(&saved.config)
+                    }) {
+                        entry
+                            .trusted_oauth_issuer
+                            .clone_from(&saved.trusted_oauth_issuer);
+                    }
                 }
-                Err(err) => {
-                    serialize_error = Some(err);
+                match serde_yaml::to_value(entry) {
+                    Ok(value) => {
+                        raw.insert(serde_yaml::Value::String(key), value);
+                    }
+                    Err(err) => {
+                        serialize_error = Some(err);
+                    }
                 }
-            },
+            }
             ExtensionMutation::Remove(key) => {
                 raw.shift_remove(key.as_str());
             }
@@ -554,6 +636,7 @@ mod tests {
     fn builtin_entry(name: &str, enabled: bool) -> ExtensionEntry {
         ExtensionEntry {
             enabled,
+            trusted_oauth_issuer: None,
             config: ExtensionConfig::Builtin {
                 name: name.to_string(),
                 description: format!("{name} description"),
@@ -708,6 +791,7 @@ extensions:
     fn test_get_extension_by_name_resolves_saved_entry_by_key() {
         let saved = ExtensionEntry {
             enabled: true,
+            trusted_oauth_issuer: None,
             config: ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
                 name: "My Tool".to_string(),
                 description: "saved description".to_string(),

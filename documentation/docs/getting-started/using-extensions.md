@@ -368,6 +368,21 @@ The OAuth callback is served on `127.0.0.1` with an ephemeral port; set
 `GOOSE_OAUTH_CALLBACK_PORT` if the authorization server only allows a
 pre-registered redirect URI with a fixed port.
 
+#### Private OAuth issuers
+
+For an extension that uses a private OAuth server such as Keycloak, add
+`trusted_oauth_issuer` to that extension's entry in the local goose `config.yaml`.
+Use the exact issuer URL from the authorization server's metadata, including the
+realm. For example, an issuer might be
+`https://sso.example.internal/realms/team`.
+
+The extension also needs a pre-registered client. During sign-in and refresh,
+goose verifies that the MCP server advertises the configured issuer and that the
+issuer's metadata confirms it. The authorization and token endpoints must stay
+within that issuer's origin and path. A different realm on the same host stops
+the flow before the browser opens. Without this setting, the default OAuth
+discovery restrictions still apply.
+
 ## Enabling/Disabling Extensions
 
 You can enable or disable installed extensions at any time, either as defaults for new sessions or to change the extensions you're using in the current session.

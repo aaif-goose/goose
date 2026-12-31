@@ -35,10 +35,7 @@ fn install_with_policy(
     let entries = extensions
         .iter()
         .cloned()
-        .map(|extension| ExtensionEntry {
-            enabled: true,
-            config: ExtensionConfig::External(extension),
-        })
+        .map(|extension| ExtensionEntry::new(ExtensionConfig::External(extension), true))
         .collect::<Vec<_>>();
     add_extensions(config, &entries)
 }
