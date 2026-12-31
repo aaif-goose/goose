@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::paths::Paths;
+use crate::recipe::assets::split_asset_header;
 use crate::recipe::read_recipe_file_content::{read_recipe_file, RecipeFile};
 use crate::recipe::Recipe;
 use crate::recipe::RECIPE_FILE_EXTENSIONS;
@@ -83,14 +84,52 @@ pub fn load_local_recipe_file(recipe_name: &str) -> Result<RecipeFile> {
 }
 
 pub fn list_local_recipes() -> Result<Vec<(PathBuf, Recipe)>> {
-    let mut recipes = Vec::new();
-    for dir in local_recipe_dirs() {
-        if let Ok(dir_recipes) = scan_directory_for_recipes(&dir) {
-            recipes.extend(dir_recipes);
-        }
-    }
+    Ok(local_recipe_dirs()
+        .into_iter()
+        .filter_map(|dir| scan_directory_for_recipes(&dir).ok())
+        .flatten()
+        .collect())
+}
 
-    Ok(recipes)
+pub(crate) fn list_local_recipe_paths() -> Vec<PathBuf> {
+    local_recipe_dirs()
+        .into_iter()
+        .filter_map(|dir| recipe_paths_in_dir(&dir).ok())
+        .flatten()
+        .collect()
+}
+
+fn recipe_paths_in_dir(dir: &Path) -> Result<Vec<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    Ok(fs::read_dir(dir)?
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path.extension().is_some_and(|extension| {
+                    RECIPE_FILE_EXTENSIONS.contains(&extension.to_string_lossy().as_ref())
+                })
+        })
+        .collect())
+}
+
+fn scan_directory_for_recipes(dir: &Path) -> Result<Vec<(PathBuf, Recipe)>> {
+    Ok(recipe_paths_in_dir(dir)?
+        .into_iter()
+        .filter_map(|path| match recipe_preview(&path) {
+            Ok(recipe) => Some((path, recipe)),
+            Err(error) => {
+                tracing::error!(
+                    "Failed to load recipe from file {}: {error}",
+                    path.display()
+                );
+                None
+            }
+        })
+        .collect())
 }
 
 fn is_file_path(recipe_name: &str) -> bool {
@@ -119,37 +158,19 @@ fn load_recipe_file_from_dir(dir: &Path, recipe_name: &str) -> Result<RecipeFile
     )))
 }
 
-fn scan_directory_for_recipes(dir: &Path) -> Result<Vec<(PathBuf, Recipe)>> {
-    let mut recipes = Vec::new();
-
-    if !dir.exists() || !dir.is_dir() {
-        return Ok(recipes);
+fn recipe_preview(path: &Path) -> Result<Recipe> {
+    let file = read_recipe_file(path)?;
+    let (assets, body) = split_asset_header(&file.content)?;
+    match Recipe::from_content(body) {
+        Ok(recipe) => Ok(recipe),
+        Err(error) if assets.is_empty() => Err(error),
+        Err(_) => Recipe::builder()
+            .title(path.file_stem().unwrap_or_default().to_string_lossy())
+            .description("Recipe template")
+            .instructions(body.trim())
+            .build()
+            .map_err(|error| anyhow!(error)),
     }
-
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-
-        if path.is_file() {
-            if let Some(extension) = path.extension() {
-                if RECIPE_FILE_EXTENSIONS.contains(&extension.to_string_lossy().as_ref()) {
-                    match Recipe::from_file_path(&path) {
-                        Ok(recipe) => recipes.push((path.clone(), recipe)),
-                        Err(e) => {
-                            let error_message = format!(
-                                "Failed to load recipe from file {}: {}",
-                                path.display(),
-                                e
-                            );
-                            tracing::error!("{}", error_message);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(recipes)
 }
 
 fn generate_recipe_filename(title: &str, recipe_library_dir: &Path) -> PathBuf {

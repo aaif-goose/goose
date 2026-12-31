@@ -1,6 +1,8 @@
+use crate::recipe::assets::RecipeAssets;
 use crate::recipe::read_recipe_file_content::RecipeFile;
 use crate::recipe::template_recipe::{
-    parse_recipe_content, parse_recipe_template, prepare_recipe_template, ParsedRecipeTemplate,
+    parse_authorized_recipe_template, parse_recipe_content, prepare_authorized_recipe_template,
+    ParsedRecipeTemplate,
 };
 use crate::recipe::value_deserializer::RecipeValueDeserializer;
 use crate::recipe::{
@@ -378,11 +380,20 @@ fn validate_scheduling_parameters(
 
 pub fn validate_recipe_for_scheduling(
     content: &str,
-    recipe_dir: Option<String>,
+    _recipe_dir: Option<String>,
     format: RecipeFileFormat,
 ) -> Result<Recipe, SchedulerRecipeError> {
-    let (prepared_content, template_variables) = prepare_recipe_template(content, recipe_dir)
-        .map_err(|_| SchedulerRecipeError::GenericParse(format))?;
+    validate_recipe_for_scheduling_with_assets(content, RecipeAssets::default(), format)
+}
+
+pub(crate) fn validate_recipe_for_scheduling_with_assets(
+    content: &str,
+    assets: RecipeAssets,
+    format: RecipeFileFormat,
+) -> Result<Recipe, SchedulerRecipeError> {
+    let (prepared_content, template_variables) =
+        prepare_authorized_recipe_template(content, assets)
+            .map_err(|_| SchedulerRecipeError::GenericParse(format))?;
     let document = serde_yaml::from_str::<serde_yaml::Value>(&prepared_content)
         .map_err(|_| SchedulerRecipeError::GenericParse(format))?;
     let nested_recipe = document.get("recipe");
@@ -493,13 +504,12 @@ fn validate_json_schema(schema: &serde_json::Value) -> Result<()> {
 }
 
 pub fn validate_recipe_template_from_file(recipe_file: &RecipeFile) -> Result<Recipe> {
-    let recipe_dir = recipe_file
-        .parent_dir
-        .to_str()
-        .ok_or_else(|| anyhow::anyhow!("Error getting recipe directory"))?
-        .to_string();
+    let assets = recipe_file.remembered_assets(crate::config::Config::global())?;
+    validate_recipe_with_assets(&recipe_file.content, assets)
+}
 
-    validate_recipe_template_from_content(&recipe_file.content, Some(recipe_dir))
+pub fn validate_recipe_with_assets(content: &str, assets: RecipeAssets) -> Result<Recipe> {
+    Ok(validate_authorized_recipe_template(content, assets)?.into_recipe())
 }
 
 pub fn validate_recipe_template_from_content(
@@ -511,9 +521,16 @@ pub fn validate_recipe_template_from_content(
 
 pub(crate) fn validate_recipe_template(
     recipe_content: &str,
-    recipe_dir: Option<String>,
+    _recipe_dir: Option<String>,
 ) -> Result<ValidatedRecipeTemplate> {
-    let parsed = parse_recipe_template(recipe_content, recipe_dir)?;
+    validate_authorized_recipe_template(recipe_content, RecipeAssets::default())
+}
+
+pub(crate) fn validate_authorized_recipe_template(
+    recipe_content: &str,
+    assets: RecipeAssets,
+) -> Result<ValidatedRecipeTemplate> {
+    let parsed = parse_authorized_recipe_template(recipe_content, assets)?;
     validate_recipe_parameters(parsed.recipe(), parsed.template_variables())?;
     validate_recipe_non_parameter_invariants(parsed.recipe())?;
     Ok(ValidatedRecipeTemplate { parsed })

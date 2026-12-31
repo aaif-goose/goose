@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Gunakan penyedia lalai"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Benarkan akses"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Benarkan akses kepada fail pendamping resipi?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Batal"
   },

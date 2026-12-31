@@ -548,7 +548,7 @@ The `sub_recipes` field specifies the [subrecipes](/docs/guides/recipes/subrecip
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `name` | String | ✅ | Unique identifier for the subrecipe |
-| `path` | String | ✅ | Relative or absolute path to the subrecipe file |
+| `path` | String | ✅ | Path to the subrecipe file relative to the recipe that references it. List it in the main recipe's [companion files](#companion-files). |
 | `values` | Object | - | Pre-configured parameter values that are passed to the subrecipe |
 | `sequential_when_repeated` | Boolean | - | Forces sequential execution of multiple subrecipe instances. See [Running Subrecipes In Parallel](/docs/tutorials/subrecipes-in-parallel) for details |
 | `description` | String | - | Optional description of the subrecipe |
@@ -556,6 +556,12 @@ The `sub_recipes` field specifies the [subrecipes](/docs/guides/recipes/subrecip
 #### Example Subrecipe Configuration
 
 ```yaml
+---
+template_assets:
+  - subrecipes/security-analysis.yaml
+  - subrecipes/quality-analysis.yaml
+---
+
 sub_recipes:
   - name: "security_scan"
     path: "./subrecipes/security-analysis.yaml"
@@ -709,6 +715,16 @@ prompt: |
   - {{'{{PORT}}'}} for the server port
 ```
 
+### Companion Files
+
+Put a `template_assets` header at the start of a local recipe to declare the files it uses. List every template include, parent template, and subrecipe, including dependencies of those files. Paths in the header are relative to the main recipe's directory.
+
+goose shows these paths in the CLI or Desktop before reading them. It remembers approval for that recipe at that path with those companion contents. Changing the recipe or a companion requires approval again. Open the recipe interactively once before using it in a scheduled job. If a scheduled job's approved files change, revisit the recipe and update the schedule.
+
+A local template can be run from the Desktop recipe library when its file is in a recipe search directory. Edit the template and its `template_assets` header directly in the recipe file.
+
+A recipe opened from a link has no local companion directory. Use a standalone recipe when sharing a link.
+
 ### Template Inheritance
 
 Use `{% extends "parent.yaml" %}` for template inheritance:
@@ -726,6 +742,10 @@ prompt: |
 
 **Child recipe:**
 ```yaml
+---
+template_assets:
+  - parent.yaml
+---
 {% extends "parent.yaml" %}
 {% block prompt %}
 Modified prompt text
@@ -751,7 +771,7 @@ Built-in template parameters are automatically supported and don't need to be de
 
 | Parameter | Description |
 |-----------|-------------|
-| `recipe_dir` | Automatically set to the directory containing the recipe file. Use it to reference companion files, for example: `{{ recipe_dir }}/style-guide.md` |
+| `recipe_dir` | Directory containing the local recipe file. Files used by template includes, inheritance, and subrecipes still need to be declared and approved. |
 
 ## Validation Rules
 

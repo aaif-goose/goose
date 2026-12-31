@@ -9,7 +9,8 @@ use super::slash_command::is_builtin_command;
 use super::types::{SlashCommandEntry, SlashCommandSource};
 use super::util::normalize_command_name;
 use crate::config::Config;
-use crate::recipe::build_recipe::{build_recipe_from_template, RecipeError};
+use crate::recipe::build_recipe::{build_recipe_with_assets, RecipeError};
+use crate::recipe::read_recipe_file_content::read_recipe_file;
 use crate::recipe::{Recipe, RecipeParameter, RecipeParameterRequirement};
 
 const SLASH_COMMANDS_CONFIG_KEY: &str = "slash_commands";
@@ -149,19 +150,13 @@ pub fn build_recipe(
     recipe_path: &Path,
     params_str: &str,
 ) -> Result<(Recipe, String), String> {
-    let recipe_content =
-        std::fs::read_to_string(recipe_path).map_err(|e| invalid_recipe_msg(command, e))?;
-
-    let recipe_dir = recipe_path
-        .parent()
-        .ok_or_else(|| invalid_recipe_msg(command, "unable to resolve recipe directory"))?;
-
-    let recipe_dir_str = recipe_dir.display().to_string();
-    let validation_result = crate::recipe::validate_recipe::validate_recipe_template_from_content(
-        &recipe_content,
-        Some(recipe_dir_str),
-    )
-    .map_err(|e| invalid_recipe_msg(command, e))?;
+    let file = read_recipe_file(recipe_path).map_err(|e| invalid_recipe_msg(command, e))?;
+    let assets = file
+        .remembered_assets(Config::global())
+        .map_err(|e| invalid_recipe_msg(command, e))?;
+    let validation_result =
+        crate::recipe::validate_recipe::validate_recipe_with_assets(&file.content, assets.clone())
+            .map_err(|e| invalid_recipe_msg(command, e))?;
 
     let empty_params: Vec<RecipeParameter> = Vec::new();
     let all_params = validation_result
@@ -191,9 +186,10 @@ pub fn build_recipe(
             .map_err(|e| format!("Recipe /{}: {}", command, e))?
     };
 
-    let recipe = build_recipe_from_template(
-        recipe_content,
-        recipe_dir,
+    let recipe = build_recipe_with_assets(
+        file.content,
+        Some(&file.parent_dir),
+        assets,
         param_values,
         None::<fn(&str, &str) -> Result<String>>,
     )

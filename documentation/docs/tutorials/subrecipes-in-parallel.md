@@ -76,6 +76,11 @@ When running multiple tasks in parallel from the CLI, you can track progress thr
 This example runs the `weather` and `things-to-do` subrecipes in parallel:
 
 ```yaml
+---
+template_assets:
+  - subrecipes/weather.yaml
+  - subrecipes/things-to-do.yaml
+---
 # plan_trip.yaml
 version: 1.0.0
 title: Plan Your Trip
@@ -107,6 +112,10 @@ extensions:
 This example runs three instances of the `weather` subrecipe in parallel for different cities:
 
 ```yaml
+---
+template_assets:
+  - subrecipes/weather.yaml
+---
 # multi_city_weather.yaml
 version: 1.0.0
 title: Multi-City Weather Comparison
@@ -204,6 +213,10 @@ While parallel execution offers speed benefits, sequential execution is sometime
 For subrecipes that should never run in parallel, set `sequential_when_repeated: true` to override user requests:
 
 ```yaml
+---
+template_assets:
+  - subrecipes/migrate.yaml
+---
 sub_recipes:
   - name: database-migration
     path: "./subrecipes/migrate.yaml"

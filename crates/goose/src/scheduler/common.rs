@@ -14,12 +14,17 @@ pub(crate) const MAX_SCHEDULE_RECIPE_BYTES: u64 = 1024 * 1024;
 pub struct ValidatedScheduleRecipe {
     pub(super) bytes: Vec<u8>,
     pub(super) source: PathBuf,
+    pub(super) assets: Option<crate::recipe::assets::RecipeAssetBinding>,
 }
 
 #[cfg_attr(not(feature = "scheduler"), allow(dead_code))]
 impl ValidatedScheduleRecipe {
     pub(crate) fn new(bytes: Vec<u8>, source: PathBuf) -> Self {
-        Self { bytes, source }
+        Self {
+            bytes,
+            source,
+            assets: None,
+        }
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -184,4 +189,6 @@ pub struct ScheduledJob {
     /// against the source tree rather than the scheduler's internal storage directory.
     #[serde(default)]
     pub recipe_base_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_assets: Option<crate::recipe::assets::RecipeAssetBinding>,
 }

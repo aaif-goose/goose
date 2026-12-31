@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use agent_client_protocol::schema::v1::Meta;
 use agent_client_protocol::{
@@ -19,12 +19,15 @@ use tokio::sync::oneshot;
 mod conversions;
 
 use super::{meta_string, AcpConnection, ResultExt};
-use crate::recipe::build_recipe::{build_recipe_from_template, RecipeError};
-use crate::recipe::local_recipes::{self, get_recipe_library_dir};
-use crate::recipe::manifest::{
-    list_recipe_file_manifests, load_recipe_from_path, short_id_from_path,
+use crate::config::Config;
+use crate::recipe::assets::{RecipeAssetAccess, RecipeAssets};
+use crate::recipe::build_recipe::{build_recipe_with_assets, RecipeError};
+use crate::recipe::local_recipes;
+use crate::recipe::manifest::{list_recipe_file_manifests, short_id_from_path};
+use crate::recipe::read_recipe_file_content::read_recipe_file;
+use crate::recipe::validate_recipe::{
+    validate_recipe_template_from_content, validate_recipe_with_assets,
 };
-use crate::recipe::validate_recipe::validate_recipe_template_from_content;
 use crate::recipe::{strip_error_location, Recipe, RecipeParameter};
 use crate::recipe_deeplink;
 use crate::slash_commands::recipe_slash_command;
@@ -34,6 +37,18 @@ use self::conversions::recipe_manifest_to_list_entry_dto;
 pub(super) const RECIPE_PARAMS_METHOD: &str = REQUEST_RECIPE_PARAMS_METHOD;
 
 pub(super) const RECIPE_PARAMS_CANCELLED_REASON: &str = "recipe_params_cancelled";
+
+pub(super) struct SessionRecipe {
+    pub(super) recipe: Recipe,
+    content: String,
+    directory: Option<PathBuf>,
+    assets: RecipeAssets,
+}
+
+pub(super) struct PendingRecipeAssetApproval {
+    token: String,
+    revision: String,
+}
 
 pub(super) fn deserialize_save_recipe_request(
     params: serde_json::Value,
@@ -46,28 +61,70 @@ impl AcpConnection {
     pub(super) async fn resolve_recipe_from_meta(
         &self,
         meta: Option<&Meta>,
-    ) -> Result<Option<(Recipe, PathBuf)>, agent_client_protocol::Error> {
-        let resolved = if let Some(deeplink) = meta_string(meta, "recipeDeeplink")? {
+    ) -> Result<Option<SessionRecipe>, agent_client_protocol::Error> {
+        let (content, directory, assets) = if let Some(deeplink) =
+            meta_string(meta, "recipeDeeplink")?
+        {
             let recipe = recipe_deeplink::decode(&deeplink).map_err(|e| {
                 agent_client_protocol::Error::invalid_params().data(format!("recipeDeeplink: {e}"))
             })?;
-            Some((recipe, get_recipe_library_dir(true)))
+            (
+                recipe.to_yaml().invalid_params_err_ctx("recipe")?,
+                None,
+                RecipeAssets::default(),
+            )
         } else if let Some(id) = meta_string(meta, "recipeId")? {
             let path = self.resolve_recipe_path_by_id(&id).await?;
-            let recipe = load_recipe_from_path(&path).internal_err_ctx("Failed to load recipe")?;
-            let recipe_dir = path
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| get_recipe_library_dir(true));
-            Some((recipe, recipe_dir))
+            let file = read_recipe_file(path).internal_err_ctx("Failed to load recipe")?;
+            let token = meta_string(meta, "recipeAssetApproval")?;
+            let approval = {
+                let mut pending = self.pending_recipe_assets.lock().await;
+                if pending
+                    .get(&id)
+                    .is_some_and(|entry| token.as_deref() == Some(&entry.token))
+                {
+                    pending.remove(&id)
+                } else {
+                    None
+                }
+            };
+            let assets = match file
+                .asset_access(
+                    Config::global(),
+                    approval.as_ref().map(|entry| entry.revision.as_str()),
+                )
+                .invalid_params_err_ctx("recipe")?
+            {
+                RecipeAssetAccess::Approved(assets) => assets,
+                RecipeAssetAccess::NeedsApproval(request) => {
+                    let token = uuid::Uuid::now_v7().to_string();
+                    self.pending_recipe_assets.lock().await.insert(
+                        id,
+                        PendingRecipeAssetApproval {
+                            token: token.clone(),
+                            revision: request.revision,
+                        },
+                    );
+                    return Err(agent_client_protocol::Error::invalid_params().data(
+                        serde_json::json!({
+                            "reason": "recipe_assets_need_approval",
+                            "assets": {"source": request.source, "paths": request.paths, "approval": token},
+                        }),
+                    ));
+                }
+            };
+            (file.content, Some(file.parent_dir), assets)
         } else {
-            None
+            return Ok(None);
         };
-
-        if let Some((ref recipe, ref recipe_dir)) = resolved {
-            validate_recipe(recipe, recipe_dir)?;
-        }
-        Ok(resolved)
+        let recipe = validate_recipe_with_assets(&content, assets.clone())
+            .invalid_params_err_ctx("recipe")?;
+        Ok(Some(SessionRecipe {
+            recipe,
+            content,
+            directory,
+            assets,
+        }))
     }
 
     async fn resolve_recipe_path_by_id(
@@ -77,10 +134,9 @@ impl AcpConnection {
         if let Some(path) = self.recipe_path_cache.lock().await.get(id).cloned() {
             return Ok(path);
         }
-        let map: HashMap<String, PathBuf> = list_recipe_file_manifests()
-            .unwrap_or_default()
+        let map: HashMap<String, PathBuf> = local_recipes::list_local_recipe_paths()
             .into_iter()
-            .map(|manifest| (manifest.id, manifest.file_path))
+            .map(|path| (short_id_from_path(path.to_string_lossy().as_ref()), path))
             .collect();
         let resolved = map.get(id).cloned();
         *self.recipe_path_cache.lock().await = map;
@@ -94,6 +150,14 @@ impl AcpConnection {
         req: EncodeRecipeRequest,
     ) -> Result<EncodeRecipeResponse, agent_client_protocol::Error> {
         let recipe = recipe_from_dto(req.recipe)?;
+        if recipe
+            .sub_recipes
+            .as_ref()
+            .is_some_and(|recipes| !recipes.is_empty())
+        {
+            return Err(agent_client_protocol::Error::invalid_params()
+                .data("Recipe links cannot reference local sub-recipes"));
+        }
         let deeplink = match recipe_deeplink::encode(&recipe) {
             Ok(deeplink) => deeplink,
             Err(err) => {
@@ -241,7 +305,19 @@ impl AcpConnection {
         validate_recipe_without_dir(&recipe)?;
 
         let file_path = match req.id.as_ref() {
-            Some(id) => Some(self.resolve_recipe_path_by_id(id).await?),
+            Some(id) => {
+                let path = self.resolve_recipe_path_by_id(id).await?;
+                let file = read_recipe_file(&path).internal_err_ctx("Failed to load recipe")?;
+                if !file
+                    .declared_assets()
+                    .invalid_params_err_ctx("recipe")?
+                    .is_empty()
+                {
+                    return Err(agent_client_protocol::Error::invalid_params()
+                        .data("Edit this recipe file directly to preserve its template_assets declaration"));
+                }
+                Some(path)
+            }
             None => None,
         };
 
@@ -288,17 +364,14 @@ impl AcpConnection {
 
     fn render_recipe(
         &self,
-        recipe: &Recipe,
-        recipe_dir: &Path,
+        recipe: &SessionRecipe,
         values: HashMap<String, String>,
     ) -> Result<Option<Recipe>, agent_client_protocol::Error> {
-        let content = recipe.to_yaml().map_err(|e| {
-            agent_client_protocol::Error::invalid_params().data(format!("recipe: {e}"))
-        })?;
         let params: Vec<(String, String)> = values.into_iter().collect();
-        match build_recipe_from_template(
-            content,
-            recipe_dir,
+        match build_recipe_with_assets(
+            recipe.content.clone(),
+            recipe.directory.as_deref(),
+            recipe.assets.clone(),
             params,
             None::<fn(&str, &str) -> Result<String, anyhow::Error>>,
         ) {
@@ -314,15 +387,15 @@ impl AcpConnection {
         &self,
         cx: &ConnectionTo<Client>,
         session_id: &str,
-        recipe: Option<&(Recipe, PathBuf)>,
+        recipe: Option<&SessionRecipe>,
         parameter_scope_id: Option<&str>,
     ) -> Result<(Option<Recipe>, Option<HashMap<String, String>>), agent_client_protocol::Error>
     {
-        let Some((recipe, recipe_dir)) = recipe else {
+        let Some(recipe) = recipe else {
             return Ok((None, None));
         };
         let (rendered, values) = self
-            .render_recipe_with_params(cx, session_id, recipe, recipe_dir, parameter_scope_id)
+            .render_recipe_with_params(cx, session_id, recipe, parameter_scope_id)
             .await?;
         Ok((Some(rendered), values))
     }
@@ -331,14 +404,13 @@ impl AcpConnection {
         &self,
         cx: &ConnectionTo<Client>,
         session_id: &str,
-        recipe: &Recipe,
-        recipe_dir: &Path,
+        recipe: &SessionRecipe,
         parameter_scope_id: Option<&str>,
     ) -> Result<(Recipe, Option<HashMap<String, String>>), agent_client_protocol::Error> {
-        let parameters = recipe.parameters.clone().unwrap_or_default();
+        let parameters = recipe.recipe.parameters.clone().unwrap_or_default();
 
         if parameters.is_empty() || !self.supports_recipe_param_requests() {
-            return match self.render_recipe(recipe, recipe_dir, HashMap::new())? {
+            return match self.render_recipe(recipe, HashMap::new())? {
                 Some(rendered) => Ok((rendered, None)),
                 None => Err(agent_client_protocol::Error::invalid_params().data(
                     "recipe requires parameters but the client does not support recipeParameterRequests",
@@ -353,7 +425,7 @@ impl AcpConnection {
             return Err(recipe_params_cancelled_error());
         }
         let values = response.values;
-        match self.render_recipe(recipe, recipe_dir, values.clone())? {
+        match self.render_recipe(recipe, values.clone())? {
             Some(rendered) => Ok((rendered, Some(values))),
             None => Err(agent_client_protocol::Error::invalid_params()
                 .data("recipe still missing required parameters")),
@@ -409,15 +481,6 @@ fn save_recipe_validation_error(
         )
     };
     agent_client_protocol::Error::invalid_params().data(message)
-}
-
-fn validate_recipe(recipe: &Recipe, recipe_dir: &Path) -> Result<(), agent_client_protocol::Error> {
-    let yaml = recipe
-        .to_yaml()
-        .map_err(|e| agent_client_protocol::Error::invalid_params().data(format!("recipe: {e}")))?;
-    validate_recipe_template_from_content(&yaml, Some(recipe_dir.to_string_lossy().to_string()))
-        .map_err(|e| agent_client_protocol::Error::invalid_params().data(format!("recipe: {e}")))?;
-    Ok(())
 }
 
 fn validate_recipe_without_dir(recipe: &Recipe) -> Result<(), agent_client_protocol::Error> {

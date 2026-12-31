@@ -123,6 +123,38 @@ describe('createSession recipe consent gate', () => {
     );
   });
 
+  it.each([true, false])(
+    'requires companion consent even for a trusted recipe (%s)',
+    async (accepted) => {
+      mocks.hasAcceptedRecipeBefore.mockResolvedValue(true);
+      const assets = {
+        source: '/project/recipe.yaml',
+        paths: ['templates/base.yaml', 'partials/footer.txt'],
+        approval: 'approval-from-backend',
+      };
+      mocks.controllerCreateSession.mockRejectedValueOnce({
+        message: 'Companion approval required',
+        data: { reason: 'recipe_assets_need_approval', assets },
+      });
+      mocks.requestRecipeConsent.mockResolvedValue(accepted);
+
+      const result = createSession('/work', { recipeId: 'saved-1' });
+      if (accepted) {
+        await expect(result).resolves.toBe(session);
+        expect(mocks.controllerCreateSession).toHaveBeenCalledTimes(2);
+        expect(mocks.controllerCreateSession).toHaveBeenLastCalledWith(
+          '/work',
+          undefined,
+          expect.objectContaining({ recipeAssetApproval: assets.approval })
+        );
+      } else {
+        await expect(result).rejects.toSatisfy(isRecipeDeclined);
+        expect(mocks.controllerCreateSession).toHaveBeenCalledTimes(1);
+      }
+      expect(mocks.requestRecipeConsent).toHaveBeenCalledExactlyOnceWith({ assets });
+    }
+  );
+
   it('fails before session/new when a library recipe id is unknown', async () => {
     await expect(createSession('/work', { recipeId: 'missing' })).rejects.toThrow(/not found/);
     expect(mocks.controllerCreateSession).not.toHaveBeenCalled();

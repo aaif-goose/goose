@@ -3146,6 +3146,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Use default provider"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Allow Access"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Allow access to recipe companion files?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Cancel"
   },

@@ -8,8 +8,12 @@ use crate::mcp_utils::ToolResult;
 use chrono::Utc;
 use rmcp::model::{Annotations, ContentBlock, ErrorCode, ErrorData, Role, TextContent};
 
+use crate::config::Config;
 use crate::conversation::Conversation;
-use crate::recipe::validate_recipe::{recipe_file_format, validate_recipe_for_scheduling};
+use crate::recipe::read_recipe_file_content::RecipeFile;
+use crate::recipe::validate_recipe::{
+    recipe_file_format, validate_recipe_for_scheduling_with_assets,
+};
 use crate::scheduler::{
     open_regular_schedule_recipe, ValidatedScheduleRecipe, MAX_SCHEDULE_RECIPE_BYTES,
 };
@@ -177,12 +181,21 @@ impl ScheduleTool {
             .unwrap_or("background");
 
         let (content, canonical_recipe_path) = read_schedule_recipe(Path::new(recipe_path))?;
-        let recipe_dir = canonical_recipe_path
-            .parent()
-            .map(|path| path.to_string_lossy().into_owned());
-        validate_recipe_for_scheduling(
+        let source = RecipeFile {
+            content: content.clone(),
+            file_path: canonical_recipe_path.clone(),
+            parent_dir: canonical_recipe_path
+                .parent()
+                .unwrap_or(Path::new("."))
+                .to_path_buf(),
+        };
+        let assets = source
+            .remembered_assets(Config::global())
+            .map_err(|error| recipe_file_error(&error.to_string()))?;
+        let binding = assets.binding();
+        validate_recipe_for_scheduling_with_assets(
             &content,
-            recipe_dir,
+            assets,
             recipe_file_format(&canonical_recipe_path),
         )
         .map_err(|error| recipe_file_error(&error.to_string()))?;
@@ -204,6 +217,7 @@ impl ScheduleTool {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir,
+            recipe_assets: binding,
         };
 
         match scheduler

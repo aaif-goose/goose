@@ -1,10 +1,11 @@
+use crate::recipe::assets::RecipeAssets;
 use crate::recipe::read_recipe_file_content::read_parameter_file_content;
-use crate::recipe::validate_recipe::validate_recipe_template;
+use crate::recipe::validate_recipe::validate_authorized_recipe_template;
 use crate::recipe::{
     Recipe, RecipeParameter, RecipeParameterInputType, RecipeParameterRequirement,
     BUILT_IN_RECIPE_DIR_PARAM,
 };
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -18,16 +19,19 @@ pub enum RecipeError {
 
 fn render_recipe_template<F>(
     recipe_content: String,
-    recipe_dir: &Path,
+    recipe_dir: Option<&Path>,
+    assets: RecipeAssets,
     params: Vec<(String, String)>,
     user_prompt_fn: Option<F>,
 ) -> Result<(Option<Recipe>, Vec<String>)>
 where
     F: Fn(&str, &str) -> Result<String, anyhow::Error>,
 {
-    let recipe_dir_str = recipe_dir.display().to_string();
+    let recipe_dir_str = recipe_dir
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
 
-    let validated_recipe = validate_recipe_template(&recipe_content, Some(recipe_dir_str.clone()))?;
+    let validated_recipe = validate_authorized_recipe_template(&recipe_content, assets)?;
     let recipe_parameters = validated_recipe.recipe().parameters.clone();
 
     let (params_for_template, missing_params) =
@@ -51,9 +55,33 @@ pub fn build_recipe_from_template<F>(
 where
     F: Fn(&str, &str) -> Result<String, anyhow::Error>,
 {
-    let (rendered_recipe, missing_params) =
-        render_recipe_template(recipe_content, recipe_dir, params.clone(), user_prompt_fn)
-            .map_err(|source| RecipeError::Invalid { source })?;
+    build_recipe_with_assets(
+        recipe_content,
+        Some(recipe_dir),
+        RecipeAssets::default(),
+        params,
+        user_prompt_fn,
+    )
+}
+
+pub fn build_recipe_with_assets<F>(
+    recipe_content: String,
+    recipe_dir: Option<&Path>,
+    assets: RecipeAssets,
+    params: Vec<(String, String)>,
+    user_prompt_fn: Option<F>,
+) -> Result<Recipe, RecipeError>
+where
+    F: Fn(&str, &str) -> Result<String, anyhow::Error>,
+{
+    let (rendered_recipe, missing_params) = render_recipe_template(
+        recipe_content,
+        recipe_dir,
+        assets.clone(),
+        params,
+        user_prompt_fn,
+    )
+    .map_err(|source| RecipeError::Invalid { source })?;
 
     let Some(mut recipe) = rendered_recipe else {
         return Err(RecipeError::MissingParams {
@@ -63,7 +91,16 @@ where
 
     if let Some(ref mut sub_recipes) = recipe.sub_recipes {
         for sub_recipe in sub_recipes {
-            sub_recipe.path = resolve_sub_recipe_path(&sub_recipe.path, recipe_dir)?;
+            let mut bind = || -> Result<()> {
+                let dir = recipe_dir
+                    .context("Shared recipes have no local asset directory for sub-recipes")?;
+                let path = assets.relative_to_root(dir, &sub_recipe.path)?;
+                assets.get(&path)?;
+                sub_recipe.path = path;
+                sub_recipe.recipe_asset_binding = assets.binding();
+                Ok(())
+            };
+            bind().map_err(|source| RecipeError::Invalid { source })?;
         }
     }
 

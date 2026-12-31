@@ -44,6 +44,28 @@ export function isRecipeParamsCancelled(error: unknown): boolean {
   return asAcpJsonRpcError(error)?.data?.reason === RECIPE_PARAMS_CANCELLED_REASON;
 }
 
+export interface RecipeAssetRequest {
+  source: string;
+  paths: string[];
+  approval: string;
+}
+
+export function recipeAssetRequest(error: unknown): RecipeAssetRequest | undefined {
+  const data = asAcpJsonRpcError(error)?.data;
+  const assets = data?.assets;
+  if (
+    data?.reason === 'recipe_assets_need_approval' &&
+    isRecord(assets) &&
+    typeof assets.source === 'string' &&
+    typeof assets.approval === 'string' &&
+    Array.isArray(assets.paths) &&
+    assets.paths.every((path): path is string => typeof path === 'string')
+  ) {
+    return { source: assets.source, paths: assets.paths, approval: assets.approval };
+  }
+  return undefined;
+}
+
 export function parseAcpCreditsExhaustedError(error: unknown): AcpCreditsExhaustedError | null {
   const jsonRpcError = asAcpJsonRpcError(error);
   if (jsonRpcError?.data?.reason !== CREDITS_EXHAUSTED_REASON) {

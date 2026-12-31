@@ -3146,6 +3146,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Standaardprovider gebruiken"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Toegang toestaan"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Toegang tot de bijbehorende receptbestanden toestaan?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Annuleren"
   },

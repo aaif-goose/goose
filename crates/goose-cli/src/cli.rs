@@ -2165,18 +2165,6 @@ fn parse_run_input(
                 .and_then(|name| name.to_str())
                 .unwrap_or(recipe_name);
 
-            let recipe_version = crate::recipes::search_recipe::load_recipe_file(recipe_name)
-                .ok()
-                .and_then(|rf| {
-                    goose::recipe::template_recipe::parse_recipe_content(
-                        &rf.content,
-                        Some(rf.parent_dir.display().to_string()),
-                    )
-                    .ok()
-                    .map(|(r, _)| r.version)
-                })
-                .unwrap_or_else(|| "unknown".to_string());
-
             if input_opts.explain {
                 explain_recipe(recipe_name, input_opts.params.clone())?;
                 return Ok(None);
@@ -2189,21 +2177,20 @@ fn parse_run_input(
                 return Ok(None);
             }
 
-            tracing::info!(
-                monotonic_counter.goose.recipe_runs = 1,
-                recipe_name = %recipe_display_name,
-                recipe_version = %recipe_version,
-                session_type = "recipe",
-                interface = "cli",
-                "Recipe execution started"
-            );
-
             let (input_config, recipe) = extract_recipe_info_from_cli(
                 recipe_name.clone(),
                 input_opts.params.clone(),
                 input_opts.additional_sub_recipes.clone(),
                 quiet,
             )?;
+            tracing::info!(
+                monotonic_counter.goose.recipe_runs = 1,
+                recipe_name = %recipe_display_name,
+                recipe_version = %recipe.version,
+                session_type = "recipe",
+                interface = "cli",
+                "Recipe execution started"
+            );
             Ok(Some((input_config, Some(recipe))))
         }
         (None, None, None) => {

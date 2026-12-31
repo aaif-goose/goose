@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "使用默认提供商"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "允许访问"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "允许访问配方的附带文件吗？"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "取消"
   },

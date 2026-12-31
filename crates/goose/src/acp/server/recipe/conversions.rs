@@ -147,6 +147,7 @@ impl From<SubRecipeDto> for SubRecipe {
             values: dto.values,
             sequential_when_repeated: dto.sequential_when_repeated,
             description: dto.description,
+            recipe_asset_binding: None,
         }
     }
 }

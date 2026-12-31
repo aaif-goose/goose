@@ -1,16 +1,20 @@
 use anyhow::Result;
 use console::style;
-use goose::recipe::validate_recipe::validate_recipe_template_from_file;
+use goose::recipe::validate_recipe::{
+    validate_recipe_template_from_file, validate_recipe_with_assets,
+};
 use std::collections::HashMap;
 
 use crate::recipes::github_recipe::RecipeSource;
+use crate::recipes::recipe::authorize_recipe_assets;
 use crate::recipes::search_recipe::{list_available_recipes, load_recipe_file};
 use goose::recipe_deeplink;
 
 pub fn handle_validate(recipe_name: &str) -> Result<()> {
     // Load and validate the recipe file
     let recipe_file = load_recipe_file(recipe_name)?;
-    validate_recipe_template_from_file(&recipe_file).map_err(|err| {
+    let assets = authorize_recipe_assets(&recipe_file)?;
+    validate_recipe_with_assets(&recipe_file.content, assets).map_err(|err| {
         anyhow::anyhow!(
             "{} recipe file is invalid: {}",
             style("✗").red().bold(),
@@ -170,8 +174,16 @@ fn generate_deeplink(
     params: HashMap<String, String>,
 ) -> Result<(String, goose::recipe::Recipe)> {
     let recipe_file = load_recipe_file(recipe_name)?;
+    anyhow::ensure!(
+        recipe_file.declared_assets()?.is_empty(),
+        "Recipe links require a standalone recipe without template_assets"
+    );
     // Load the recipe file first to validate it
     let recipe = validate_recipe_template_from_file(&recipe_file)?;
+    anyhow::ensure!(
+        recipe.sub_recipes.as_ref().is_none_or(Vec::is_empty),
+        "Recipe links cannot reference local sub-recipes"
+    );
     match recipe_deeplink::encode(&recipe) {
         Ok(encoded) => {
             let mut full_url = format!("goose://recipe?config={}", encoded);

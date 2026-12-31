@@ -7,13 +7,13 @@ use crate::providers::get_from_registry;
 use crate::recipe::Recipe;
 use crate::session::{ExtensionData, Session, SessionType};
 
+use super::recipe::SessionRecipe;
 use super::AcpConnection;
 use agent_client_protocol::schema::v1::{Meta, NewSessionRequest, NewSessionResponse, SessionId};
 use agent_client_protocol::{Client, ConnectionTo};
 use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::thinking::ThinkingEffortSupport;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use tracing::warn;
 
 struct InitialSessionConfig {
@@ -84,7 +84,7 @@ impl AcpConnection {
         config: &Config,
         session: &Session,
         args: NewSessionRequest,
-        recipe: Option<(Recipe, PathBuf)>,
+        recipe: Option<SessionRecipe>,
         meta: NewSessionMetaFields,
     ) -> Result<NewSessionResponse, agent_client_protocol::Error> {
         self.configure_new_session(cx, config, session, args, recipe, meta)
@@ -126,7 +126,7 @@ impl AcpConnection {
         config: &Config,
         session: &Session,
         args: NewSessionRequest,
-        recipe: Option<(Recipe, PathBuf)>,
+        recipe: Option<SessionRecipe>,
         meta: NewSessionMetaFields,
     ) -> Result<(), agent_client_protocol::Error> {
         let recipe_parameter_scope_id = meta_string(args.meta.as_ref(), "recipeParameterScopeId")?;
@@ -277,15 +277,15 @@ fn meta_bool(meta: Option<&Meta>, key: &str) -> Result<bool, agent_client_protoc
     })
 }
 
-fn recipe_title(recipe: Option<&(Recipe, PathBuf)>) -> Option<&str> {
+fn recipe_title(recipe: Option<&SessionRecipe>) -> Option<&str> {
     recipe
-        .map(|(recipe, _)| recipe.title.trim())
+        .map(|recipe| recipe.recipe.title.trim())
         .filter(|title| !title.is_empty())
 }
 
 fn new_session_meta_fields(
     meta: Option<&Meta>,
-    recipe: Option<&(Recipe, PathBuf)>,
+    recipe: Option<&SessionRecipe>,
 ) -> Result<NewSessionMetaFields, agent_client_protocol::Error> {
     let session_title = meta_string(meta, "sessionTitle")?
         .map(|title| title.trim().to_string())

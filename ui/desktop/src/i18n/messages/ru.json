@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Использовать провайдера по умолчанию"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Разрешить доступ"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Разрешить доступ к сопутствующим файлам рецепта?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "Отмена"
   },

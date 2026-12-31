@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "デフォルトプロバイダーを使用"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "アクセスを許可"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "レシピの関連ファイルへのアクセスを許可しますか？"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "キャンセル"
   },

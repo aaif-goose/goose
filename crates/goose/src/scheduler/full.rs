@@ -18,9 +18,10 @@ use crate::conversation::Conversation;
 use crate::model_config::resolve_provider_and_model_config;
 #[cfg(feature = "telemetry")]
 use crate::posthog;
-use crate::recipe::build_recipe::build_recipe_from_template;
+use crate::recipe::build_recipe::build_recipe_with_assets;
+use crate::recipe::read_recipe_file_content::RecipeFile;
 use crate::recipe::validate_recipe::{
-    recipe_file_format, validate_recipe_for_scheduling, SchedulerRecipeError,
+    recipe_file_format, validate_recipe_for_scheduling_with_assets, SchedulerRecipeError,
 };
 use crate::recipe::Recipe;
 use crate::scheduler_trait::SchedulerTrait;
@@ -32,7 +33,9 @@ type JobsMap = HashMap<String, (JobId, ScheduledJob)>;
 
 use super::*;
 
-fn read_validated_schedule_recipe(source_path: &Path) -> Result<Vec<u8>, SchedulerError> {
+fn read_validated_schedule_recipe(
+    source_path: &Path,
+) -> Result<ValidatedScheduleRecipe, SchedulerError> {
     let mut source = open_regular_schedule_recipe(source_path).map_err(|error| {
         SchedulerError::RecipeLoadError(format!("Cannot read recipe file: {error}"))
     })?;
@@ -63,13 +66,23 @@ fn read_validated_schedule_recipe(source_path: &Path) -> Result<Vec<u8>, Schedul
     let content = std::str::from_utf8(&bytes).map_err(|_| {
         SchedulerError::RecipeLoadError(SchedulerRecipeError::GenericParse(format).to_string())
     })?;
-    let recipe_dir = source_path
-        .parent()
-        .map(|path| path.to_string_lossy().into_owned());
-    validate_recipe_for_scheduling(content, recipe_dir, format)
+    let file = RecipeFile {
+        content: content.to_string(),
+        file_path: source_path.to_path_buf(),
+        parent_dir: source_path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+    };
+    let assets = file
+        .remembered_assets(Config::global())
+        .map_err(|error| SchedulerError::RecipeLoadError(error.to_string()))?;
+    let binding = assets.binding();
+    validate_recipe_for_scheduling_with_assets(content, assets, format)
         .map_err(|error| SchedulerError::RecipeLoadError(error.to_string()))?;
 
-    Ok(bytes)
+    Ok(ValidatedScheduleRecipe {
+        bytes,
+        source: file.file_path,
+        assets: binding,
+    })
 }
 
 async fn persist_jobs(
@@ -287,26 +300,25 @@ impl Scheduler {
 
         let mut stored_job = original_job_spec;
         if make_copy {
-            let (original_recipe_path, recipe_bytes) =
-                if let Some(validated_recipe) = validated_recipe {
-                    (validated_recipe.source, validated_recipe.bytes)
-                } else {
-                    let original_recipe_path =
-                        Path::new(&stored_job.source).canonicalize().map_err(|e| {
-                            SchedulerError::RecipeLoadError(format!(
-                                "Recipe file not found: {}: {}",
-                                stored_job.source, e
-                            ))
-                        })?;
-                    if !original_recipe_path.is_file() {
-                        return Err(SchedulerError::RecipeLoadError(format!(
-                            "Recipe file not found: {}",
-                            stored_job.source
-                        )));
-                    }
-                    let recipe_bytes = read_validated_schedule_recipe(&original_recipe_path)?;
-                    (original_recipe_path, recipe_bytes)
-                };
+            let validated_recipe = if let Some(validated_recipe) = validated_recipe {
+                validated_recipe
+            } else {
+                let original_recipe_path =
+                    Path::new(&stored_job.source).canonicalize().map_err(|e| {
+                        SchedulerError::RecipeLoadError(format!(
+                            "Recipe file not found: {}: {}",
+                            stored_job.source, e
+                        ))
+                    })?;
+                if !original_recipe_path.is_file() {
+                    return Err(SchedulerError::RecipeLoadError(format!(
+                        "Recipe file not found: {}",
+                        stored_job.source
+                    )));
+                }
+                read_validated_schedule_recipe(&original_recipe_path)?
+            };
+            let original_recipe_path = validated_recipe.source;
 
             let scheduled_recipes_dir = self
                 .storage_path
@@ -322,7 +334,10 @@ impl Scheduler {
             let destination_filename = format!("{}.{}", stored_job.id, original_extension);
             let destination_recipe_path = scheduled_recipes_dir.join(destination_filename);
 
-            write_schedule_recipe_bytes(&destination_recipe_path, &recipe_bytes)?;
+            write_schedule_recipe_bytes(&destination_recipe_path, &validated_recipe.bytes)?;
+            if let Some(assets) = validated_recipe.assets {
+                stored_job.recipe_assets = Some(assets);
+            }
             stored_job.recipe_base_dir = original_recipe_path
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
@@ -381,6 +396,7 @@ impl Scheduler {
                         process_start_time: None,
                         parameters: vec![],
                         recipe_base_dir: None,
+                        recipe_assets: None,
                     };
                     self.add_scheduled_job(job, false).await
                 }
@@ -865,9 +881,17 @@ async fn execute_job(
         recipe_path.parent().unwrap_or(Path::new("."))
     };
 
-    let recipe: Recipe = build_recipe_from_template(
+    let assets = job
+        .recipe_assets
+        .as_ref()
+        .map(|binding| binding.assets(Config::global()))
+        .transpose()?
+        .unwrap_or_default();
+    assets.verify_source_contents(&recipe_content)?;
+    let recipe: Recipe = build_recipe_with_assets(
         recipe_content,
-        recipe_dir,
+        Some(recipe_dir),
+        assets,
         job.parameters.clone(),
         None::<fn(&str, &str) -> anyhow::Result<String>>,
     )
@@ -1204,7 +1228,9 @@ mod tests {
             .set_len(MAX_SCHEDULE_RECIPE_BYTES + 1)
             .unwrap();
 
-        let error = read_validated_schedule_recipe(&source).unwrap_err();
+        let Err(error) = read_validated_schedule_recipe(&source) else {
+            panic!("Expected validation to reject an oversized recipe");
+        };
 
         assert!(error.to_string().contains("exceeds the 1048576 byte limit"));
     }
@@ -1242,6 +1268,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler
@@ -1300,6 +1327,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         let error = scheduler.add_scheduled_job(job, true).await.unwrap_err();
@@ -1332,6 +1360,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -1379,6 +1408,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
         scheduler.add_scheduled_job(job, false).await.unwrap();
         let original_uuid = scheduler.jobs.lock().await["update_job"].0;
@@ -1447,6 +1477,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -1509,6 +1540,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
         scheduler.add_scheduled_job(job, true).await.unwrap();
 
@@ -1581,6 +1613,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -1635,6 +1668,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -1664,6 +1698,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler
@@ -1711,6 +1746,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         scheduler.add_scheduled_job(job, false).await.unwrap();
@@ -1764,6 +1800,7 @@ mod tests {
             process_start_time: Some(started_at),
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
         fs::write(
             &storage_path,
@@ -1821,6 +1858,7 @@ mod tests {
             process_start_time: None,
             parameters: vec![],
             recipe_base_dir: None,
+            recipe_assets: None,
         };
 
         let error = scheduler.add_scheduled_job(job, true).await.unwrap_err();

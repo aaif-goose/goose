@@ -203,6 +203,7 @@ settings:
             values: None,
             sequential_when_repeated: false,
             description: None,
+            recipe_asset_binding: None,
         }])
         .build()
         .expect("valid recipe");
@@ -792,6 +793,7 @@ prompt: check
         process_start_time: None,
         parameters: vec![],
         recipe_base_dir: None,
+        recipe_assets: None,
     };
     scheduler.add_scheduled_job(job, true).await?;
 

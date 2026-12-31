@@ -3041,6 +3041,12 @@
   "recipeModelSelector.useDefaultProvider": {
     "defaultMessage": "Varsayılan sağlayıcıyı kullan"
   },
+  "recipeWarningModal.allowAssetAccess": {
+    "defaultMessage": "Erişime izin ver"
+  },
+  "recipeWarningModal.assetApprovalTitle": {
+    "defaultMessage": "Tarifin ek dosyalarına erişime izin verilsin mi?"
+  },
   "recipeWarningModal.cancel": {
     "defaultMessage": "İptal"
   },

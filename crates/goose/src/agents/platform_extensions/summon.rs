@@ -5,9 +5,13 @@ use crate::agents::tool_execution::ToolCallContext;
 use crate::config::paths::Paths;
 use crate::config::{resolve_extensions_for_new_session, Config, GooseMode};
 use crate::conversation::message::Message;
-use crate::recipe::build_recipe::build_recipe_from_template;
+use crate::recipe::assets::RecipeAssets;
+use crate::recipe::build_recipe::build_recipe_with_assets;
 use crate::recipe::local_recipes::load_local_recipe_file;
-use crate::recipe::{Recipe, RecipeParameter, Response, Settings, RECIPE_FILE_EXTENSIONS};
+use crate::recipe::read_recipe_file_content::RecipeFile;
+use crate::recipe::{
+    Recipe, RecipeParameter, Response, Settings, SubRecipe, RECIPE_FILE_EXTENSIONS,
+};
 use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, ExtensionState};
 use crate::session::{Session, SessionType};
 use crate::sources::parse_frontmatter;
@@ -30,6 +34,22 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 pub static EXTENSION_NAME: &str = "summon";
+
+fn load_sub_recipe_file(recipe: &SubRecipe) -> Result<(RecipeFile, RecipeAssets)> {
+    let config = Config::global();
+    if let Some(binding) = &recipe.recipe_asset_binding {
+        let assets = binding.assets(config)?;
+        let file = assets.sub_recipe(&recipe.path)?;
+        return Ok((file, assets));
+    }
+    anyhow::ensure!(
+        Path::new(&recipe.path).is_absolute(),
+        "Sub-recipe paths must be approved from a local recipe"
+    );
+    let file = load_local_recipe_file(&recipe.path)?;
+    let assets = file.remembered_assets(config)?;
+    Ok((file, assets))
+}
 
 const SUBAGENT_DESCRIPTION_BUDGET: usize = 160;
 
@@ -686,8 +706,11 @@ impl SummonClient {
             return desc.clone();
         }
 
-        if let Ok(recipe_file) = load_local_recipe_file(&sr.path) {
-            if let Ok(recipe) = Recipe::from_content(&recipe_file.content) {
+        if let Ok((recipe_file, assets)) = load_sub_recipe_file(sr) {
+            if let Ok(recipe) = crate::recipe::validate_recipe::validate_recipe_with_assets(
+                &recipe_file.content,
+                assets,
+            ) {
                 let mut desc = recipe.description.clone();
 
                 if let Some(params) = &recipe.parameters {
@@ -1147,7 +1170,7 @@ impl SummonClient {
 
             if let Some(sub_recipes) = sub_recipes {
                 if let Some(sr) = sub_recipes.iter().find(|sr| sr.name == source.name) {
-                    let recipe_file = load_local_recipe_file(&sr.path).map_err(|e| {
+                    let (recipe_file, assets) = load_sub_recipe_file(sr).map_err(|e| {
                         format!("Failed to load subrecipe '{}': {}", source.name, e)
                     })?;
 
@@ -1155,9 +1178,10 @@ impl SummonClient {
                         merge_subrecipe_parameters(sr.values.as_ref(), params.parameters.as_ref());
                     let param_values: Vec<(String, String)> = merged.into_iter().collect();
 
-                    return build_recipe_from_template(
+                    return build_recipe_with_assets(
                         recipe_file.content,
-                        &recipe_file.parent_dir,
+                        Some(&recipe_file.parent_dir),
+                        assets,
                         param_values,
                         None::<fn(&str, &str) -> Result<String, anyhow::Error>>,
                     )
@@ -1167,6 +1191,9 @@ impl SummonClient {
         }
 
         let recipe_file = load_local_recipe_file(&source.path)
+            .map_err(|e| format!("Failed to load recipe '{}': {}", source.name, e))?;
+        let assets = recipe_file
+            .remembered_assets(Config::global())
             .map_err(|e| format!("Failed to load recipe '{}': {}", source.name, e))?;
 
         let param_values: Vec<(String, String)> = params
@@ -1185,9 +1212,10 @@ impl SummonClient {
             })
             .unwrap_or_default();
 
-        build_recipe_from_template(
+        build_recipe_with_assets(
             recipe_file.content,
-            &recipe_file.parent_dir,
+            Some(&recipe_file.parent_dir),
+            assets,
             param_values,
             None::<fn(&str, &str) -> Result<String, anyhow::Error>>,
         )

@@ -13,6 +13,7 @@ use crate::utils::contains_unicode_tags;
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
+pub mod assets;
 pub mod build_recipe;
 pub mod local_recipes;
 pub mod manifest;
@@ -132,6 +133,8 @@ pub struct SubRecipe {
     pub sequential_when_repeated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_asset_binding: Option<assets::RecipeAssetBinding>,
 }
 
 fn deserialize_value_map_as_string<'de, D>(
