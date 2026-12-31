@@ -632,7 +632,7 @@ impl SessionManager {
             .await
     }
 
-    async fn system_generated_name_update(
+    pub(crate) async fn system_generated_name_update(
         &self,
         id: &str,
         name: String,

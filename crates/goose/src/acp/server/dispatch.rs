@@ -21,7 +21,7 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
             // new_session/load_session on this connection. Set-once per
             // connection; the result is ignored on later requests.
             let _ = connection.client_cx.set(cx.clone());
-            connection.start_thinking_effort_update_forwarder(&cx).await;
+            connection.start_backend_update_forwarder(&cx).await;
 
             // InitializeRequest runs inline: it sets connection-scoped state
             // that later handlers read with defaults, so a pipelined
@@ -50,10 +50,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                     responder.respond(response)?;
                                     let session_setup =
                                         connection.prepare_session_setup_by_id(&session_id).await;
-                                    if let Err(error) = session_setup.and_then(|(session, totals, context_limit)| {
+                                    if let Err(error) = session_setup.and_then(|(session, backend, totals, context_limit)| {
                                         send_session_setup_notifications(
                                             &cx_clone,
                                             &session,
+                                            &backend,
                                             &totals,
                                             context_limit,
                                             connection.supports_goose_custom_notifications(),
@@ -90,10 +91,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                     let session_setup =
                                         connection.prepare_session_setup_by_id(&session_id).await;
                                     if let Err(error) = session_setup.and_then(
-                                        |(session, totals, context_limit)| {
+                                        |(session, backend, totals, context_limit)| {
                                             send_session_setup_notifications(
                                                 &cx_clone,
                                                 &session,
+                                                &backend,
                                                 &totals,
                                                 context_limit,
                                                 connection.supports_goose_custom_notifications(),
@@ -317,10 +319,11 @@ impl HandleDispatchFrom<Client> for AcpConnectionHandler {
                                     responder.respond(response)?;
                                     let session_setup =
                                         connection.prepare_session_setup_by_id(&session_id).await;
-                                    if let Err(error) = session_setup.and_then(|(session, totals, context_limit)| {
+                                    if let Err(error) = session_setup.and_then(|(session, backend, totals, context_limit)| {
                                         send_session_setup_notifications(
                                             &cx_spawn,
                                             &session,
+                                            &backend,
                                             &totals,
                                             context_limit,
                                             connection.supports_goose_custom_notifications(),

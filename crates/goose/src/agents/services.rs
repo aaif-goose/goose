@@ -11,8 +11,8 @@ use tracing_futures::Instrument;
 
 use super::gen_ai_telemetry;
 use super::tool_confirmation_coordinator::{ActiveTurnGuard, ConfirmationAnswer};
-use crate::acp::explained;
 use crate::acp::handoff::bounded_handoff_memo;
+use crate::acp::{explained, AgentSession};
 use crate::action_required_manager::ElicitationOutcome;
 use crate::agents::extension::{ExtensionConfig, ExtensionError, ExtensionResult};
 use crate::agents::extension_manager::{
@@ -801,7 +801,7 @@ impl StateMachineServices {
     }
 
     /// Never builds the backend, so the question does not start an agent.
-    async fn runs_on_agent(&self, session: &Session) -> bool {
+    pub(crate) async fn runs_on_agent(&self, session: &Session) -> bool {
         match self.providers.pinned(session).await {
             Some(backend) => matches!(backend, Backend::Agent(_)),
             None => match provider_name_for(session) {
@@ -1150,14 +1150,15 @@ impl StateMachineServices {
         self.emit_hooks_for_saved_prompt(&session_config.id).await?;
 
         if !self.disable_session_naming {
-            let provider = match self.backend(&session_config.id).await? {
-                Backend::Provider(provider) => Some(provider),
+            let backend = self.backend(&session_config.id).await?;
+            let provider = match &backend {
+                Backend::Provider(provider) => Some(provider.clone()),
                 Backend::Agent(_) => None,
             };
             let manager = session_manager.clone();
             let tx = self.runtime.session_names(&session_id);
             let id = session_id.clone();
-            tokio::spawn(async move {
+            let name_session = async move {
                 match manager.maybe_update_name(&id, provider).await {
                     Ok(Some(update)) => {
                         if let Some(tx) = tx {
@@ -1169,10 +1170,62 @@ impl StateMachineServices {
                     Ok(None) => {}
                     Err(e) => tracing::warn!("Failed to generate session description: {}", e),
                 }
-            });
+            };
+            match backend {
+                Backend::Provider(_) => {
+                    tokio::spawn(name_session);
+                }
+                // The name made from the first message is written before the agent's
+                // title is followed, and not at all once there is a title, so it cannot
+                // land on top of one.
+                Backend::Agent(agent) => {
+                    if agent.agent.snapshot().title.is_none() {
+                        name_session.await;
+                    }
+                    agent
+                        .title_followed
+                        .call_once(|| self.follow_title(&session_id, &agent));
+                }
+            }
         }
 
         Ok(self.turn(session_config, cancel, turn_guard, true))
+    }
+
+    // The agent names its session when it likes, often after the turn that gave it the
+    // subject, so its title is followed for as long as the agent lives.
+    fn follow_title(self: &Arc<Self>, session_id: &str, agent: &AgentSession) {
+        let mut snapshots = agent.agent.subscribe();
+        let services = Arc::downgrade(self);
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let mut named = None;
+            loop {
+                let title = snapshots.borrow_and_update().title.clone();
+                if let Some(title) = title.filter(|title| named.as_ref() != Some(title)) {
+                    let Some(services) = services.upgrade() else {
+                        return;
+                    };
+                    match services
+                        .session_manager
+                        .system_generated_name_update(&session_id, title.clone())
+                        .await
+                    {
+                        Ok(Some(update)) => {
+                            if let Some(tx) = services.runtime.session_names(&session_id) {
+                                let _ = tx.send(update);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => warn!("Failed to name the session after its agent's title: {e}"),
+                    }
+                    named = Some(title);
+                }
+                if snapshots.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Runs a subagent on the conversation saved for it.
