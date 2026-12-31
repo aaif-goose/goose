@@ -40,16 +40,28 @@ struct Frontmatter {
 fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     content: &str,
 ) -> Result<Option<(T, String)>, serde_yaml::Error> {
-    let parts: Vec<&str> = content.split("---").collect();
-    if parts.len() < 3 {
+    let Some((yaml_content, body)) = split_frontmatter(content) else {
         return Ok(None);
-    }
+    };
 
-    let yaml_content = parts[1].trim();
-    let metadata: T = serde_yaml::from_str(yaml_content)?;
+    let metadata: T = serde_yaml::from_str(yaml_content.trim())?;
+    Ok(Some((metadata, body.trim().to_string())))
+}
 
-    let body = parts[2..].join("---").trim().to_string();
-    Ok(Some((metadata, body)))
+/// Splits `content` into its frontmatter and body. The frontmatter opens at the first line that is
+/// only `---`, so a comment above it is skipped, and ends at the next one, so `---` inside a value
+/// or in the body is kept.
+fn split_frontmatter(content: &str) -> Option<(String, String)> {
+    let lines: Vec<&str> = content
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .split_inclusive('\n')
+        .collect();
+    let is_delimiter = |line: &&str| line.trim_end() == "---";
+    let open = lines.iter().position(is_delimiter)?;
+    let rest = &lines[open + 1..];
+    let close = rest.iter().position(is_delimiter)?;
+    Some((rest[..close].concat(), rest[close + 1..].concat()))
 }
 
 fn parse_skill_content(content: &str, path: &Path, global: bool, writable: bool) -> Option<Skill> {

@@ -20,16 +20,32 @@ use tracing::warn;
 pub fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     content: &str,
 ) -> Result<Option<(T, String)>, serde_yaml::Error> {
-    let parts: Vec<&str> = content.split("---").collect();
-    if parts.len() < 3 {
+    let Some((_, yaml_content, body)) = split_frontmatter(content) else {
         return Ok(None);
-    }
+    };
 
-    let yaml_content = parts[1].trim();
-    let metadata: T = serde_yaml::from_str(yaml_content)?;
+    let metadata: T = serde_yaml::from_str(yaml_content.trim())?;
+    Ok(Some((metadata, body.trim().to_string())))
+}
 
-    let body = parts[2..].join("---").trim().to_string();
-    Ok(Some((metadata, body)))
+/// Splits `content` into the text above its frontmatter, the frontmatter and the body. The
+/// frontmatter opens at the first line that is only `---`, so a comment above it is allowed, and
+/// ends at the next one, so `---` inside a value or in the body is kept.
+pub(crate) fn split_frontmatter(content: &str) -> Option<(String, String, String)> {
+    let lines: Vec<&str> = content
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .split_inclusive('\n')
+        .collect();
+    let is_delimiter = |line: &&str| line.trim_end() == "---";
+    let open = lines.iter().position(is_delimiter)?;
+    let rest = &lines[open + 1..];
+    let close = rest.iter().position(is_delimiter)?;
+    Some((
+        lines[..open].concat(),
+        rest[..close].concat(),
+        rest[close + 1..].concat(),
+    ))
 }
 
 fn require_mutable_type(source_type: SourceType) -> Result<(), Error> {
@@ -2140,5 +2156,156 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{:?}", err).contains("not found"));
+    }
+
+    #[test]
+    fn update_keeps_description_and_metadata_containing_dashes() {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().to_str().unwrap();
+        let description = "Write release notes --- not marketing copy";
+        let properties = HashMap::from([("owner".to_string(), serde_json::json!("docs-team"))]);
+
+        let created = create_source(
+            SourceType::Skill,
+            "release-notes",
+            description,
+            "Steps go here.\n\n---\n\nMore steps.",
+            false,
+            Some(project),
+            properties.clone(),
+        )
+        .unwrap();
+
+        let listed = list_sources(Some(SourceType::Skill), Some(project), false).unwrap();
+        let skill = listed.iter().find(|s| s.name == "release-notes").unwrap();
+        assert_eq!(skill.description, description);
+        assert_eq!(skill.properties, properties);
+        assert_eq!(skill.content, "Steps go here.\n\n---\n\nMore steps.");
+
+        let updated = update_source_with_roots(
+            SourceType::Skill,
+            created.path.as_str(),
+            "release-notes",
+            description,
+            "New steps.",
+            UpdateSourceOptions {
+                properties: None,
+                additional_roots: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.description, description);
+        assert_eq!(updated.properties, properties);
+
+        let raw = std::fs::read_to_string(PathBuf::from(&created.path).join("SKILL.md")).unwrap();
+        let (meta, body) = parse_frontmatter::<crate::skills::SkillFrontmatter>(&raw)
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta.description, description);
+        assert_eq!(meta.metadata, properties);
+        assert_eq!(body, "New steps.");
+    }
+
+    #[test]
+    fn skill_with_a_comment_above_its_frontmatter_is_listed_and_keeps_metadata() {
+        let tmp = TempDir::new().unwrap();
+        let project = tmp.path().to_str().unwrap();
+        let skill_dir = tmp.path().join(".agents").join("skills").join("licensed");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "<!-- license -->\n---\nname: licensed\ndescription: A licensed skill\nmetadata:\n  owner: docs-team\n---\nBody",
+        )
+        .unwrap();
+        let properties = HashMap::from([("owner".to_string(), serde_json::json!("docs-team"))]);
+
+        let listed = list_sources(Some(SourceType::Skill), Some(project), false).unwrap();
+        let skill = listed.iter().find(|s| s.name == "licensed").unwrap();
+        assert_eq!(skill.description, "A licensed skill");
+        assert_eq!(skill.properties, properties);
+        assert_eq!(skill.content, "Body");
+
+        let updated = update_source_with_roots(
+            SourceType::Skill,
+            skill.path.as_str(),
+            "licensed",
+            "A licensed skill",
+            "New body",
+            UpdateSourceOptions {
+                properties: None,
+                additional_roots: &[],
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.properties, properties);
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct TestFrontmatter {
+        name: String,
+    }
+
+    fn parse(content: &str) -> Option<(String, String)> {
+        parse_frontmatter::<TestFrontmatter>(content)
+            .unwrap()
+            .map(|(meta, body)| (meta.name, body))
+    }
+
+    #[test]
+    fn frontmatter_closes_on_the_next_delimiter_line() {
+        let expected = Some(("a".to_string(), "body".to_string()));
+        assert_eq!(parse("---\nname: a\n---\nbody"), expected);
+        assert_eq!(parse("---\r\nname: a\r\n---\r\nbody\r\n"), expected);
+        assert_eq!(parse("---  \nname: a\n---\t\nbody"), expected);
+        assert_eq!(parse("\u{feff}---\nname: a\n---\nbody"), expected);
+        assert_eq!(parse("\n\n---\nname: a\n---\nbody"), expected);
+        assert_eq!(
+            parse("---\nname: a\n---"),
+            Some(("a".to_string(), String::new()))
+        );
+        assert_eq!(
+            parse("---\nname: a\n---\nintro\n---\nmore"),
+            Some(("a".to_string(), "intro\n---\nmore".to_string()))
+        );
+        assert_eq!(
+            parse("---\nname: 'a --- b'\n---\nbody"),
+            Some(("a --- b".to_string(), "body".to_string()))
+        );
+    }
+
+    #[test]
+    fn frontmatter_opens_on_the_first_delimiter_line() {
+        let expected = Some(("a".to_string(), "body".to_string()));
+        for content in [
+            "<!-- license -->\n---\nname: a\n---\nbody",
+            "<!-- license -->\r\n---\r\nname: a\r\n---\r\nbody\r\n",
+            "\u{feff}<!-- license -->\n\n---\nname: a\n---\nbody",
+            "<!--\nlicense --- see LICENSE\n-->\n---\nname: a\n---\nbody",
+            "# Title\n---\nname: a\n---\nbody",
+        ] {
+            assert_eq!(parse(content), expected, "{content:?}");
+        }
+        assert_eq!(
+            parse("<!-- license -->\n---\nname: a\n---\nintro\n---\nmore"),
+            Some(("a".to_string(), "intro\n---\nmore".to_string()))
+        );
+        assert_eq!(parse("<!-- license -->\n---\nname: a\nbody"), None);
+        // Rules in a file without frontmatter do not turn the text between them into metadata.
+        assert!(
+            parse_frontmatter::<TestFrontmatter>("intro\n\n---\n\nprose\n\n---\nmore").is_err()
+        );
+    }
+
+    #[test]
+    fn frontmatter_needs_an_opening_and_a_closing_delimiter_line() {
+        assert_eq!(parse("name: a\n---\nbody"), None);
+        assert_eq!(parse("intro --- name: a --- body"), None);
+        assert_eq!(parse("---\nname: a\nbody"), None);
+        assert_eq!(parse("--- name: a\n---\nbody"), None);
+        assert_eq!(parse("----\nname: a\n----\nbody"), None);
+        assert_eq!(parse("---\nname: a\n  ---\nbody"), None);
+        assert_eq!(parse(""), None);
+        assert_eq!(parse("---"), None);
+        assert!(parse_frontmatter::<TestFrontmatter>("---\n---\nbody").is_err());
     }
 }

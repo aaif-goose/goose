@@ -475,30 +475,20 @@ fn rewrite_skill_name(skill_file: &Path, name: &str) -> Result<()> {
 }
 
 fn rewrite_skill_content_name(raw: &str, name: &str) -> Result<String> {
-    if !raw.trim_start().starts_with("---") {
+    let Some((above, yaml_content, body)) = crate::sources::split_frontmatter(raw) else {
         return Ok(build_skill_md(name, raw));
-    }
-
-    let mut parts = raw.splitn(3, "---");
-    let prefix = parts.next().unwrap_or_default();
-    let yaml_content = parts.next().unwrap_or_default();
-    let body = parts.next().unwrap_or_default();
-
-    if !prefix.trim().is_empty() || body.is_empty() {
+    };
+    let Ok(mut metadata) = serde_yaml::from_str::<serde_yaml::Mapping>(yaml_content.trim()) else {
         return Ok(build_skill_md(name, raw));
-    }
-
-    let mut metadata = serde_yaml::from_str::<serde_yaml::Mapping>(yaml_content.trim())
-        .unwrap_or_else(|_| serde_yaml::Mapping::new());
+    };
     metadata.insert(
         serde_yaml::Value::String("name".to_string()),
         serde_yaml::Value::String(name.to_string()),
     );
 
     Ok(format!(
-        "---\n{}---{}",
-        serde_yaml::to_string(&metadata)?,
-        body
+        "{above}---\n{}---\n{body}",
+        serde_yaml::to_string(&metadata)?
     ))
 }
 
@@ -591,6 +581,89 @@ mod tests {
         .unwrap();
         assert_eq!(metadata["source"], "https://example.invalid/repo.git");
         assert_eq!(metadata["auto_update"], false);
+    }
+
+    fn install_and_discover(skill_md: &str) -> Vec<oi_kit_agent::skills::Skill> {
+        let install_root = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        fs::write(repo.path().join("plugin.json"), r#"{"name":"docs"}"#).unwrap();
+        let skill_dir = repo.path().join("skills").join("release-notes");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(skill_dir.join("SKILL.md"), skill_md).unwrap();
+
+        let installed = install_from_manifest(
+            "https://example.invalid/docs.git",
+            repo.path(),
+            install_root.path(),
+            &PluginInstallOptions::default(),
+            None,
+        )
+        .unwrap();
+        oi_kit_agent::skills::discover_skills(
+            installed_skill_dirs(&installed.directory)
+                .into_iter()
+                .map(|path| oi_kit_agent::skills::SkillRoot {
+                    path,
+                    global: true,
+                    writable: true,
+                    preserve_path: true,
+                }),
+        )
+    }
+
+    #[test]
+    fn installed_skills_keep_their_frontmatter() {
+        let skill_md = "---\nname: release-notes\ndescription: 'Write release notes --- not marketing copy'\nmetadata:\n  owner: docs-team\n---\n\nSteps.\n\n---\n\nMore --- steps.\n";
+        for content in [
+            skill_md.to_string(),
+            skill_md.replace('\n', "\r\n"),
+            format!("\u{feff}{skill_md}"),
+            format!("<!-- license -->\n{skill_md}"),
+        ] {
+            let skills = install_and_discover(&content);
+            assert_eq!(skills.len(), 1, "{content:?}");
+            assert_eq!(skills[0].name, "docs:release-notes");
+            assert_eq!(
+                skills[0].description,
+                "Write release notes --- not marketing copy"
+            );
+            assert_eq!(
+                skills[0].properties.get("owner"),
+                Some(&serde_json::json!("docs-team"))
+            );
+            assert_eq!(
+                skills[0].content.replace("\r\n", "\n"),
+                "Steps.\n\n---\n\nMore --- steps."
+            );
+        }
+    }
+
+    #[test]
+    fn installed_skills_without_usable_frontmatter_keep_their_text() {
+        for content in [
+            "Steps.",
+            "Intro.\n\n---\n\nSteps.\n\n---\n\nMore steps.",
+            "---\nname: release-notes\nSteps.",
+            "---\ndescription: Use this: for notes\n---\nSteps.",
+        ] {
+            let skills = install_and_discover(content);
+            assert_eq!(skills.len(), 1, "{content:?}");
+            assert_eq!(skills[0].name, "docs:release-notes");
+            assert_eq!(skills[0].content, content);
+        }
+    }
+
+    #[test]
+    fn rewriting_a_skill_name_keeps_text_above_the_frontmatter() {
+        assert_eq!(
+            rewrite_skill_content_name("<!-- license -->\n---\nname: a\n---\nbody", "docs:a")
+                .unwrap(),
+            "<!-- license -->\n---\nname: docs:a\n---\nbody"
+        );
+        assert_eq!(
+            rewrite_skill_content_name("---\nname: a\ndescription: b\n---", "docs:a").unwrap(),
+            "---\nname: docs:a\ndescription: b\n---\n"
+        );
     }
 
     #[test]
