@@ -138,6 +138,7 @@ impl SecurityManager {
             scanner
         });
 
+        let capture_message_content = crate::agents::gen_ai_telemetry::capture_message_content();
         let mut results = Vec::new();
 
         tracing::debug!(
@@ -158,8 +159,9 @@ impl SecurityManager {
                 if analysis_result.is_malicious {
                     let finding_id = format!("SEC-{}", Uuid::new_v4().simple());
 
-                    let tool_call_json =
-                        serde_json::to_string(&tool_call).unwrap_or_else(|_| "{}".to_string());
+                    let tool_call_json = capture_message_content.then(|| {
+                        serde_json::to_string(&tool_call).unwrap_or_else(|_| "{}".to_string())
+                    });
 
                     tracing::warn!(
                         monotonic_counter.goose.prompt_injection_finding = 1,
@@ -172,7 +174,7 @@ impl SecurityManager {
                         security.explanation = %sanitized_explanation,
                         tool.name = %tool_call.name,
                         tool.request_id = %tool_request.id,
-                        tool.call_json = %tool_call_json,
+                        tool.call_json = tool_call_json.as_deref(),
                         "prompt injection scan: finding above threshold"
                     );
                     results.push(SecurityResult {
@@ -184,8 +186,9 @@ impl SecurityManager {
                         tool_request_id: tool_request.id.clone(),
                     });
                 } else if analysis_result.scanned {
-                    let tool_call_json =
-                        serde_json::to_string(&tool_call).unwrap_or_else(|_| "{}".to_string());
+                    let tool_call_json = capture_message_content.then(|| {
+                        serde_json::to_string(&tool_call).unwrap_or_else(|_| "{}".to_string())
+                    });
 
                     tracing::info!(
                         monotonic_counter.goose.prompt_injection_tool_call_passed = 1,
@@ -197,7 +200,7 @@ impl SecurityManager {
                         security.threat_type = "command_injection",
                         tool.name = %tool_call.name,
                         tool.request_id = %tool_request.id,
-                        tool.call_json = %tool_call_json,
+                        tool.call_json = tool_call_json.as_deref(),
                         "prompt injection scan: tool call passed"
                     );
                 }
@@ -232,5 +235,114 @@ impl SecurityManager {
 impl Default for SecurityManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::gen_ai_telemetry::CAPTURE_MESSAGE_CONTENT_ENV;
+    use goose_test_support::otel::clear_otel_env;
+    use rmcp::{model::CallToolRequestParams, object};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use tracing::field::{Field, Visit};
+    use tracing::Event;
+    use tracing_subscriber::layer::{Context, Layer};
+    use tracing_subscriber::prelude::*;
+
+    type CapturedEvents = Arc<Mutex<Vec<(String, HashMap<String, String>)>>>;
+
+    #[derive(Clone, Default)]
+    struct EventCapture(CapturedEvents);
+
+    struct FieldVisitor(HashMap<String, String>);
+
+    impl Visit for FieldVisitor {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            self.0
+                .insert(field.name().to_string(), format!("{value:?}"));
+        }
+
+        fn record_str(&mut self, field: &Field, value: &str) {
+            self.0.insert(field.name().to_string(), value.to_string());
+        }
+    }
+
+    impl<S: tracing::Subscriber> Layer<S> for EventCapture {
+        fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+            let mut visitor = FieldVisitor(HashMap::new());
+            event.record(&mut visitor);
+            let message = visitor.0.get("message").cloned().unwrap_or_default();
+            self.0.lock().unwrap().push((message, visitor.0));
+        }
+    }
+
+    fn shell_tool_request(id: &str, command: &str) -> ToolRequest {
+        ToolRequest {
+            id: id.to_string(),
+            tool_call: Ok(
+                CallToolRequestParams::new("shell").with_arguments(object!({ "command": command }))
+            ),
+            metadata: None,
+            tool_meta: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_call_json_respects_content_capture_setting() {
+        let manager = SecurityManager::new();
+        let requests = vec![shell_tool_request("req-1", "echo SECRET-WORD-12345")];
+
+        let fields_when_off = {
+            let _env = clear_otel_env(&[
+                ("SECURITY_PROMPT_ENABLED_OVERRIDE", "true"),
+                (CAPTURE_MESSAGE_CONTENT_ENV, "false"),
+            ]);
+            let capture = EventCapture::default();
+            let subscriber = tracing_subscriber::registry().with(capture.clone());
+            let _guard = tracing::subscriber::set_default(subscriber);
+
+            manager.analyze_tool_requests(&requests, &[]).await.unwrap();
+            let events = capture.0.lock().unwrap();
+            events
+                .iter()
+                .find(|(msg, _)| msg == "prompt injection scan: tool call passed")
+                .map(|(_, fields)| fields.clone())
+                .expect("expected prompt injection scan passed event")
+        };
+
+        assert!(!fields_when_off.contains_key("tool.call_json"));
+        assert_eq!(
+            fields_when_off.get("tool.name").map(String::as_str),
+            Some("shell")
+        );
+        assert_eq!(
+            fields_when_off.get("tool.request_id").map(String::as_str),
+            Some("req-1")
+        );
+
+        let fields_when_on = {
+            let _env = clear_otel_env(&[
+                ("SECURITY_PROMPT_ENABLED_OVERRIDE", "true"),
+                (CAPTURE_MESSAGE_CONTENT_ENV, "true"),
+            ]);
+            let capture = EventCapture::default();
+            let subscriber = tracing_subscriber::registry().with(capture.clone());
+            let _guard = tracing::subscriber::set_default(subscriber);
+
+            manager.analyze_tool_requests(&requests, &[]).await.unwrap();
+            let events = capture.0.lock().unwrap();
+            events
+                .iter()
+                .find(|(msg, _)| msg == "prompt injection scan: tool call passed")
+                .map(|(_, fields)| fields.clone())
+                .expect("expected prompt injection scan passed event")
+        };
+
+        let call_json = fields_when_on
+            .get("tool.call_json")
+            .expect("expected tool.call_json when content capture is enabled");
+        assert!(call_json.contains("SECRET-WORD-12345"));
     }
 }
