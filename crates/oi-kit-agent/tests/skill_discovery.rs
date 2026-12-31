@@ -126,3 +126,40 @@ fn keeps_dashes_inside_frontmatter_values_and_body() -> anyhow::Result<()> {
     assert_eq!(skills[0].content, "Steps.\r\n---\r\nMore steps.");
     Ok(())
 }
+
+#[test]
+fn finds_skills_with_a_comment_above_the_frontmatter() -> anyhow::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("skills");
+    for (name, newline) in [("lf", "\n"), ("crlf", "\r\n")] {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir)?;
+        let content =
+            format!("<!-- license -->\n---\nname: {name}\ndescription: A test skill\n---\nBody\n");
+        fs::write(dir.join("SKILL.md"), content.replace('\n', newline))?;
+    }
+    fs::create_dir_all(root.join("notes"))?;
+    fs::write(
+        root.join("notes/SKILL.md"),
+        "Notes\n\n---\n\nNo frontmatter here.\n\n---\n\nMore notes.\n",
+    )?;
+
+    let mut skills = discover_skills([skill_root(&root, false)]);
+    skills.sort_by(|left, right| left.name.cmp(&right.name));
+
+    assert_eq!(
+        skills
+            .iter()
+            .map(|skill| (
+                skill.name.as_str(),
+                skill.description.as_str(),
+                skill.content.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("crlf", "A test skill", "Body"),
+            ("lf", "A test skill", "Body")
+        ]
+    );
+    Ok(())
+}

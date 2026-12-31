@@ -48,19 +48,19 @@ fn parse_frontmatter<T: for<'de> Deserialize<'de>>(
     Ok(Some((metadata, body.trim().to_string())))
 }
 
-/// Splits `content` into its frontmatter and body. The frontmatter must open with a `---` line
-/// and ends at the next line that is only `---`, so `---` inside a value or in the body is kept.
+/// Splits `content` into its frontmatter and body. The frontmatter opens at the first line that is
+/// only `---`, so a comment above it is skipped, and ends at the next one, so `---` inside a value
+/// or in the body is kept.
 fn split_frontmatter(content: &str) -> Option<(String, String)> {
     let lines: Vec<&str> = content
         .trim_start_matches('\u{feff}')
         .trim_start()
         .split_inclusive('\n')
         .collect();
-    let (opening, rest) = lines.split_first()?;
-    if opening.trim_end() != "---" {
-        return None;
-    }
-    let close = rest.iter().position(|line| line.trim_end() == "---")?;
+    let is_delimiter = |line: &&str| line.trim_end() == "---";
+    let open = lines.iter().position(is_delimiter)?;
+    let rest = &lines[open + 1..];
+    let close = rest.iter().position(is_delimiter)?;
     Some((rest[..close].concat(), rest[close + 1..].concat()))
 }
 
