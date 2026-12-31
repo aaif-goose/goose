@@ -2116,6 +2116,33 @@ impl AcpConnection {
         Ok(session)
     }
 
+    async fn load_completed_tool_calls(&self, session_id: &str) -> HashSet<String> {
+        let Ok(session) = self
+            .services
+            .session_manager
+            .get_session(session_id, true)
+            .await
+        else {
+            return HashSet::new();
+        };
+        session
+            .conversation
+            .map(|conversation| {
+                conversation
+                    .messages()
+                    .iter()
+                    .flat_map(|message| message.content.iter())
+                    .filter_map(|content| match content {
+                        MessageContent::ToolResponse(tool_response) => {
+                            Some(tool_response.id.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     async fn forward_agent_stream(
         &self,
         cx: &ConnectionTo<Client>,
@@ -2127,6 +2154,7 @@ impl AcpConnection {
         let mut output_token_limit_reached = false;
         let mut output_limit = OutputTokenLimitTracker::default();
         let mut tool_requests = HashMap::new();
+        let mut completed_tool_calls = self.load_completed_tool_calls(session_id).await;
         let mut chain_tracker = ToolChainTracker::default();
         let mut last_message_was_error = false;
         let mut context_limit = None;
@@ -2173,6 +2201,7 @@ impl AcpConnection {
                                 None
                             }
                             MessageContent::ToolResponse(tool_response) => {
+                                completed_tool_calls.insert(tool_response.id.clone());
                                 chain_tracker.record_response(&tool_response.id)
                             }
                             content if breaks_consecutive_tool_calls(content) => {
@@ -2187,9 +2216,12 @@ impl AcpConnection {
                     }
                 }
                 Ok(crate::agents::AgentEvent::McpNotification((request_id, notification))) => {
-                    if let Some(update) =
-                        tool_notifications::tool_notification_update(request_id, notification)
-                    {
+                    let is_completed = completed_tool_calls.contains(&request_id);
+                    if let Some(update) = tool_notifications::tool_notification_update(
+                        request_id,
+                        notification,
+                        is_completed,
+                    ) {
                         let tool_call_notifier = ToolCallNotifier::new(cx, acp_session_id);
                         tool_call_notifier.send_update(update)?;
                     }
@@ -3779,6 +3811,95 @@ print(\"hello, world\")
             response.protocol_version,
             agent_client_protocol::schema::ProtocolVersion::V1
         );
+    }
+
+    #[tokio::test]
+    #[expect(deprecated)]
+    async fn load_completed_tool_calls_seeds_persisted_tool_responses() {
+        let root = tempfile::tempdir().unwrap();
+        let session_manager = Arc::new(SessionManager::new(root.path().to_path_buf()));
+        let session = session_manager
+            .create_session(
+                root.path().to_path_buf(),
+                "persisted tool responses".to_string(),
+                SessionType::User,
+                GooseMode::Auto,
+            )
+            .await
+            .unwrap();
+        session_manager
+            .add_message(
+                &session.id,
+                &Message::assistant()
+                    .with_tool_request(
+                        "delegate-done",
+                        Ok(rmcp::model::CallToolRequestParams::new("delegate")),
+                    )
+                    .with_tool_request(
+                        "delegate-pending",
+                        Ok(rmcp::model::CallToolRequestParams::new("delegate")),
+                    ),
+            )
+            .await
+            .unwrap();
+        session_manager
+            .add_message(
+                &session.id,
+                &Message::user().with_tool_response(
+                    "delegate-done",
+                    Ok(rmcp::model::CallToolResult::success(vec![])),
+                ),
+            )
+            .await
+            .unwrap();
+
+        let services = StateMachineServices::with_config(acp_services_config(
+            session_manager,
+            root.path().to_path_buf(),
+            true,
+            GoosePlatform::GooseCli,
+        ));
+        let live_voice = Arc::new(LiveVoiceService::from_config(services.runtime.runs.clone()));
+        let provider_factory: AcpProviderFactory = Arc::new(|_provider_name| {
+            Box::pin(async { Err(anyhow::anyhow!("unused provider factory")) })
+        });
+        let connection = AcpConnection::new(AcpConnectionOptions {
+            provider_factory,
+            builtin_selection: AcpBuiltinSelection::default(),
+            config_dir: root.path().to_path_buf(),
+            services,
+            additional_source_roots: Vec::new(),
+            session_cwd: None,
+            live_voice,
+        })
+        .await
+        .unwrap();
+
+        let completed = connection.load_completed_tool_calls(&session.id).await;
+        assert!(completed.contains("delegate-done"));
+        assert!(!completed.contains("delegate-pending"));
+
+        let notification = rmcp::model::ServerNotification::LoggingMessageNotification(
+            rmcp::model::Notification::new(
+                rmcp::model::LoggingMessageNotificationParam::new(
+                    rmcp::model::LoggingLevel::Info,
+                    serde_json::json!({
+                        "type": "subagent_tool_request",
+                        "subagent_id": "sub_1",
+                        "tool_call": { "name": "developer__shell" }
+                    }),
+                )
+                .with_logger("subagent:sub_1"),
+            ),
+        );
+        let update = tool_notifications::tool_notification_update(
+            "delegate-done",
+            notification,
+            completed.contains("delegate-done"),
+        )
+        .expect("expected update");
+        let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update)).unwrap();
+        assert!(value.get("status").is_none());
     }
 
     #[test]

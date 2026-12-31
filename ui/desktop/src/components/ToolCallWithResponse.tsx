@@ -604,9 +604,12 @@ function ToolCallView({
     (entries) => entries.sort((a, b) => b.progress - a.progress)[0]
   );
 
+  const hasSubagentLogs = (logs ?? []).some((log) => log.startsWith('[subagent:'));
+
   const isRenderingActivity =
-    loadingStatus === 'loading' &&
-    (progressEntries.length > 0 || (logs || []).length > 0 || liveOutput.length > 0);
+    hasSubagentLogs ||
+    (loadingStatus === 'loading' &&
+      (progressEntries.length > 0 || (logs || []).length > 0 || liveOutput.length > 0));
 
   // Get extension tooltip for the current tool
   const extensionTooltip = getExtensionTooltip(toolCall.name);
@@ -706,7 +709,10 @@ function ToolCallView({
             logs={logs}
             working={loadingStatus === 'loading'}
             isStartExpanded={
-              loadingStatus === 'loading' || responseStyle === 'detailed' || responseStyle === null
+              hasSubagentLogs ||
+              loadingStatus === 'loading' ||
+              responseStyle === 'detailed' ||
+              responseStyle === null
             }
           />
         </div>

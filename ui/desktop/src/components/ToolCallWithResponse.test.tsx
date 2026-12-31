@@ -265,3 +265,82 @@ describe('Code Mode execution history', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('Subagent tool call notifications', () => {
+  beforeEach(() => {
+    vi.mocked(window.electron.getSetting).mockResolvedValue('concise');
+  });
+
+  it('expands delegate activity in concise mode when subagent tool requests arrive after delegate responds', () => {
+    const delegateRequest: ToolRequestMessageContent = {
+      type: 'toolRequest',
+      id: 'delegate-1',
+      toolCall: {
+        status: 'success',
+        value: {
+          name: 'delegate',
+          arguments: { instructions: 'inspect repo' },
+        },
+      },
+    };
+    const delegateResponse: ToolResponseMessageContent = {
+      type: 'toolResponse',
+      id: 'delegate-1',
+      toolResult: {
+        status: 'success',
+        value: {
+          content: [{ type: 'text', text: 'Delegated to subagent 20261223_42' }],
+          isError: false,
+        },
+      },
+    };
+    const subagentNotification: NotificationEvent = {
+      type: 'Notification',
+      request_id: 'delegate-1',
+      message: {
+        method: 'notifications/message',
+        params: {
+          level: 'info',
+          logger: 'subagent:20261223_42',
+          data: {
+            type: 'subagent_tool_request',
+            subagent_id: '20261223_42',
+            tool_call: {
+              name: 'developer__shell',
+              arguments: { command: 'ls' },
+            },
+          },
+        },
+      },
+    };
+
+    const { rerender } = render(
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={delegateRequest}
+        toolResponse={delegateResponse}
+        notifications={[]}
+        isStreamingMessage={false}
+        isPendingApproval={false}
+      />,
+      { wrapper: IntlTestWrapper }
+    );
+
+    expect(screen.queryByText('shell')).not.toBeInTheDocument();
+
+    rerender(
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={delegateRequest}
+        toolResponse={delegateResponse}
+        notifications={[subagentNotification]}
+        isStreamingMessage={false}
+        isPendingApproval={false}
+      />
+    );
+
+    expect(screen.getByText('Activity (1)')).toBeInTheDocument();
+    expect(screen.getByText('shell')).toBeInTheDocument();
+    expect(screen.getByText('· developer')).toBeInTheDocument();
+  });
+});

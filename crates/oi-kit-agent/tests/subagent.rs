@@ -12,6 +12,7 @@ use oi_kit_agent::operation::{
 };
 use oi_kit_agent::subagent::{SubagentOperation, SubagentOutcome, SubagentRunner, SubagentUpdate};
 use oi_kit_provider_types::conversation::{message::Message, Conversation};
+use rmcp::model::{Notification, ProgressNotificationParam, ProgressToken, ServerNotification};
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +31,15 @@ impl RunningChild {
         self.0
             .send(SubagentUpdate::ToParent(
                 Message::assistant().with_text(text),
+            ))
+            .unwrap();
+    }
+
+    fn notify(&self, request_id: &str, notification: ServerNotification) {
+        self.0
+            .send(SubagentUpdate::Notification(
+                request_id.to_string(),
+                notification,
             ))
             .unwrap();
     }
@@ -415,6 +425,30 @@ async fn messages_from_a_running_subagent_reach_the_parent_before_its_result() {
     let delivered = run_once_with(&operation, &[start(&["a"])], &emit).await;
 
     assert_eq!(shown(&mut rx), ["may I run cargo test?"]);
+    assert_eq!(texts(&delivered), ["Subagent a completed: done"]);
+}
+
+#[tokio::test]
+async fn notifications_from_a_running_subagent_reach_the_parent_before_its_result() {
+    let runner = Arc::new(FakeRunner::default());
+    let a = runner.running("a");
+    let operation = operation(&runner);
+    let (emit, mut rx) = watched_emitter();
+    let notification = ServerNotification::ProgressNotification(Notification::new(
+        ProgressNotificationParam::new(ProgressToken(rmcp::model::NumberOrString::Number(1)), 1.0),
+    ));
+
+    a.notify("delegate-1", notification);
+    a.finish(SubagentOutcome::Completed("done".into()));
+    let delivered = run_once_with(&operation, &[start(&["a"])], &emit).await;
+
+    let notified_ids: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            AgentEvent::McpNotification((request_id, _)) => Some(request_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notified_ids, ["delegate-1"]);
     assert_eq!(texts(&delivered), ["Subagent a completed: done"]);
 }
 

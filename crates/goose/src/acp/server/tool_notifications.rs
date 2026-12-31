@@ -31,6 +31,7 @@ enum ToolNotification {
 pub(super) fn tool_notification_update(
     tool_call_id: impl Into<ToolCallId>,
     notification: ServerNotification,
+    is_completed: bool,
 ) -> Option<ToolCallUpdate> {
     let tool_notification = match notification {
         ServerNotification::LoggingMessageNotification(notification) => ToolNotification::Message {
@@ -59,13 +60,13 @@ pub(super) fn tool_notification_update(
         serde_json::to_value(tool_notification).ok()?,
     );
 
-    Some(
-        ToolCallUpdate::new(
-            tool_call_id,
-            ToolCallUpdateFields::new().status(ToolCallStatus::InProgress),
-        )
-        .meta(meta),
-    )
+    let fields = if is_completed {
+        ToolCallUpdateFields::new()
+    } else {
+        ToolCallUpdateFields::new().status(ToolCallStatus::InProgress)
+    };
+
+    Some(ToolCallUpdate::new(tool_call_id, fields).meta(meta))
 }
 
 #[cfg(test)]
@@ -99,7 +100,8 @@ mod tests {
             .with_logger("subagent:session_1"),
         ));
 
-        let update = tool_notification_update("tool_1", notification).expect("expected update");
+        let update =
+            tool_notification_update("tool_1", notification, false).expect("expected update");
         let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update))
             .expect("update should serialize");
 
@@ -132,7 +134,8 @@ mod tests {
             .with_message("Scanned 3 of 10 directories"),
         ));
 
-        let update = tool_notification_update("tool_1", notification).expect("expected update");
+        let update =
+            tool_notification_update("tool_1", notification, false).expect("expected update");
         let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update))
             .expect("update should serialize");
 
@@ -164,7 +167,7 @@ mod tests {
             ),
         ));
 
-        assert!(tool_notification_update("tool_1", notification).is_none());
+        assert!(tool_notification_update("tool_1", notification, false).is_none());
     }
 
     #[test]
@@ -178,7 +181,8 @@ mod tests {
             })),
         ));
 
-        let update = tool_notification_update("tool_1", notification).expect("expected update");
+        let update =
+            tool_notification_update("tool_1", notification, false).expect("expected update");
         let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update))
             .expect("update should serialize");
 
@@ -214,7 +218,8 @@ mod tests {
             })),
         ));
 
-        let update = tool_notification_update("tool_1", notification).expect("expected update");
+        let update =
+            tool_notification_update("tool_1", notification, false).expect("expected update");
         let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update))
             .expect("update should serialize");
 
@@ -236,12 +241,44 @@ mod tests {
     }
 
     #[test]
+    #[expect(deprecated)]
+    fn omits_status_for_completed_tool_call_notification() {
+        let notification = ServerNotification::LoggingMessageNotification(Notification::new(
+            LoggingMessageNotificationParam::new(
+                LoggingLevel::Info,
+                json!({
+                    "type": "subagent_tool_request",
+                    "subagent_id": "session_1",
+                    "tool_call": {
+                        "name": "developer__shell"
+                    }
+                }),
+            )
+            .with_logger("subagent:session_1"),
+        ));
+
+        let update =
+            tool_notification_update("tool_1", notification, true).expect("expected update");
+        let value = serde_json::to_value(SessionUpdate::ToolCallUpdate(update))
+            .expect("update should serialize");
+
+        assert_eq!(value["sessionUpdate"], "tool_call_update");
+        assert_eq!(value["toolCallId"], "tool_1");
+        assert!(value.get("status").is_none());
+        assert_eq!(value["_meta"]["toolNotification"]["type"], "message");
+        assert_eq!(
+            value["_meta"]["toolNotification"]["params"]["data"]["type"],
+            "subagent_tool_request"
+        );
+    }
+
+    #[test]
     fn ignores_non_platform_event_custom_notifications() {
         let notification = ServerNotification::CustomNotification(CustomNotification::new(
             "notifications/custom",
             Some(json!({ "extension": "apps" })),
         ));
 
-        assert!(tool_notification_update("tool_1", notification).is_none());
+        assert!(tool_notification_update("tool_1", notification, false).is_none());
     }
 }

@@ -10,8 +10,11 @@ use crate::{
 use anyhow::{anyhow, Result};
 use futures::stream::BoxStream;
 use futures::StreamExt;
-use oi_kit_agent::final_output::FinalOutputTool;
+use oi_kit_agent::final_output::{FinalOutputTool, FINAL_OUTPUT_TOOL_NAME};
 use oi_kit_agent::subagent::{SubagentOutcome, SubagentUpdate};
+#[expect(deprecated)]
+use rmcp::model::{LoggingLevel, LoggingMessageNotificationParam};
+use rmcp::model::{Notification, ServerNotification};
 use serde::Serialize;
 use std::future::Future;
 use std::sync::Arc;
@@ -99,17 +102,22 @@ impl ForegroundSubagentRunner {
     pub(crate) fn spawn(
         &self,
         subagent: Session,
+        tool_call_id: String,
         cancel: CancellationToken,
     ) -> BoxStream<'static, SubagentUpdate> {
         let (to_parent, from_subagent) = mpsc::unbounded_channel();
-        spawn_run(self.clone().run(subagent, cancel, to_parent), from_subagent)
+        spawn_run(
+            self.clone().run(subagent, tool_call_id, cancel, to_parent),
+            from_subagent,
+        )
     }
 
     async fn run_to_end(
         &self,
         subagent: &Session,
+        tool_call_id: &str,
         cancel: CancellationToken,
-        to_parent: &mpsc::UnboundedSender<Message>,
+        to_parent: &mpsc::UnboundedSender<ForwardedUpdate>,
     ) -> Result<()> {
         let parent_id = subagent
             .parent_session_id
@@ -122,13 +130,21 @@ impl ForegroundSubagentRunner {
             .await?;
         while let Some(event) = events.next().await {
             if let AgentEvent::Message(message) = event? {
+                for content in &message.content {
+                    if let Some(notification) = create_tool_notification(content, &subagent.id) {
+                        let _ = to_parent.send(ForwardedUpdate::Notification(
+                            tool_call_id.to_string(),
+                            notification,
+                        ));
+                    }
+                }
                 if asks_for_a_decision(&message) {
-                    let _ = to_parent.send(forwarded(
+                    let _ = to_parent.send(ForwardedUpdate::Message(forwarded(
                         message,
                         parent_id,
                         &subagent.id,
                         self.session_manager(),
-                    ));
+                    )));
                 }
             }
         }
@@ -138,15 +154,18 @@ impl ForegroundSubagentRunner {
     async fn run(
         self,
         subagent: Session,
+        tool_call_id: String,
         cancel: CancellationToken,
-        to_parent: mpsc::UnboundedSender<Message>,
+        to_parent: mpsc::UnboundedSender<ForwardedUpdate>,
     ) -> SubagentOutcome {
         let ending = SubagentEnding {
             services: Arc::clone(&self.services),
             subagent_id: subagent.id.clone(),
             ended: false,
         };
-        let run_result = self.run_to_end(&subagent, cancel.clone(), &to_parent).await;
+        let run_result = self
+            .run_to_end(&subagent, &tool_call_id, cancel.clone(), &to_parent)
+            .await;
         ending.end().await;
         let stopped = cancel.is_cancelled();
         let subagent = match self.session_manager().get_session(&subagent.id, true).await {
@@ -170,14 +189,30 @@ impl ForegroundSubagentRunner {
     }
 }
 
+enum ForwardedUpdate {
+    Message(Message),
+    Notification(String, ServerNotification),
+}
+
+impl From<ForwardedUpdate> for SubagentUpdate {
+    fn from(update: ForwardedUpdate) -> Self {
+        match update {
+            ForwardedUpdate::Message(message) => SubagentUpdate::ToParent(message),
+            ForwardedUpdate::Notification(request_id, notification) => {
+                SubagentUpdate::Notification(request_id, notification)
+            }
+        }
+    }
+}
+
 fn spawn_run(
     run: impl Future<Output = SubagentOutcome> + Send + 'static,
-    mut from_subagent: mpsc::UnboundedReceiver<Message>,
+    mut from_subagent: mpsc::UnboundedReceiver<ForwardedUpdate>,
 ) -> BoxStream<'static, SubagentUpdate> {
     let task = AbortOnDropHandle::new(tokio::spawn(run.in_current_span()));
     Box::pin(async_stream::stream! {
-        while let Some(message) = from_subagent.recv().await {
-            yield SubagentUpdate::ToParent(message);
+        while let Some(update) = from_subagent.recv().await {
+            yield update.into();
         }
         yield SubagentUpdate::Finished(
             task.await
@@ -276,6 +311,37 @@ fn failure_reason(messages: &[Message]) -> String {
 
 pub const SUBAGENT_TOOL_REQUEST_TYPE: &str = "subagent_tool_request";
 
+#[expect(deprecated)]
+fn create_tool_notification(
+    content: &MessageContent,
+    subagent_id: &str,
+) -> Option<ServerNotification> {
+    let MessageContent::ToolRequest(req) = content else {
+        return None;
+    };
+    let tool_call = req.tool_call.as_ref().ok()?;
+    if tool_call.name == FINAL_OUTPUT_TOOL_NAME {
+        return None;
+    }
+
+    Some(ServerNotification::LoggingMessageNotification(
+        Notification::new(
+            LoggingMessageNotificationParam::new(
+                LoggingLevel::Info,
+                serde_json::json!({
+                    "type": SUBAGENT_TOOL_REQUEST_TYPE,
+                    "subagent_id": subagent_id,
+                    "tool_call": {
+                        "name": tool_call.name,
+                        "arguments": tool_call.arguments
+                    }
+                }),
+            )
+            .with_logger(format!("subagent:{subagent_id}")),
+        ),
+    ))
+}
+
 async fn build_subagent_prompt(
     services: &StateMachineServices,
     max_turns: usize,
@@ -305,11 +371,17 @@ mod tests {
     use std::time::Duration;
 
     use futures::StreamExt;
-
-    use super::{failure_reason, spawn_run};
-    use crate::conversation::message::{Message, MessageErrorKind};
+    use oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME;
     use oi_kit_agent::subagent::{SubagentOutcome, SubagentUpdate};
+    use rmcp::model::{CallToolRequestParams, ServerNotification};
+    use serde_json::json;
     use tokio::sync::{mpsc, oneshot};
+
+    use super::{
+        create_tool_notification, failure_reason, spawn_run, ForwardedUpdate,
+        SUBAGENT_TOOL_REQUEST_TYPE,
+    };
+    use crate::conversation::message::{Message, MessageContent, MessageErrorKind};
 
     #[tokio::test]
     async fn dropping_a_started_run_aborts_its_task() {
@@ -333,10 +405,24 @@ mod tests {
     #[tokio::test]
     async fn a_run_reports_what_it_forwarded_then_its_outcome() {
         let (to_parent, from_subagent) = mpsc::unbounded_channel();
+        let tool_request = MessageContent::tool_request(
+            "req1",
+            Ok(CallToolRequestParams::new("developer__shell")),
+        );
+        let notification =
+            create_tool_notification(&tool_request, "session_1").expect("expected notification");
         let run = spawn_run(
             async move {
                 to_parent
-                    .send(Message::assistant().with_text("may I run cargo test?"))
+                    .send(ForwardedUpdate::Notification(
+                        "delegate-1".to_string(),
+                        notification,
+                    ))
+                    .unwrap();
+                to_parent
+                    .send(ForwardedUpdate::Message(
+                        Message::assistant().with_text("may I run cargo test?"),
+                    ))
                     .unwrap();
                 SubagentOutcome::Completed("done".to_string())
             },
@@ -348,15 +434,16 @@ mod tests {
         assert!(matches!(
             updates.as_slice(),
             [
+                SubagentUpdate::Notification(request_id, _),
                 SubagentUpdate::ToParent(_),
                 SubagentUpdate::Finished(SubagentOutcome::Completed(_))
-            ]
+            ] if request_id == "delegate-1"
         ));
     }
 
     #[tokio::test]
     async fn a_panicking_run_is_reported_as_failed() {
-        let (to_parent, from_subagent) = mpsc::unbounded_channel::<Message>();
+        let (to_parent, from_subagent) = mpsc::unbounded_channel::<ForwardedUpdate>();
         let run = spawn_run(
             async move {
                 let _to_parent = to_parent;
@@ -371,6 +458,45 @@ mod tests {
             updates.as_slice(),
             [SubagentUpdate::Finished(SubagentOutcome::Failed(_))]
         ));
+    }
+
+    #[test]
+    #[expect(deprecated)]
+    fn create_tool_notification_for_tool_request() {
+        let tool_call = CallToolRequestParams::new("developer__shell")
+            .with_arguments(json!({"command": "ls"}).as_object().unwrap().clone());
+        let content = MessageContent::tool_request("req1", Ok(tool_call));
+        let notification =
+            create_tool_notification(&content, "session_1").expect("expected notification");
+
+        let ServerNotification::LoggingMessageNotification(log_notif) = notification else {
+            panic!("expected logging notification");
+        };
+        assert_eq!(
+            log_notif.params.logger.as_deref(),
+            Some("subagent:session_1")
+        );
+        assert_eq!(
+            log_notif.params.data,
+            json!({
+                "type": SUBAGENT_TOOL_REQUEST_TYPE,
+                "subagent_id": "session_1",
+                "tool_call": {
+                    "name": "developer__shell",
+                    "arguments": { "command": "ls" }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn create_tool_notification_ignores_non_tool_request_and_final_output() {
+        assert!(create_tool_notification(&MessageContent::text("hello"), "session_1").is_none());
+        let final_output = MessageContent::tool_request(
+            "req2",
+            Ok(CallToolRequestParams::new(FINAL_OUTPUT_TOOL_NAME)),
+        );
+        assert!(create_tool_notification(&final_output, "session_1").is_none());
     }
 
     #[test]
