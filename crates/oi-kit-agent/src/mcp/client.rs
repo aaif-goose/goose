@@ -1,5 +1,6 @@
 use crate::action_required_manager::{ActionRequiredManager, ElicitationOutcome};
 use crate::mcp::{ToolCallNotificationEmitter, TraceContextInjector};
+use crate::subprocess::ExtensionProcessGroup;
 
 pub const SESSION_ID_HEADER: &str = "agent-session-id";
 pub const TOOL_CALL_REQUEST_ID_HEADER: &str = "agent-tool-call-request-id";
@@ -538,6 +539,7 @@ pub struct McpClient {
     timeout: std::time::Duration,
     docker_container: Option<String>,
     trace_context: Option<TraceContextInjector>,
+    process_group: Option<ExtensionProcessGroup>,
 }
 
 impl McpClient {
@@ -614,7 +616,13 @@ impl McpClient {
             timeout,
             docker_container,
             trace_context,
+            process_group: None,
         })
+    }
+
+    pub(super) fn attach_process_group(&mut self, group: ExtensionProcessGroup) {
+        group.close_with(self.client.get_mut().cancellation_token());
+        self.process_group = Some(group);
     }
 
     pub fn docker_container(&self) -> Option<&str> {

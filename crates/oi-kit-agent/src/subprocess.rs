@@ -1,7 +1,15 @@
+use rmcp::service::RunningServiceCancellationToken;
 use rmcp::transport::TokioChildProcess;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::sync::{mpsc, OnceLock};
+#[cfg(unix)]
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicU64, Ordering},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
 use tokio::process::ChildStderr;
 use tokio::process::Command;
 #[cfg(windows)]
@@ -172,5 +180,160 @@ pub async fn spawn_long_lived_mcp_subprocess(
         TokioChildProcess::builder(command)
             .stderr(std::process::Stdio::piped())
             .spawn()
+    }
+}
+
+/// The process group of a stdio extension. The extension leads its own group
+/// (see `configure_common_subprocess`), so the group also holds the processes
+/// it started. Dropping this stops the group on the current runtime.
+pub(crate) struct ExtensionProcessGroup {
+    #[cfg(unix)]
+    id: u64,
+}
+
+#[cfg(unix)]
+enum GroupState {
+    Running {
+        pgid: libc::pid_t,
+        close: Option<RunningServiceCancellationToken>,
+    },
+    Stopping {
+        pgid: libc::pid_t,
+        stop: tokio::task::JoinHandle<()>,
+    },
+}
+
+// Keyed by a unique id: a pid can be reused by a new extension while an old
+// group is still being stopped.
+#[cfg(unix)]
+static GROUPS: Mutex<BTreeMap<u64, GroupState>> = Mutex::new(BTreeMap::new());
+
+#[cfg(unix)]
+static NEXT_GROUP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+
+#[cfg(unix)]
+fn registry() -> MutexGuard<'static, BTreeMap<u64, GroupState>> {
+    GROUPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ExtensionProcessGroup {
+    pub(crate) fn new(leader_pid: u32) -> Self {
+        #[cfg(unix)]
+        {
+            let id = NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed);
+            let pgid = leader_pid as libc::pid_t;
+            let mut groups = registry();
+            // The kernel never hands out a pid that still leads a group, so an
+            // entry for this pgid is a group that already exited.
+            groups.retain(|_, group| match group {
+                GroupState::Running { pgid: stale, .. } => *stale != pgid,
+                GroupState::Stopping { pgid: stale, stop } => {
+                    if *stale == pgid {
+                        stop.abort();
+                    }
+                    *stale != pgid
+                }
+            });
+            groups.insert(id, GroupState::Running { pgid, close: None });
+            Self { id }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = leader_pid;
+            Self {}
+        }
+    }
+
+    /// Lets [`stop_extension_processes`] close the server's stdin when its
+    /// client is still alive.
+    pub(crate) fn close_with(&self, token: RunningServiceCancellationToken) {
+        #[cfg(unix)]
+        if let Some(GroupState::Running { close, .. }) = registry().get_mut(&self.id) {
+            *close = Some(token);
+        }
+        #[cfg(not(unix))]
+        let _ = token;
+    }
+}
+
+impl Drop for ExtensionProcessGroup {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                return;
+            };
+            let id = self.id;
+            let mut groups = registry();
+            let Some(GroupState::Running { pgid, close }) = groups.remove(&id) else {
+                return;
+            };
+            // A call still in flight can keep the service, and the server's stdin, open.
+            if let Some(close) = close {
+                close.cancel();
+            }
+            let stop = runtime.spawn(async move {
+                stop_process_group(pgid).await;
+                registry().remove(&id);
+            });
+            groups.insert(id, GroupState::Stopping { pgid, stop });
+        }
+    }
+}
+
+/// Stops every stdio extension process group that is still running and waits
+/// for stops already in progress. Embedders should await this before the Tokio
+/// runtime shuts down: a dropped client only schedules its stop on the runtime,
+/// so without this call an extension that ignores stdin EOF, and any process
+/// it started, outlives the host. A no-op on Windows.
+pub async fn stop_extension_processes() {
+    #[cfg(unix)]
+    {
+        let groups = std::mem::take(&mut *registry());
+        futures::future::join_all(groups.into_values().map(|group| async move {
+            match group {
+                GroupState::Running { pgid, close } => {
+                    if let Some(close) = close {
+                        close.cancel();
+                    }
+                    stop_process_group(pgid).await;
+                }
+                GroupState::Stopping { stop, .. } => {
+                    let _ = stop.await;
+                }
+            }
+        }))
+        .await;
+    }
+}
+
+/// Signals the group rather than the leader, so processes the server started
+/// stop with it.
+#[cfg(unix)]
+async fn stop_process_group(pgid: libc::pid_t) {
+    for signal in [libc::SIGTERM, libc::SIGKILL] {
+        if process_group_exits_within(pgid, SHUTDOWN_GRACE).await {
+            return;
+        }
+        unsafe {
+            libc::kill(-pgid, signal);
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn process_group_exits_within(pgid: libc::pid_t, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if unsafe { libc::kill(-pgid, 0) } != 0 {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
