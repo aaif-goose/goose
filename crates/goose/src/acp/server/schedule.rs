@@ -14,15 +14,57 @@ use crate::scheduler::{ScheduledJob, SchedulerError, ValidatedScheduleRecipe};
 use crate::scheduler_trait::SchedulerTrait;
 use std::sync::Arc;
 
-fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
-    let is_valid = !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ');
+fn is_invalid_filename_char(c: char) -> bool {
+    matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || c.is_control()
+}
 
-    if !is_valid {
+fn is_windows_reserved_name(id: &str) -> bool {
+    // Windows reserves these device names even when followed by an extension (e.g. `{id}.yaml` or `CON.txt`).
+    let stem = id.split('.').next().unwrap_or(id).trim_end_matches(' ');
+    if stem.eq_ignore_ascii_case("CON")
+        || stem.eq_ignore_ascii_case("PRN")
+        || stem.eq_ignore_ascii_case("AUX")
+        || stem.eq_ignore_ascii_case("NUL")
+    {
+        return true;
+    }
+
+    let Some(suffix) = stem
+        .get(..3)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
+        .and_then(|_| stem.get(3..))
+    else {
+        return false;
+    };
+
+    let mut chars = suffix.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some('1'..='9' | '¹' | '²' | '³'), None)
+    )
+}
+
+fn validate_schedule_id(id: &str) -> Result<(), agent_client_protocol::Error> {
+    if id.is_empty() {
+        return Err(
+            agent_client_protocol::Error::invalid_params().data("Schedule name cannot be empty")
+        );
+    }
+
+    if id.chars().any(is_invalid_filename_char) {
         return Err(agent_client_protocol::Error::invalid_params().data(
-            "Schedule name must use only alphanumeric characters, hyphens, underscores, or spaces",
+            "Schedule name cannot contain control characters or any of: < > : \" / \\ | ? *",
+        ));
+    }
+
+    if id.ends_with('.') || id.ends_with(' ') {
+        return Err(agent_client_protocol::Error::invalid_params()
+            .data("Schedule name cannot end with a dot or space"));
+    }
+
+    if is_windows_reserved_name(id) {
+        return Err(agent_client_protocol::Error::invalid_params().data(
+            "Schedule name cannot be a reserved device name (CON, PRN, AUX, NUL, COM1-COM9, COM¹-COM³, LPT1-LPT9, LPT¹-LPT³)",
         ));
     }
 
@@ -414,6 +456,47 @@ mod tests {
         assert_eq!(std::fs::read(recipe_path).unwrap(), original_recipe);
     }
 
+    #[cfg(feature = "scheduler")]
+    #[tokio::test]
+    #[serial]
+    async fn unicode_equivalent_schedule_does_not_overwrite_existing_recipe() {
+        let root = tempfile::tempdir().unwrap();
+        let _guard = env_lock::lock_env([
+            ("GOOSE_DISABLE_KEYRING", Some("true")),
+            ("GOOSE_PATH_ROOT", root.path().to_str()),
+        ]);
+        let server = AcpServer::new(AcpServerFactoryConfig {
+            builtins: AcpBuiltinSelection::default(),
+            config_dir: root.path().join("config"),
+            goose_platform: GoosePlatform::GooseCli,
+            additional_source_roots: Vec::new(),
+            session_cwd: None,
+            enable_scheduler: true,
+        });
+        let connection = server.create_connection().await.unwrap();
+
+        let created = connection
+            .on_create_schedule(create_schedule_request("caf\u{00e9}", "original prompt"))
+            .await
+            .unwrap();
+        let recipe_path = created.job.source;
+        let original_recipe = std::fs::read(&recipe_path).unwrap();
+
+        let error = connection
+            .on_create_schedule(create_schedule_request(
+                "cafe\u{0301}",
+                "replacement prompt",
+            ))
+            .await
+            .expect_err("Unicode-equivalent schedule must be rejected");
+
+        assert_eq!(
+            error.code,
+            agent_client_protocol::Error::invalid_params().code
+        );
+        assert_eq!(std::fs::read(&recipe_path).unwrap(), original_recipe);
+    }
+
     #[tokio::test]
     #[serial]
     async fn disabled_scheduler_rejects_schedule_operations_without_recipe_writes() {
@@ -465,5 +548,152 @@ mod tests {
             .await
             .expect_err("recipe scheduling must be unsupported");
         assert_scheduler_disabled(schedule_recipe_error);
+    }
+
+    fn assert_invalid_schedule_id(id: &str, expected_substring: &str) {
+        let Err(error) = validate_schedule_id(id) else {
+            panic!("expected schedule id {id:?} to be rejected");
+        };
+        assert_eq!(
+            error.code,
+            agent_client_protocol::Error::invalid_params().code
+        );
+        let message = error
+            .data
+            .as_ref()
+            .and_then(serde_json::Value::as_str)
+            .expect("validation error should contain a message");
+        assert!(
+            message.contains(expected_substring),
+            "expected error message for {id:?} to contain {expected_substring:?}, got {message:?}"
+        );
+        assert!(
+            !message.contains("only alphanumeric"),
+            "error message should reflect filename validation rules, got {message:?}"
+        );
+    }
+
+    #[test]
+    fn validate_schedule_id_accepts_non_ascii_and_valid_names() {
+        for valid in [
+            "每日备份",
+            "每日 备份-v2_测试",
+            "日本語スケジュール",
+            "한국어-작업_1",
+            "résumé 2026",
+            "caf\u{00e9}",
+            "nightly",
+            "daily-backup_1",
+            "My Schedule 2",
+            "backup.v2",
+            "my.con",
+            "my.COM¹",
+            "COM0",
+            "COM10",
+            "COM¹0",
+            "LPT0",
+            "LPT10",
+            "CONSOLE",
+            "NULL",
+        ] {
+            assert!(
+                validate_schedule_id(valid).is_ok(),
+                "expected {valid:?} to be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_schedule_id_rejects_empty_name() {
+        assert_invalid_schedule_id("", "cannot be empty");
+    }
+
+    #[test]
+    fn validate_schedule_id_rejects_invalid_filename_chars() {
+        for invalid in [
+            "a<b",
+            "a>b",
+            "a:b",
+            "a\"b",
+            "a/b",
+            "../escape",
+            "每日/备份",
+            "a\\b",
+            "..\\escape",
+            "a|b",
+            "a?b",
+            "a*b",
+        ] {
+            assert_invalid_schedule_id(invalid, "cannot contain control characters");
+        }
+    }
+
+    #[test]
+    fn validate_schedule_id_rejects_control_chars() {
+        for invalid in [
+            "a\0b",
+            "a\nb",
+            "a\rb",
+            "a\tb",
+            "a\x1fb",
+            "a\x7fb",
+            "每日\u{0085}备份",
+        ] {
+            assert_invalid_schedule_id(invalid, "cannot contain control characters");
+        }
+    }
+
+    #[test]
+    fn validate_schedule_id_rejects_trailing_dot_or_space() {
+        for invalid in [".", "..", "foo.", "每日备份.", "foo ", "每日备份 ", " "] {
+            assert_invalid_schedule_id(invalid, "cannot end with a dot or space");
+        }
+    }
+
+    #[test]
+    fn validate_schedule_id_rejects_windows_reserved_names() {
+        for reserved in [
+            "CON",
+            "con",
+            "PRN",
+            "Prn",
+            "AUX",
+            "aux",
+            "NUL",
+            "nul",
+            "COM1",
+            "com1",
+            "COM5",
+            "COM9",
+            "COM¹",
+            "com¹",
+            "COM²",
+            "com²",
+            "COM³",
+            "com³",
+            "LPT1",
+            "lpt1",
+            "LPT5",
+            "lpt9",
+            "LPT¹",
+            "lpt¹",
+            "LPT²",
+            "lpt²",
+            "LPT³",
+            "lpt³",
+            "CON.txt",
+            "con.yaml",
+            "COM1.backup",
+            "COM¹.yaml",
+            "com².backup",
+            "COM³ .txt",
+            "lpt9.log",
+            "LPT¹.log",
+            "lpt².yaml",
+            "LPT³ .txt",
+            "CON .txt",
+        ] {
+            assert_invalid_schedule_id(reserved, "reserved device name");
+        }
     }
 }
