@@ -40,6 +40,9 @@ type DisplayItemType = CommandItemType | 'Directory' | 'File';
 
 const MAX_SCAN_OPERATIONS = 100;
 const MAX_SCAN_RESULTS = 500;
+// Long enough that sweeping the pointer across rows on the way to the description area
+// doesn't select each row it passes, short enough that resting on a row feels immediate.
+const HOVER_SELECT_DELAY_MS = 150;
 
 interface DirectoryScanBudget {
   remainingOperations: number;
@@ -183,7 +186,34 @@ const MentionPopover = forwardRef<
     const [isLoading, setIsLoading] = useState(false);
     const popoverRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const hoverSelectTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const hoverSelectIndex = useRef<number | null>(null);
     const currentWorkingDir = workingDir ?? getInitialWorkingDir();
+
+    const cancelHoverSelect = useCallback(() => {
+      clearTimeout(hoverSelectTimer.current);
+      hoverSelectIndex.current = null;
+    }, []);
+
+    const scheduleHoverSelect = useCallback(
+      (index: number) => {
+        if (index === selectedIndex) {
+          cancelHoverSelect();
+          return;
+        }
+        if (hoverSelectIndex.current === index) return;
+        cancelHoverSelect();
+        hoverSelectIndex.current = index;
+        hoverSelectTimer.current = setTimeout(() => {
+          hoverSelectIndex.current = null;
+          onSelectedIndexChange(index);
+        }, HOVER_SELECT_DELAY_MS);
+      },
+      [selectedIndex, onSelectedIndexChange, cancelHoverSelect]
+    );
+
+    // A pending hover selection must not override a selection made with the keyboard.
+    useEffect(() => cancelHoverSelect, [selectedIndex, isOpen, cancelHoverSelect]);
 
     const scanDirectoryFromRoot = useCallback(
       async (
@@ -643,24 +673,31 @@ const MentionPopover = forwardRef<
                 className="space-y-1 overflow-y-auto flex-1 scrollbar-thin scrollbar-thumb-borderStandard scrollbar-track-transparent"
                 style={{ maxHeight: '280px' }}
               >
-                {displayItems.map((item, index) => (
-                  <div
-                    key={`${item.itemType}-${item.relativePath}-${item.extra}-${item.insertText ?? ''}`}
-                    onClick={() => handleItemClick(index)}
-                    data-selected={index === selectedIndex}
-                    className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
-                      index === selectedIndex ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50'
-                    }`}
-                  >
-                    <div className="flex-shrink-0 text-text-secondary">
-                      <ItemIcon item={item} />
+                {displayItems.map((item, index) => {
+                  const isSelected = index === selectedIndex;
+                  return (
+                    <div
+                      key={`${item.itemType}-${item.relativePath}-${item.extra}-${item.insertText ?? ''}`}
+                      onClick={() => handleItemClick(index)}
+                      // onMouseMove rather than onMouseEnter: keyboard scrolling slides items
+                      // under a stationary cursor, which must not steal the selection.
+                      onMouseMove={isSlashCommand ? () => scheduleHoverSelect(index) : undefined}
+                      onMouseLeave={isSlashCommand ? cancelHoverSelect : undefined}
+                      data-selected={isSelected}
+                      className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                        isSelected ? 'bg-sidebar-accent' : 'hover:bg-sidebar-accent/50'
+                      }`}
+                    >
+                      <div className="flex-shrink-0 text-text-secondary">
+                        <ItemIcon item={item} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm truncate text-text-primary">{item.name}</div>
+                        <div className="text-xs truncate text-text-secondary">{item.extra}</div>
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="text-sm truncate text-text-primary">{item.name}</div>
-                      <div className="text-xs truncate text-text-secondary">{item.extra}</div>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
 
                 {!isLoading && displayItems.length === 0 && query && (
                   <div className="p-4 text-center text-text-secondary text-sm">
@@ -670,6 +707,17 @@ const MentionPopover = forwardRef<
                   </div>
                 )}
               </div>
+
+              {/* Fixed height so a long description never resizes the popover and shifts the rows
+                  out from under the pointer. */}
+              {isSlashCommand && displayItems.length > 0 && (
+                <div
+                  key={selectedIndex}
+                  className="flex-shrink-0 h-16 mt-2 pt-2 px-1 border-t border-border-primary overflow-y-auto text-xs text-text-secondary whitespace-normal break-words"
+                >
+                  {displayItems[selectedIndex]?.extra}
+                </div>
+              )}
             </>
           )}
         </div>
