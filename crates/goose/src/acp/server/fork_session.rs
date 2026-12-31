@@ -36,10 +36,36 @@ impl AcpConnection {
             .internal_err()?;
         let new_session_id = new_session.id.clone();
 
+        match self
+            .finish_fork_session_setup(
+                cx,
+                &new_session_id,
+                conversation_before,
+                cwd,
+                args.mcp_servers,
+            )
+            .await
+        {
+            Ok(response) => Ok(response),
+            Err(error) => {
+                self.cleanup_failed_fork_session(&new_session_id).await;
+                Err(error)
+            }
+        }
+    }
+
+    async fn finish_fork_session_setup(
+        &self,
+        cx: &ConnectionTo<Client>,
+        new_session_id: &str,
+        conversation_before: Option<i64>,
+        cwd: PathBuf,
+        mcp_servers: Vec<McpServer>,
+    ) -> Result<ForkSessionResponse, agent_client_protocol::Error> {
         if let Some(conversation_before) = conversation_before {
             self.services
                 .session_manager
-                .truncate_conversation(&new_session_id, conversation_before)
+                .truncate_conversation(new_session_id, conversation_before)
                 .await
                 .internal_err()?;
         }
@@ -47,12 +73,12 @@ impl AcpConnection {
         let new_session = self
             .services
             .session_manager
-            .get_session(&new_session_id, true)
+            .get_session(new_session_id, true)
             .await
             .internal_err()?;
 
         let goose_session = self
-            .prepare_session_for_activation(new_session.clone(), cwd, args.mcp_servers, true)
+            .prepare_session_for_activation(new_session.clone(), cwd, mcp_servers, true)
             .await?;
 
         let extension_results = self.prepare_acp_session(cx, &goose_session).await?;
@@ -67,7 +93,7 @@ impl AcpConnection {
         }
         let effort_support = agent_thinking_effort_support(&self.services, &goose_session.id).await;
 
-        let acp_session_id = SessionId::new(new_session_id.clone());
+        let acp_session_id = SessionId::new(new_session_id.to_string());
         let mut meta = session_meta(&goose_session);
         if let Ok(v) = serde_json::to_value(&extension_results) {
             meta.insert("extensionResults".to_string(), v);
@@ -77,7 +103,7 @@ impl AcpConnection {
             build_session_setup_config(&self.provider_inventory, &goose_session, &effort_support)
                 .await?;
 
-        let mut response = ForkSessionResponse::new(acp_session_id.clone())
+        let mut response = ForkSessionResponse::new(acp_session_id)
             .modes(mode_state)
             .meta(meta);
 
@@ -85,6 +111,22 @@ impl AcpConnection {
             response = response.config_options(co);
         }
         Ok(response)
+    }
+
+    async fn cleanup_failed_fork_session(&self, session_id: &str) {
+        if let Err(error) = self
+            .services
+            .session_manager
+            .delete_session(session_id)
+            .await
+        {
+            tracing::warn!(
+                session_id,
+                %error,
+                "Failed to delete session during fork-session cleanup"
+            );
+        }
+        self.services.release_session(session_id).await;
     }
 }
 
@@ -152,5 +194,111 @@ mod tests {
                 conversation_before_from_meta(Some(&meta_with_conversation_before(value))).is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn failed_fork_cleans_up_copied_session() {
+        use agent_client_protocol::schema::v1::{McpServer, McpServerSse};
+        use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
+
+        let root = tempfile::tempdir().unwrap();
+        let services = StateMachineServices::with_config(acp_services_config(
+            Arc::new(SessionManager::new(root.path().to_path_buf())),
+            root.path().to_path_buf(),
+            true,
+            GoosePlatform::GooseCli,
+        ));
+        let live_voice = Arc::new(LiveVoiceService::from_config(services.runtime.runs.clone()));
+        let provider_factory: AcpProviderFactory = Arc::new(|_provider_name| {
+            Box::pin(async { Err(anyhow::anyhow!("unused provider factory")) })
+        });
+        let server = Arc::new(
+            AcpConnection::new(AcpConnectionOptions {
+                provider_factory,
+                builtin_selection: AcpBuiltinSelection::default(),
+                config_dir: root.path().to_path_buf(),
+                services,
+                additional_source_roots: Vec::new(),
+                session_cwd: None,
+                live_voice,
+            })
+            .await
+            .unwrap(),
+        );
+        let source = server
+            .services
+            .session_manager
+            .create_session(
+                root.path().to_path_buf(),
+                "Fork source".to_string(),
+                SessionType::Acp,
+                GooseMode::Auto,
+            )
+            .await
+            .unwrap();
+        server
+            .services
+            .session_manager
+            .update(&source.id)
+            .provider_name("openai".to_string())
+            .model_config(oi_kit_providers::model::ModelConfig::new("gpt-4o"))
+            .apply()
+            .await
+            .unwrap();
+        server
+            .services
+            .session_manager
+            .add_message(&source.id, &Message::user().with_text("hello"))
+            .await
+            .unwrap();
+
+        let (client_read, server_write) = tokio::io::duplex(64 * 1024);
+        let (server_read, client_write) = tokio::io::duplex(64 * 1024);
+        let client = tokio::spawn(async move {
+            Client
+                .builder()
+                .connect_to(ByteStreams::new(
+                    client_write.compat_write(),
+                    client_read.compat(),
+                ))
+                .await
+        });
+
+        let server_clone = Arc::clone(&server);
+        let source_id = source.id.clone();
+        let cwd = root.path().to_path_buf();
+        SacpAgent
+            .builder()
+            .name("fork-cleanup-test")
+            .connect_with(
+                ByteStreams::new(server_write.compat_write(), server_read.compat()),
+                async move |cx: ConnectionTo<Client>| {
+                    let req =
+                        ForkSessionRequest::new(SessionId::new(source_id), cwd).mcp_servers(vec![
+                            McpServer::Sse(McpServerSse::new(
+                                "unsupported-sse",
+                                "https://example.com/sse",
+                            )),
+                        ]);
+                    let err = server_clone
+                        .handle_fork_session(&cx, req)
+                        .await
+                        .expect_err("unsupported SSE MCP server should fail fork setup");
+                    assert_eq!(err.code, agent_client_protocol::ErrorCode::InvalidParams);
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        client.await.unwrap().unwrap();
+
+        let remaining = server
+            .services
+            .session_manager
+            .list_sessions_by_types(&[SessionType::Acp])
+            .await
+            .unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, source.id);
     }
 }
