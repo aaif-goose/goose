@@ -8,6 +8,7 @@ use tracing::warn;
 use super::explained;
 use crate::config::{Config, ExtensionConfig, GooseMode};
 use crate::providers::base::current_working_dir;
+use crate::providers::claude_acp::CLAUDE_ACP_PROVIDER_NAME;
 use crate::providers::provider_registry::AgentConfigBuilder;
 use oi_kit_providers::context_limit::ContextLimitResolver;
 use oi_kit_providers::errors::ProviderError;
@@ -104,7 +105,7 @@ impl AgentSession {
                 .open_new(&config.work_dir, &config.mcp_servers)
                 .await?;
         }
-        configure(agent, &config, goose_mode).await?;
+        configure(&name, agent, &config, goose_mode).await?;
 
         let applied_model = config.model_config_option_id.as_ref().and_then(|id| {
             if loaded {
@@ -160,7 +161,9 @@ impl AgentSession {
                 Some(option) => self.agent.set_config_option(&option.id, &mode_id).await,
                 None => self.agent.set_mode(&mode_id).await,
             };
-            result.map_err(|error| explained("Failed to set mode", error))?;
+            result.map_err(|error| {
+                mode_change_error(&self.name, &mode_id, "Failed to set mode", error)
+            })?;
         }
 
         *self.goose_mode.lock().unwrap() = mode;
@@ -264,7 +267,12 @@ impl AgentSession {
     }
 }
 
-async fn configure(agent: &AcpAgent, config: &AgentConfig, goose_mode: GooseMode) -> Result<()> {
+async fn configure(
+    name: &str,
+    agent: &AcpAgent,
+    config: &AgentConfig,
+    goose_mode: GooseMode,
+) -> Result<()> {
     for (id, value) in &config.session_config_options {
         agent.set_config_option(id, value).await.map_err(|error| {
             explained(
@@ -289,12 +297,32 @@ async fn configure(agent: &AcpAgent, config: &AgentConfig, goose_mode: GooseMode
         );
     };
     if modes.current != mode_id {
-        agent
-            .set_mode(&mode_id)
-            .await
-            .map_err(|error| explained("ACP agent rejected session/set_mode", error))?;
+        agent.set_mode(&mode_id).await.map_err(|error| {
+            mode_change_error(name, &mode_id, "ACP agent rejected session/set_mode", error)
+        })?;
     }
     Ok(())
+}
+
+fn mode_change_error(
+    name: &str,
+    mode_id: &str,
+    context: &str,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    if name == CLAUDE_ACP_PROVIDER_NAME
+        && mode_id == "bypassPermissions"
+        && error
+            .downcast_ref::<oi_kit_acp::client::Error>()
+            .and_then(|error| error.data.as_ref()?.get("details")?.as_str())
+            .is_some_and(|details| details.contains(
+                "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration"
+            ))
+    {
+        let message = format!("{context}: {error}\nSelect Approve mode and retry.");
+        return error.context(message);
+    }
+    explained(context, error)
 }
 
 fn option_in_category<'a>(options: &'a [ConfigOption], category: &str) -> Option<&'a ConfigOption> {
@@ -494,12 +522,22 @@ mod tests {
         config: AgentConfig,
         saved_session_id: Option<&str>,
     ) -> (Result<AgentSession>, MockHandle) {
+        open_as("acp-test", mock, goose_mode, config, saved_session_id).await
+    }
+
+    async fn open_as(
+        name: &str,
+        mock: MockAgent,
+        goose_mode: GooseMode,
+        config: AgentConfig,
+        saved_session_id: Option<&str>,
+    ) -> (Result<AgentSession>, MockHandle) {
         let (mock, outgoing, incoming) = mock.start();
         let agent = AcpAgent::connect_with_streams(outgoing, incoming)
             .await
             .unwrap();
         let session = AgentSession::open(
-            "acp-test".to_string(),
+            name.to_string(),
             goose_mode,
             config,
             agent,
@@ -1144,6 +1182,82 @@ mod tests {
                 .map(|id| SessionMode::new(SessionModeId::new(*id), *id))
                 .collect(),
         )
+    }
+
+    const BYPASS_POLICY_REJECTION: &str =
+        "Cannot set permission mode to bypassPermissions because it is disabled by settings or configuration";
+
+    fn mock_claude_mode_rejection(details: &str) -> MockAgent {
+        MockAgent {
+            modes: Some(mode_state(
+                "acceptEdits",
+                &["acceptEdits", "bypassPermissions", "default"],
+            )),
+            set_mode_errors: HashMap::from([(
+                "bypassPermissions".to_string(),
+                agent_client_protocol::Error::internal_error()
+                    .data(serde_json::json!({"details": details})),
+            )]),
+            ..Default::default()
+        }
+    }
+
+    fn test_claude_mode_config() -> AgentConfig {
+        test_config(HashMap::from([
+            (GooseMode::Auto, vec!["bypassPermissions".to_string()]),
+            (GooseMode::Approve, vec!["default".to_string()]),
+        ]))
+    }
+
+    #[tokio::test]
+    async fn claude_managed_policy_rejection_suggests_retry_in_approve() {
+        let (result, mock) = open_as(
+            CLAUDE_ACP_PROVIDER_NAME,
+            mock_claude_mode_rejection(BYPASS_POLICY_REJECTION),
+            GooseMode::Auto,
+            test_claude_mode_config(),
+            None,
+        )
+        .await;
+        let error = result.err().expect("Auto should fail under the policy");
+        assert!(error.to_string().contains(BYPASS_POLICY_REJECTION));
+        assert!(error.to_string().contains("Select Approve mode and retry."));
+        assert_eq!(
+            mock.received("session/set_mode"),
+            [serde_json::json!({"sessionId": SESSION_ID, "modeId": "bypassPermissions"})]
+        );
+
+        let (result, mock) = open_as(
+            CLAUDE_ACP_PROVIDER_NAME,
+            mock_claude_mode_rejection(BYPASS_POLICY_REJECTION),
+            GooseMode::Approve,
+            test_claude_mode_config(),
+            None,
+        )
+        .await;
+        let session = result.expect("the policy permits Approve");
+        assert_eq!(session.goose_mode(), GooseMode::Approve);
+        assert_eq!(
+            mock.received("session/set_mode"),
+            [serde_json::json!({"sessionId": SESSION_ID, "modeId": "default"})]
+        );
+    }
+
+    #[test_case(CLAUDE_ACP_PROVIDER_NAME, "Session ended"; "unrelated Claude error")]
+    #[test_case("acp-test", BYPASS_POLICY_REJECTION; "another provider")]
+    #[tokio::test]
+    async fn unrelated_mode_rejections_do_not_suggest_approve(name: &str, details: &str) {
+        let (result, _) = open_as(
+            name,
+            mock_claude_mode_rejection(details),
+            GooseMode::Auto,
+            test_claude_mode_config(),
+            None,
+        )
+        .await;
+        let error = result.err().expect("the agent rejected the requested mode");
+        assert!(error.to_string().contains(details));
+        assert!(!error.to_string().contains("Select Approve mode and retry."));
     }
 
     #[test_case(
