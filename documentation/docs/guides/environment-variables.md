@@ -460,6 +460,8 @@ GenAI message and tool content capture is off by default. Set the variable to `t
 export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
 ```
 
+To see what goose exports in traces, metrics, and logs, see [What goose Sends to OpenTelemetry](/docs/guides/opentelemetry-reference).
+
 [otel-env]: https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/
 
 ### Langfuse Integration
