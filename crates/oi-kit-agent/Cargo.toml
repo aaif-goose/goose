@@ -77,10 +77,10 @@ wiremock.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.189"
-process-wrap = { version = "10", optional = true, default-features = false, features = ["tokio1"] }
+process-wrap = { version = "11", optional = true, default-features = false, features = ["tokio1"] }
 
 [target."cfg(windows)".dependencies]
-process-wrap = { version = "10", optional = true, default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "tokio1"] }
+process-wrap = { version = "11", optional = true, default-features = false, features = ["creation-flags", "job-object", "kill-on-drop", "tokio1"] }
 windows = { version = "0.62", default-features = false, features = ["Win32_System_Threading"] }
 
 [[test]]
