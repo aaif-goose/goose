@@ -11,19 +11,152 @@ pub fn safely_parse_json(s: &str) -> Result<serde_json::Value, serde_json::Error
     match serde_json::from_str(s) {
         Ok(value) => Ok(value),
         Err(_) => {
+            let relaxed = relax_json_syntax(s);
             for candidate in [
                 repair_truncated_json(s),
                 json_escape_control_chars_in_string(s),
+                relaxed.clone(),
+                repair_truncated_json(&relaxed),
+                json_escape_control_chars_in_string(&relaxed),
             ] {
                 if let Ok(value) = serde_json::from_str(&candidate) {
                     return Ok(value);
                 }
             }
 
-            let repaired = repair_truncated_json(&json_escape_control_chars_in_string(s));
+            let repaired = repair_truncated_json(&json_escape_control_chars_in_string(&relaxed));
             serde_json::from_str(&repaired)
         }
     }
+}
+
+/// Repair common LLM JSON syntax slips: one outer pair of quotes, typographic
+/// double quotes used as JSON delimiters, and trailing commas before a closing
+/// bracket. Only applied on the parse-failure path.
+fn relax_json_syntax(s: &str) -> String {
+    let unwrapped = strip_one_outer_quote_pair(s);
+    let normalized = normalize_smart_quotes(unwrapped);
+    strip_trailing_commas(&normalized)
+}
+
+fn strip_one_outer_quote_pair(s: &str) -> &str {
+    let trimmed = s.trim();
+    if trimmed.len() < 2 {
+        return s;
+    }
+    if let Some(inner) = trimmed.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        return inner;
+    }
+    if let Some(inner) = trimmed
+        .strip_prefix('\u{201c}')
+        .and_then(|t| t.strip_suffix('\u{201d}'))
+    {
+        return inner;
+    }
+    s
+}
+
+fn normalize_smart_quotes(s: &str) -> String {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum QuoteMode {
+        None,
+        Ascii,
+        Smart,
+    }
+
+    let mut out = String::with_capacity(s.len());
+    let mut mode = QuoteMode::None;
+    let mut escape_next = false;
+
+    for c in s.chars() {
+        match mode {
+            QuoteMode::None => match c {
+                '"' => {
+                    mode = QuoteMode::Ascii;
+                    out.push('"');
+                }
+                '\u{201c}' | '\u{201d}' => {
+                    mode = QuoteMode::Smart;
+                    out.push('"');
+                }
+                _ => out.push(c),
+            },
+            QuoteMode::Ascii => {
+                out.push(c);
+                if escape_next {
+                    escape_next = false;
+                } else if c == '\\' {
+                    escape_next = true;
+                } else if c == '"' {
+                    mode = QuoteMode::None;
+                }
+            }
+            QuoteMode::Smart => {
+                if escape_next {
+                    escape_next = false;
+                    // A backslash-escaped typographic quote is content: emit it
+                    // as a valid JSON escape instead of ending the string.
+                    if matches!(c, '\u{201c}' | '\u{201d}') {
+                        out.push('"');
+                    } else {
+                        out.push(c);
+                    }
+                } else if c == '\\' {
+                    escape_next = true;
+                    out.push(c);
+                } else if c == '\u{201d}' || c == '"' {
+                    // Accept an ASCII quote as the closer when the string was
+                    // opened with a smart quote.
+                    mode = QuoteMode::None;
+                    out.push('"');
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+
+    out
+}
+
+fn strip_trailing_commas(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    let mut in_string = false;
+    let mut escape_next = false;
+
+    while let Some(c) = chars.next() {
+        if in_string {
+            out.push(c);
+            if escape_next {
+                escape_next = false;
+            } else if c == '\\' {
+                escape_next = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            ',' => {
+                let mut lookahead = chars.clone();
+                while lookahead.peek().is_some_and(|c| c.is_whitespace()) {
+                    lookahead.next();
+                }
+                if !matches!(lookahead.peek(), Some('}' | ']')) {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+
+    out
 }
 
 fn repair_truncated_json(s: &str) -> String {
@@ -340,6 +473,67 @@ mod tests {
         let escaped_json = r#"{"key": "value with\nnewline"}"#;
         let result = safely_parse_json(escaped_json).unwrap();
         assert_eq!(result["key"], "value with\nnewline");
+    }
+
+    #[test]
+    fn test_safely_parse_json_recovers_malformed_syntax() {
+        // Trailing commas before an object or array closer.
+        let trailing_comma = safely_parse_json(r#"{"a": 1, "b": [2, 3,],}"#).unwrap();
+        assert_eq!(trailing_comma, json!({"a": 1, "b": [2, 3]}));
+
+        // Trailing commas inside string values must be preserved.
+        let string_comma = safely_parse_json(r#"{"a": "keep,] here",}"#).unwrap();
+        assert_eq!(string_comma, json!({"a": "keep,] here"}));
+
+        // Typographic quotes used as JSON delimiters.
+        let smart_quotes = safely_parse_json("{“a”: “value”, “b”: 2}").unwrap();
+        assert_eq!(smart_quotes, json!({"a": "value", "b": 2}));
+
+        // Smart quotes inside an ASCII-delimited string value are content.
+        let smart_in_value = safely_parse_json(r#"{"a": "say “hi”",}"#).unwrap();
+        assert_eq!(smart_in_value, json!({"a": "say “hi”"}));
+
+        // A whole document wrapped in one outer pair of quotes, ASCII or smart.
+        let outer_quotes = safely_parse_json(r#""{"a": 1}""#).unwrap();
+        assert_eq!(outer_quotes, json!({"a": 1}));
+        let outer_smart_quotes = safely_parse_json("“{\"a\": 1}”").unwrap();
+        assert_eq!(outer_smart_quotes, json!({"a": 1}));
+    }
+
+    #[test]
+    fn test_safely_parse_json_smart_quoted_string_escapes() {
+        // Backslash-escaped smart closing quotes inside a smart-quoted string
+        // are content, not the end of the string.
+        let escaped_smart = safely_parse_json("{“a”: “say \\”hi\\””}").unwrap();
+        assert_eq!(escaped_smart, json!({"a": "say \"hi\""}));
+
+        // Escaped smart opening quotes are content too.
+        let escaped_open = safely_parse_json("{“a”: “say \\“hi\\“”}").unwrap();
+        assert_eq!(escaped_open, json!({"a": "say \"hi\""}));
+
+        // Escaped ASCII quotes inside a smart-quoted string stay content.
+        let escaped_ascii = safely_parse_json("{“a”: “say \\\"hi\\\"”}").unwrap();
+        assert_eq!(escaped_ascii, json!({"a": "say \"hi\""}));
+    }
+
+    #[test]
+    fn test_safely_parse_json_mixed_smart_open_ascii_close() {
+        // A string opened with a smart quote may be closed with an ASCII one.
+        let mixed_closer = safely_parse_json("{“a”: “value\", “b”: 2}").unwrap();
+        assert_eq!(mixed_closer, json!({"a": "value", "b": 2}));
+    }
+
+    #[test]
+    fn test_safely_parse_json_valid_json_is_unchanged() {
+        // Strict parsing wins; smart quotes and trailing-comma lookalikes in
+        // valid documents are not rewritten.
+        let smart = r#"{"a": "say “hi”"}"#;
+        assert_eq!(safely_parse_json(smart).unwrap(), json!({"a": "say “hi”"}));
+        let string_comma = r#"{"a": "keep,] here"}"#;
+        assert_eq!(
+            safely_parse_json(string_comma).unwrap(),
+            json!({"a": "keep,] here"})
+        );
     }
 
     #[test]
