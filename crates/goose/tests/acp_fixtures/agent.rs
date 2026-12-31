@@ -140,6 +140,7 @@ impl Connection for AcpAgentConnection {
         let (transport, _handle, permission_manager) = spawn_acp_server_in_process(
             openai.uri(),
             &config.builtins,
+            config.no_builtins,
             data_root.as_path(),
             goose_mode,
             config.provider_factory,
