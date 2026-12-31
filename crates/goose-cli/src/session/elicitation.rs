@@ -160,8 +160,8 @@ fn collect_elicitation_input_inner(
         }
     }
 
-    let properties = match properties {
-        Some(props) if !props.is_empty() => props,
+    match properties {
+        Some(props) if !props.is_empty() => {}
         _ => {
             let prompt = if message.is_empty() {
                 "Approve this action?"
@@ -180,8 +180,58 @@ fn collect_elicitation_input_inner(
                 None => Ok(cancelled_input()),
             };
         }
-    };
+    }
 
+    let input = {
+        let mut read_input = || read_line(cancel_token);
+        let mut confirm =
+            |label: &str, default: bool| terminal::confirm(label, default, cancel_token);
+        let mut write_line = |line: &str| term.write_line(line);
+        let mut write_prompt = |prompt: &str| {
+            term.write_str(prompt)?;
+            term.flush()
+        };
+        let width = || term.size().1;
+        let mut prompt_io = PromptIo {
+            read_input: &mut read_input,
+            confirm: &mut confirm,
+            write_line: &mut write_line,
+            write_prompt: &mut write_prompt,
+            width: &width,
+        };
+        collect_fields(schema, cancel_token, &mut prompt_io)?
+    };
+    if input.action == ElicitationAction::Accept {
+        term.write_line("")?;
+    }
+    Ok(input)
+}
+
+struct PromptIo<'a> {
+    read_input: &'a mut dyn FnMut() -> io::Result<Option<String>>,
+    confirm: &'a mut dyn FnMut(&str, bool) -> io::Result<Option<bool>>,
+    write_line: &'a mut dyn FnMut(&str) -> io::Result<()>,
+    write_prompt: &'a mut dyn FnMut(&str) -> io::Result<()>,
+    width: &'a dyn Fn() -> u16,
+}
+
+enum FieldRead {
+    Cancelled,
+    Blank,
+    Value(Value),
+}
+
+fn collect_fields(
+    schema: &Value,
+    cancel_token: &CancellationToken,
+    io: &mut PromptIo<'_>,
+) -> io::Result<ElicitationInput> {
+    let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+        return Ok(ElicitationInput {
+            action: ElicitationAction::Accept,
+            user_data: HashMap::new(),
+        });
+    };
     let required: Vec<&str> = schema
         .get("required")
         .and_then(|r| r.as_array())
@@ -192,10 +242,7 @@ fn collect_elicitation_input_inner(
 
     for (name, field_schema) in properties {
         if cancel_token.is_cancelled() {
-            return Ok(ElicitationInput {
-                action: ElicitationAction::Cancel,
-                user_data: HashMap::new(),
-            });
+            return Ok(cancelled_input());
         }
         let is_required = required.contains(&name.as_str());
         let field_type = field_schema
@@ -213,7 +260,7 @@ fn collect_elicitation_input_inner(
             };
             let default_bool = default.and_then(|v| v.as_bool()).unwrap_or(false);
 
-            match terminal::confirm(&label, default_bool, cancel_token)? {
+            match (io.confirm)(&label, default_bool)? {
                 Some(v) => {
                     data.insert(name.clone(), Value::Bool(v));
                 }
@@ -229,8 +276,8 @@ fn collect_elicitation_input_inner(
                 .map(display_field)
                 .collect();
             let options =
-                terminal::form_text(&format!("Options: {}", opts.join(", ")), term.size().1);
-            term.write_line(&style(options).dim().to_string())?;
+                terminal::form_text(&format!("Options: {}", opts.join(", ")), (io.width)());
+            (io.write_line)(&style(options).dim().to_string())?;
         }
 
         let mut label = display_field(name);
@@ -244,30 +291,23 @@ fn collect_elicitation_input_inner(
             label.push_str(&format!(" [{}]", display_field(&format_default(def))));
         }
         label.push(':');
-        let label = terminal::form_text(&label, term.size().1.saturating_sub(1));
-        term.write_str(&format!("{} ", style(label).yellow()))?;
-        term.flush()?;
 
-        let Some(input) = read_line(cancel_token)? else {
-            return Ok(cancelled_input());
-        };
-
-        let value = if input.is_empty() {
-            default.cloned()
-        } else {
-            Some(parse_value(&input, field_type, enum_values))
-        };
-
-        if let Some(v) = value {
-            if !v.is_null() {
-                data.insert(name.clone(), v);
+        match read_validated_field(cancel_token, field_type, enum_values, &label, io)? {
+            FieldRead::Cancelled => return Ok(cancelled_input()),
+            FieldRead::Blank => {
+                if let Some(value) = default.filter(|value| !value.is_null()) {
+                    data.insert(name.clone(), value.clone());
+                }
+            }
+            FieldRead::Value(value) => {
+                data.insert(name.clone(), value);
             }
         }
 
         if is_required && !data.contains_key(name) {
             let missing = format!("Required field '{}' is missing", display_field(name));
-            let missing = terminal::form_text(&missing, term.size().1);
-            term.write_line(&style(missing).red().to_string())?;
+            let missing = terminal::form_text(&missing, (io.width)());
+            (io.write_line)(&style(missing).red().to_string())?;
             return Ok(ElicitationInput {
                 action: ElicitationAction::Decline,
                 user_data: HashMap::new(),
@@ -275,11 +315,41 @@ fn collect_elicitation_input_inner(
         }
     }
 
-    term.write_line("")?;
     Ok(ElicitationInput {
         action: ElicitationAction::Accept,
         user_data: data,
     })
+}
+
+fn read_validated_field(
+    cancel_token: &CancellationToken,
+    field_type: &str,
+    enum_values: Option<&Vec<Value>>,
+    label: &str,
+    io: &mut PromptIo<'_>,
+) -> io::Result<FieldRead> {
+    loop {
+        if cancel_token.is_cancelled() {
+            return Ok(FieldRead::Cancelled);
+        }
+        let rendered = terminal::form_text(label, (io.width)().saturating_sub(1));
+        (io.write_prompt)(&format!("{} ", style(rendered).yellow()))?;
+
+        let Some(input) = (io.read_input)()? else {
+            return Ok(FieldRead::Cancelled);
+        };
+        if input.is_empty() {
+            return Ok(FieldRead::Blank);
+        }
+
+        match parse_value(&input, field_type, enum_values) {
+            Ok(value) => return Ok(FieldRead::Value(value)),
+            Err(message) => {
+                let rendered = terminal::form_text(&message, (io.width)());
+                (io.write_line)(&style(rendered).red().to_string())?;
+            }
+        }
+    }
 }
 
 fn single_select(schema: &Value) -> Option<SingleSelect<'_>> {
@@ -577,15 +647,19 @@ fn format_default(value: &Value) -> String {
     }
 }
 
-fn parse_value(input: &str, field_type: &str, enum_values: Option<&Vec<Value>>) -> Value {
+fn parse_value(
+    input: &str,
+    field_type: &str,
+    enum_values: Option<&Vec<Value>>,
+) -> Result<Value, String> {
     if let Some(options) = enum_values {
         let valid: Vec<&str> = options.iter().filter_map(|v| v.as_str()).collect();
         if valid.contains(&input) {
-            return Value::String(input.to_string());
+            return Ok(Value::String(input.to_string()));
         }
         if let Ok(idx) = input.parse::<usize>() {
             if idx > 0 && idx <= valid.len() {
-                return Value::String(valid[idx - 1].to_string());
+                return Ok(Value::String(valid[idx - 1].to_string()));
             }
         }
     }
@@ -593,20 +667,35 @@ fn parse_value(input: &str, field_type: &str, enum_values: Option<&Vec<Value>>) 
     match field_type {
         "boolean" => {
             let lower = input.to_lowercase();
-            Value::Bool(matches!(lower.as_str(), "true" | "yes" | "y" | "1"))
+            Ok(Value::Bool(matches!(
+                lower.as_str(),
+                "true" | "yes" | "y" | "1"
+            )))
         }
         "integer" => input
             .parse::<i64>()
             .map(|n| Value::Number(n.into()))
-            .unwrap_or(Value::Null),
+            .map_err(|_| format!("Invalid integer '{}'", display_rejected_input(input))),
         "number" => input
             .parse::<f64>()
             .ok()
             .and_then(serde_json::Number::from_f64)
             .map(Value::Number)
-            .unwrap_or(Value::Null),
-        _ => Value::String(input.to_string()),
+            .ok_or_else(|| format!("Invalid number '{}'", display_rejected_input(input))),
+        _ => Ok(Value::String(input.to_string())),
     }
+}
+
+fn display_rejected_input(input: &str) -> String {
+    let mut displayed = String::with_capacity(input.len());
+    for character in input.chars() {
+        if character.is_control() {
+            displayed.extend(character.escape_debug());
+        } else {
+            displayed.push(character);
+        }
+    }
+    displayed
 }
 
 #[cfg(test)]
@@ -828,5 +917,271 @@ mod tests {
     }); "oneOf branch without const")]
     fn unsupported_schema_does_not_build_select(schema: Value) {
         assert!(single_select(&schema).is_none());
+    }
+
+    #[test_case("integer", "1e3"; "integer exponent")]
+    #[test_case("integer", "1,000"; "integer thousands separator")]
+    #[test_case("integer", "abc"; "integer letters")]
+    #[test_case("number", "1,5"; "number decimal comma")]
+    #[test_case("number", "NaN"; "number nan")]
+    #[test_case("number", "inf"; "number infinity")]
+    #[test_case("number", "-inf"; "number negative infinity")]
+    #[test_case("number", "abc"; "number letters")]
+    fn parse_value_rejects_invalid_numbers(field_type: &str, input: &str) {
+        let error = parse_value(input, field_type, None).unwrap_err();
+        assert!(error.contains(input), "{error}");
+        if field_type == "integer" {
+            assert!(error.contains("integer"), "{error}");
+        } else {
+            assert!(error.contains("number"), "{error}");
+        }
+    }
+
+    #[test_case("integer", "0", json!(0); "integer zero")]
+    #[test_case("integer", "42", json!(42); "integer positive")]
+    #[test_case("integer", "-7", json!(-7); "integer negative")]
+    #[test_case("number", "1.5", json!(1.5); "number decimal")]
+    #[test_case("number", "-2.25", json!(-2.25); "number negative decimal")]
+    #[test_case("number", "1e3", json!(1000.0); "number exponent")]
+    #[test_case("number", "0", json!(0.0); "number zero")]
+    fn parse_value_accepts_valid_numbers(field_type: &str, input: &str, expected: Value) {
+        assert_eq!(parse_value(input, field_type, None).unwrap(), expected);
+    }
+
+    #[test]
+    fn parse_value_escapes_control_characters_in_numeric_errors() {
+        let ansi = "\u{1b}[31mabc\u{1b}[0m";
+        let error = parse_value(ansi, "number", None).unwrap_err();
+        assert!(!error.chars().any(char::is_control), "{error:?}");
+        assert!(error.contains("\\u{1b}[31mabc\\u{1b}[0m"), "{error}");
+        assert!(!error.contains(ansi), "{error:?}");
+
+        let error = parse_value("1\r2", "integer", None).unwrap_err();
+        assert!(!error.chars().any(char::is_control), "{error:?}");
+        assert!(error.contains("1\\r2"), "{error}");
+        assert!(!error.contains('\r'), "{error:?}");
+
+        for printable in ["1e3", "1,5", "1,000", "inf"] {
+            assert_eq!(display_rejected_input(printable), printable);
+        }
+    }
+
+    #[test]
+    fn numeric_parse_error_does_not_print_raw_control_bytes() {
+        let schema = note_then_qty(false, "number", None);
+        let (input, events) = collect_scripted(
+            &schema,
+            "kept\n\u{1b}[31mabc\u{1b}[0m\n2.5\n",
+            &CancellationToken::new(),
+        );
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("qty"), Some(&json!(2.5)));
+        let error = events
+            .iter()
+            .find(|event| event.contains("Invalid number"))
+            .expect("parse error was shown");
+        assert!(error.contains("\\u{1b}[31mabc\\u{1b}[0m"), "{error}");
+        assert!(!error.contains("\u{1b}[31mabc\u{1b}[0m"), "{error:?}");
+        assert!(!error.contains('\r'), "{error:?}");
+    }
+
+    #[test]
+    fn parse_value_keeps_string_boolean_and_enum_behavior() {
+        assert_eq!(
+            parse_value("hello", "string", None).unwrap(),
+            json!("hello")
+        );
+        assert_eq!(parse_value("yes", "boolean", None).unwrap(), json!(true));
+        assert_eq!(parse_value("no", "boolean", None).unwrap(), json!(false));
+
+        let options = vec![json!("red"), json!("green")];
+        assert_eq!(
+            parse_value("green", "string", Some(&options)).unwrap(),
+            json!("green")
+        );
+        assert_eq!(
+            parse_value("2", "string", Some(&options)).unwrap(),
+            json!("green")
+        );
+        assert_eq!(
+            parse_value("blue", "string", Some(&options)).unwrap(),
+            json!("blue")
+        );
+    }
+
+    fn collect_scripted(
+        schema: &Value,
+        script: &str,
+        cancel_token: &CancellationToken,
+    ) -> (ElicitationInput, Vec<String>) {
+        let mut reader = Cursor::new(script);
+        collect_with_reader(schema, cancel_token, || read_line_from(&mut reader))
+    }
+
+    fn collect_with_reader(
+        schema: &Value,
+        cancel_token: &CancellationToken,
+        mut read_input: impl FnMut() -> io::Result<Option<String>>,
+    ) -> (ElicitationInput, Vec<String>) {
+        let events = std::cell::RefCell::new(Vec::new());
+        let mut confirm = |_label: &str, _default: bool| -> io::Result<Option<bool>> {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unexpected boolean prompt",
+            ))
+        };
+        let mut write_line = |line: &str| {
+            events.borrow_mut().push(format!("LINE {line}"));
+            Ok(())
+        };
+        let mut write_prompt = |prompt: &str| {
+            events.borrow_mut().push(format!("PROMPT {prompt}"));
+            Ok(())
+        };
+        let width = || 80u16;
+        let mut prompt_io = PromptIo {
+            read_input: &mut read_input,
+            confirm: &mut confirm,
+            write_line: &mut write_line,
+            write_prompt: &mut write_prompt,
+            width: &width,
+        };
+        let input = collect_fields(schema, cancel_token, &mut prompt_io).unwrap();
+        (input, events.into_inner())
+    }
+
+    fn prompt_count(events: &[String], field: &str) -> usize {
+        events
+            .iter()
+            .filter(|event| event.starts_with("PROMPT ") && event.contains(field))
+            .count()
+    }
+
+    fn note_then_qty(required: bool, qty_type: &str, default: Option<Value>) -> Value {
+        let mut qty = json!({ "type": qty_type });
+        if let Some(default) = default {
+            qty["default"] = default;
+        }
+        let mut schema = json!({
+            "properties": {
+                "note": { "type": "string" },
+                "qty": qty
+            }
+        });
+        if required {
+            schema["required"] = json!(["qty"]);
+        }
+        schema
+    }
+
+    #[test]
+    fn optional_integer_reprompts_invalid_input_and_keeps_prior_answers() {
+        let schema = note_then_qty(false, "integer", None);
+        let (input, events) =
+            collect_scripted(&schema, "kept\n1e3\n12\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("note"), Some(&json!("kept")));
+        assert_eq!(input.user_data.get("qty"), Some(&json!(12)));
+        assert_eq!(prompt_count(&events, "note"), 1);
+        assert_eq!(prompt_count(&events, "qty"), 2);
+        assert!(events
+            .iter()
+            .any(|event| event.contains("Invalid integer '1e3'")));
+    }
+
+    #[test]
+    fn optional_number_blank_follow_up_skips_the_field() {
+        let schema = note_then_qty(false, "number", None);
+        let (input, events) = collect_scripted(&schema, "kept\n1,5\n\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("note"), Some(&json!("kept")));
+        assert!(!input.user_data.contains_key("qty"));
+        assert_eq!(prompt_count(&events, "note"), 1);
+        assert_eq!(prompt_count(&events, "qty"), 2);
+        assert!(events
+            .iter()
+            .any(|event| event.contains("Invalid number '1,5'")));
+    }
+
+    #[test]
+    fn optional_integer_blank_follow_up_applies_the_default() {
+        let schema = note_then_qty(false, "integer", Some(json!(5)));
+        let (input, events) = collect_scripted(&schema, "kept\nabc\n\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("note"), Some(&json!("kept")));
+        assert_eq!(input.user_data.get("qty"), Some(&json!(5)));
+        assert_eq!(prompt_count(&events, "qty"), 2);
+    }
+
+    #[test]
+    fn required_integer_reprompts_invalid_input_instead_of_declining() {
+        let schema = note_then_qty(true, "integer", None);
+        let (input, events) =
+            collect_scripted(&schema, "kept\n1,000\n9\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Accept);
+        assert_eq!(input.user_data.get("note"), Some(&json!("kept")));
+        assert_eq!(input.user_data.get("qty"), Some(&json!(9)));
+        assert_eq!(prompt_count(&events, "note"), 1);
+        assert_eq!(prompt_count(&events, "qty"), 2);
+        assert!(events
+            .iter()
+            .any(|event| event.contains("Invalid integer '1,000'")));
+    }
+
+    #[test]
+    fn blank_required_number_without_default_still_declines() {
+        let schema = note_then_qty(true, "number", None);
+        let (input, _) = collect_scripted(&schema, "kept\n\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Decline);
+        assert!(input.user_data.is_empty());
+    }
+
+    #[test]
+    fn blank_follow_up_on_required_number_without_default_still_declines() {
+        let schema = note_then_qty(true, "number", None);
+        let (input, events) = collect_scripted(&schema, "kept\nNaN\n\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Decline);
+        assert!(input.user_data.is_empty());
+        assert_eq!(prompt_count(&events, "qty"), 2);
+    }
+
+    #[test]
+    fn eof_during_numeric_reprompt_cancels() {
+        let schema = note_then_qty(false, "integer", None);
+        let (input, events) = collect_scripted(&schema, "kept\n1e3\n", &CancellationToken::new());
+
+        assert_eq!(input.action, ElicitationAction::Cancel);
+        assert!(input.user_data.is_empty());
+        assert_eq!(prompt_count(&events, "qty"), 2);
+    }
+
+    #[test]
+    fn cancellation_during_numeric_reprompt_cancels() {
+        let schema = note_then_qty(true, "number", None);
+        let cancel_token = CancellationToken::new();
+        let mut reader = Cursor::new("kept\ninf\n2.5\n");
+        let token = cancel_token.clone();
+        let (input, events) = collect_with_reader(&schema, &cancel_token, || {
+            let line = read_line_from(&mut reader)?;
+            if line.as_deref() == Some("inf") {
+                token.cancel();
+            }
+            Ok(line)
+        });
+
+        assert_eq!(input.action, ElicitationAction::Cancel);
+        assert!(input.user_data.is_empty());
+        assert_eq!(prompt_count(&events, "note"), 1);
+        assert_eq!(prompt_count(&events, "qty"), 1);
+        assert!(events
+            .iter()
+            .any(|event| event.contains("Invalid number 'inf'")));
     }
 }
