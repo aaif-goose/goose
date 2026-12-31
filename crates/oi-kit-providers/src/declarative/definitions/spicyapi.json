@@ -1,0 +1,16 @@
+{
+  "name": "spicyapi",
+  "engine": "openai",
+  "display_name": "SpicyAPI",
+  "description": "OpenAI-compatible API gateway for chat models from Anthropic, OpenAI, Google, DeepSeek, xAI, Alibaba (Qwen), Z.ai (GLM), and MiniMax with upfront USD billing and per-key spend caps.",
+  "api_key_env": "SPICY_API_KEY",
+  "base_url": "https://api.spicyapi.ai/v1",
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "model_doc_link": "https://spicyapi.ai/models",
+  "setup_steps": [
+    "Create an account at https://spicyapi.ai",
+    "Open https://spicyapi.ai/console/keys and create an API key (sk-spicy-...)",
+    "Paste the key above as SPICY_API_KEY"
+  ]
+}
