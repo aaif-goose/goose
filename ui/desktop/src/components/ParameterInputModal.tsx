@@ -1,4 +1,4 @@
-import React, { useId, useState, useEffect } from 'react';
+import React, { useId, useRef, useState, useEffect } from 'react';
 import { Parameter } from '../recipe';
 import { Button } from './ui/button';
 import { defineMessages, useIntl } from '../i18n';
@@ -97,6 +97,11 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
   const [validationErrors, setValidationErrors] =
     useState<Record<string, string>>(createParameterValueMap);
   const [showCancelOptions, setShowCancelOptions] = useState(false);
+  const [valuesInitialized, setValuesInitialized] = useState(false);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const firstFieldRef = useRef<HTMLDivElement>(null);
+  const formTouchedRef = useRef(false);
+  const firstParam = parameters.find((param) => param.input_type !== 'file') ?? parameters[0];
 
   useEffect(() => {
     const values = createParameterValueMap();
@@ -121,7 +126,36 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
     });
 
     setInputValues(values);
+    setValuesInitialized(true);
   }, [parameters, initialValues]);
+
+  // The values are filled in after the first render; until then there is no text to select.
+  useEffect(() => {
+    if (!valuesInitialized || showCancelOptions) {
+      return;
+    }
+
+    formTouchedRef.current = false;
+    const control = firstFieldRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>(
+      'input, select'
+    );
+    if (!control) {
+      return;
+    }
+
+    // The recipe editor or a Picture-in-Picture app can cover the start of the field, where the
+    // typed text appears. Then leave the focus where it is.
+    control.scrollIntoView({ block: 'nearest' });
+    const { left, top, height } = control.getBoundingClientRect();
+    if (!modalRef.current?.contains(document.elementFromPoint(left + 16, top + height / 2))) {
+      return;
+    }
+
+    control.focus();
+    if (control instanceof HTMLInputElement) {
+      control.select();
+    }
+  }, [valuesInitialized, showCancelOptions]);
 
   const handleChange = (name: string, value: string): void => {
     setInputValues((prevValues: Record<string, string>) => {
@@ -129,6 +163,18 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
       values[name] = value;
       return values;
     });
+  };
+
+  const markFormTouched = (): void => {
+    formTouchedRef.current = true;
+  };
+
+  // Enter submits a form with a single text field. Until the user has edited a value or clicked in
+  // the form, it may be meant for the chat box, or still be held down from "Trust and Execute".
+  const handleKeyDown = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Enter' && !formTouchedRef.current && e.target instanceof HTMLInputElement) {
+      e.preventDefault();
+    }
   };
 
   const handleSubmit = (e: React.SyntheticEvent): void => {
@@ -183,7 +229,10 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 backdrop-blur-sm z-50 flex justify-center items-center animate-[fadein_200ms_ease-in]">
+    <div
+      ref={modalRef}
+      className="fixed inset-0 backdrop-blur-sm z-50 flex justify-center items-center animate-[fadein_200ms_ease-in]"
+    >
       {showCancelOptions ? (
         <div className="bg-background-primary border border-border-primary rounded-xl p-8 shadow-2xl w-full max-w-md">
           <h2 className="text-xl font-bold text-text-primary mb-4">
@@ -212,9 +261,15 @@ const ParameterInputModal: React.FC<ParameterInputModalProps> = ({
             </h2>
           </div>
           <div className="flex-1 overflow-y-auto px-8">
-            <form onSubmit={handleSubmit} className="space-y-4 mb-4">
+            <form
+              onSubmit={handleSubmit}
+              onKeyDown={handleKeyDown}
+              onInput={markFormTouched}
+              onPointerDown={markFormTouched}
+              className="space-y-4 mb-4"
+            >
               {parameters.map((param) => (
-                <div key={param.key}>
+                <div key={param.key} ref={param === firstParam ? firstFieldRef : undefined}>
                   <label
                     htmlFor={fieldId(param.key)}
                     className="block text-md font-medium text-text-primary mb-2"
