@@ -1,38 +1,52 @@
 name: Quarantine check
 
-on:
-  pull_request_target:
-    branches:
-      - main
+on: workflow_call
 
-permissions:
-  pull-requests: write
-  issues: write
+permissions: {}
 
 jobs:
   check-quarantined:
+    permissions:
+      pull-requests: write # Close a matching PR and post the contact instructions.
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Check PR Author
-        run: |
-          # Get PR author
-          PR_AUTHOR="${{ github.event.pull_request.user.login }}"
-          
-          # Convert comma-separated list to array
-          IFS=',' read -ra QUARANTINE_LIST <<< "${{ vars.QUARANTINED_USERS }}"
-          
-          # Check if PR author is in the quarantine list
-          for user in "${QUARANTINE_LIST[@]}"; do
-            if [ "$user" = "$PR_AUTHOR" ]; then
-              echo "PR author is in the quarantine list - closing PR"
-              # Close PR using GitHub CLI
-              gh pr close ${{ github.event.pull_request.number }} -c "Thanks for this, please contact the project on discord before opening PRs"
-              exit 0
-            fi
-          done
-          
-          echo "continuing..."
+      - name: Check PR author
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUARANTINED_USERS: ${{ vars.QUARANTINED_USERS }}
+        with:
+          script: |
+            // Fork runs can have an empty pull_requests array. Resolve the exact
+            // open PR through GitHub without checking out code or reading artifacts.
+            const run = context.payload.workflow_run;
+            const head = run.head_repository;
+            if (!head?.id || !head.owner?.login || !run.head_branch || !run.head_sha) return;
+
+            const { data: pulls } = await github.rest.pulls.list({
+              ...context.repo,
+              state: 'open',
+              base: 'main',
+              head: `${head.owner.login}:${run.head_branch}`,
+            });
+            const matchesRun = pr =>
+              pr.state === 'open' && pr.base.ref === 'main' &&
+              pr.head.repo?.id === head.id &&
+              pr.head.ref === run.head_branch &&
+              pr.head.sha === run.head_sha;
+            const matches = pulls.filter(matchesRun);
+            if (matches.length !== 1) return;
+
+            const [pr] = matches;
+            const users = process.env.QUARANTINED_USERS.split(',').map(user => user.trim());
+            if (!users.includes(pr.user.login)) return;
+
+            const target = { ...context.repo, pull_number: pr.number };
+            const { data: current } = await github.rest.pulls.get(target);
+            if (!matchesRun(current) || !users.includes(current.user.login)) return;
+
+            await github.rest.pulls.update({ ...target, state: 'closed' });
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: pr.number,
+              body: 'Thanks for this, please contact the project on discord before opening PRs',
+            });
