@@ -207,7 +207,9 @@ impl TestPipeline {
 
     async fn start_new_turn(&self) {
         let services = self.services().await;
-        *self.tool_snapshot(services).lock().unwrap() = None;
+        let session = services.runtime.confirmations.session(&self.session_id);
+        session.clear_tool_snapshot();
+        session.clear_system_prompt_snapshot();
     }
 
     pub(super) async fn machine(

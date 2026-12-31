@@ -1695,3 +1695,319 @@ async fn a_finished_turn_gives_its_place_to_the_session_opened_meanwhile() -> Re
     assert!(!services.runtime.is_attached(&session_id, 1));
     Ok(())
 }
+
+#[tokio::test]
+async fn resumed_confirmation_turn_preserves_system_prompt_across_skill_hints_and_mode_mutations(
+) -> Result<()> {
+    let (services, api, session_id, _calculator, temp_dir) =
+        agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    services
+        .session_manager
+        .update(&session_id)
+        .system_prompt_override(Some("mode={{ goose_mode }}".to_string()))
+        .apply()
+        .await?;
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "PAUSE_INITIAL_HINT")?;
+
+    api.on("add one").call(ADD, delayed_value(1, 20));
+    api.on("result: 1").reply("added one");
+    api.on("after mutations").reply("next reply worked");
+
+    let session_config = SessionConfig {
+        id: session_id.clone(),
+        schedule_id: None,
+        max_turns: Some(3),
+    };
+    let mut stream = services
+        .reply(
+            Message::user().with_text("add one"),
+            session_config.clone(),
+            Some(CancellationToken::new()),
+        )
+        .await?;
+    let confirmation_id = loop {
+        let event = stream
+            .next()
+            .await
+            .expect("state machine should request confirmation")?;
+        if let AgentEvent::Message(message) = event {
+            if let Some(id) = confirmation_ids(std::slice::from_ref(&message)).pop() {
+                break id;
+            }
+        }
+    };
+    drop(stream);
+
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "PAUSE_UPDATED_HINT")?;
+    let skill_dir = temp_dir.path().join(".agents/skills/paused-skill");
+    std::fs::create_dir_all(&skill_dir)?;
+    std::fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: paused-skill\ndescription: PAUSED_SKILL_DESC\n---\nPAUSED_SKILL_BODY",
+    )?;
+    services
+        .update_goose_mode(GooseMode::Auto, &session_id)
+        .await?;
+
+    services
+        .submit_tool_confirmation(&session_id, &confirmation_id, Permission::AllowOnce)
+        .await?;
+    let resumed = services
+        .resume_turn(session_config.clone(), CancellationToken::new())
+        .await?
+        .expect("resumed turn stream");
+    let resumed_messages = stream_messages(resumed).await?;
+    let resumed_text: String = resumed_messages
+        .iter()
+        .map(Message::as_concat_text)
+        .collect();
+    assert!(resumed_text.ends_with("added one"));
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].system_contains("mode=approve"));
+    assert!(calls[0].system_contains("PAUSE_INITIAL_HINT"));
+    assert!(!calls[0].system_contains("PAUSED_SKILL_DESC"));
+    assert_eq!(calls[1].system_prompt(), calls[0].system_prompt());
+
+    let next_messages = reply_messages(
+        &services,
+        session_id,
+        Message::user().with_text("after mutations"),
+    )
+    .await?;
+    let next_text: String = next_messages.iter().map(Message::as_concat_text).collect();
+    assert_eq!(next_text, "next reply worked");
+    let third_call = api.calls().pop().expect("next reply call");
+    assert!(third_call.system_contains("mode=auto"));
+    assert!(third_call.system_contains("PAUSE_UPDATED_HINT"));
+    assert!(third_call.system_contains("PAUSED_SKILL_DESC"));
+    assert!(!third_call.system_contains("PAUSE_INITIAL_HINT"));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_reply_cancel_and_error_clear_system_prompt_snapshot_for_next_reply() -> Result<()> {
+    let (services, api, session_id, _calculator, temp_dir) =
+        agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    services
+        .update_goose_mode(GooseMode::Auto, &session_id)
+        .await?;
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "CANCEL_BEFORE_HINT")?;
+
+    let cancel_gate = api.on("work before cancel").hold_reply("cancelled output");
+    let cancel = CancellationToken::new();
+    let stream = services
+        .reply(
+            Message::user().with_text("work before cancel"),
+            SessionConfig {
+                id: session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(2),
+            },
+            Some(cancel.clone()),
+        )
+        .await?;
+    let cancel_trigger = async {
+        cancel_gate.entered().await;
+        std::fs::write(temp_dir.path().join("AGENTS.md"), "CANCEL_AFTER_HINT")?;
+        cancel.cancel();
+        cancel_gate.release();
+        anyhow::Ok(())
+    };
+    let (cancelled, triggered) = tokio::join!(stream_messages(stream), cancel_trigger);
+    cancelled?;
+    triggered?;
+    assert!(services
+        .runtime
+        .confirmations
+        .session(&session_id)
+        .system_prompt_snapshot()
+        .lock()
+        .unwrap()
+        .is_none());
+
+    api.on("fail mid reply").call(ADD, value(1));
+    api.on("result: 1").http_error(401);
+    let errored = reply_messages(
+        &services,
+        session_id.clone(),
+        Message::user().with_text("fail mid reply"),
+    )
+    .await?;
+    assert!(errored.iter().any(|message| message.error_kind().is_some()));
+    assert!(services
+        .runtime
+        .confirmations
+        .session(&session_id)
+        .system_prompt_snapshot()
+        .lock()
+        .unwrap()
+        .is_none());
+
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "ERROR_AFTER_HINT")?;
+    api.on("after error").reply("recovered");
+    let recovered = reply_messages(
+        &services,
+        session_id,
+        Message::user().with_text("after error"),
+    )
+    .await?;
+    let recovered_text: String = recovered.iter().map(Message::as_concat_text).collect();
+    assert_eq!(recovered_text, "recovered");
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 4);
+    assert!(calls[0].system_contains("CANCEL_BEFORE_HINT"));
+    assert!(calls[1].system_contains("CANCEL_AFTER_HINT"));
+    assert!(!calls[1].system_contains("CANCEL_BEFORE_HINT"));
+    assert_eq!(calls[2].system_prompt(), calls[1].system_prompt());
+    assert!(calls[3].system_contains("ERROR_AFTER_HINT"));
+    assert!(!calls[3].system_contains("CANCEL_AFTER_HINT"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn mid_confirmation_cancel_clears_system_prompt_snapshot_for_next_reply() -> Result<()> {
+    let (services, api, session_id, _calculator, temp_dir) =
+        agent_with_calculator(crate::hooks::HookManager::default()).await?;
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "PAUSE_CANCEL_BEFORE")?;
+    api.on("needs approval").call(ADD, value(1));
+    api.on("after cancelled approval").reply("fresh reply");
+
+    let cancel = CancellationToken::new();
+    let mut stream = services
+        .reply(
+            Message::user().with_text("needs approval"),
+            SessionConfig {
+                id: session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(2),
+            },
+            Some(cancel.clone()),
+        )
+        .await?;
+    loop {
+        let event = stream
+            .next()
+            .await
+            .expect("state machine should request confirmation")?;
+        if let AgentEvent::Message(message) = event {
+            if !confirmation_ids(std::slice::from_ref(&message)).is_empty() {
+                break;
+            }
+        }
+    }
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "PAUSE_CANCEL_AFTER")?;
+    cancel.cancel();
+    stream_messages(stream).await?;
+    assert!(services
+        .runtime
+        .confirmations
+        .session(&session_id)
+        .system_prompt_snapshot()
+        .lock()
+        .unwrap()
+        .is_none());
+
+    let fresh = reply_messages(
+        &services,
+        session_id,
+        Message::user().with_text("after cancelled approval"),
+    )
+    .await?;
+    let fresh_text: String = fresh.iter().map(Message::as_concat_text).collect();
+    assert_eq!(fresh_text, "fresh reply");
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].system_contains("PAUSE_CANCEL_BEFORE"));
+    assert!(calls[1].system_contains("PAUSE_CANCEL_AFTER"));
+    assert!(!calls[1].system_contains("PAUSE_CANCEL_BEFORE"));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subagent_system_prompt_snapshot_is_isolated_from_parent() -> Result<()> {
+    let (services, api, session_id, temp_dir) = agent_with_dummy_api().await?;
+    let _guard = openai_env_for(&api);
+    enable_developer(&services, &session_id).await?;
+    enable_summon(&services, &session_id).await?;
+    std::fs::write(temp_dir.path().join("AGENTS.md"), "SUBAGENT_ISOLATION_V1")?;
+
+    let parent_gate = api.on("hand this off").hold_call(
+        "delegate",
+        json!({ "instructions": "do two subagent steps", "max_turns": 4 }),
+    );
+    let subagent_gate = api
+        .on("do two subagent steps")
+        .hold_call("shell", json!({ "command": "echo subagent-step-1" }));
+    api.on("subagent-step-1").call(
+        oi_kit_agent::final_output::FINAL_OUTPUT_TOOL_NAME,
+        json!({ "summary": "subagent done" }),
+    );
+    api.on("subagent done").reply("parent finished");
+    api.on("parent follow up").reply("parent next turn");
+
+    let parent_run = reply_messages(
+        &services,
+        session_id.clone(),
+        Message::user().with_text("hand this off"),
+    );
+    let mutations = async {
+        parent_gate.entered().await;
+        std::fs::write(temp_dir.path().join("AGENTS.md"), "SUBAGENT_ISOLATION_V2")?;
+        parent_gate.release();
+
+        subagent_gate.entered().await;
+        std::fs::write(temp_dir.path().join("AGENTS.md"), "SUBAGENT_ISOLATION_V3")?;
+        subagent_gate.release();
+        anyhow::Ok(())
+    };
+    let (parent_result, mutated) = tokio::join!(parent_run, mutations);
+    let parent_text: String = parent_result?.iter().map(Message::as_concat_text).collect();
+    assert!(parent_text.ends_with("parent finished"));
+    mutated?;
+
+    let follow_up = reply_messages(
+        &services,
+        session_id.clone(),
+        Message::user().with_text("parent follow up"),
+    )
+    .await?;
+    let follow_up_text: String = follow_up.iter().map(Message::as_concat_text).collect();
+    assert_eq!(follow_up_text, "parent next turn");
+
+    let calls = api.calls();
+    let parent_calls: Vec<_> = calls
+        .iter()
+        .filter(|call| call.session_id() == Some(session_id.as_str()))
+        .collect();
+    let subagent_calls: Vec<_> = calls
+        .iter()
+        .filter(|call| call.session_id() != Some(session_id.as_str()))
+        .collect();
+
+    assert_eq!(parent_calls.len(), 3);
+    assert!(parent_calls[0].system_contains("SUBAGENT_ISOLATION_V1"));
+    assert_eq!(
+        parent_calls[1].system_prompt(),
+        parent_calls[0].system_prompt()
+    );
+    assert!(parent_calls[2].system_contains("SUBAGENT_ISOLATION_V3"));
+    assert!(!parent_calls[2].system_contains("SUBAGENT_ISOLATION_V1"));
+
+    assert_eq!(subagent_calls.len(), 2);
+    assert!(subagent_calls[0].system_contains("SUBAGENT_ISOLATION_V2"));
+    assert!(!subagent_calls[0].system_contains("SUBAGENT_ISOLATION_V1"));
+    assert!(!subagent_calls[0].system_contains("SUBAGENT_ISOLATION_V3"));
+    assert_eq!(
+        subagent_calls[1].system_prompt(),
+        subagent_calls[0].system_prompt()
+    );
+
+    Ok(())
+}

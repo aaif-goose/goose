@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde_json::json;
 
-use super::calculator_extension::ADD;
+use super::calculator_extension::{value, ADD};
 use super::pipeline::{
     test_pipeline, MessageKind::Agent, MessageKind::ToolResponse, MessageKind::User,
 };
@@ -164,5 +164,201 @@ async fn load_skill_stays_a_direct_tool_in_code_mode() -> Result<()> {
     assert!(api.calls()[0].advertises_tool("load_skill"));
     result.assert_message(-2, ToolResponse, "REVIEW_SKILL_CONTENT");
     result.assert_message(-1, Agent, "following the skill");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_reply_skill_and_agents_md_edits_apply_only_on_next_reply() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    std::fs::write(
+        pipeline.working_dir().join("AGENTS.md"),
+        "INITIAL_AGENTS_HINT",
+    )?;
+
+    let gate = api.on("edit files mid reply").hold_call(ADD, value(1));
+    api.on("result: 1").reply("finished first reply");
+    api.on("second reply").reply("finished second reply");
+
+    let run = pipeline.run(["edit files mid reply"]);
+    let mutate = async {
+        gate.entered().await;
+        std::fs::write(
+            pipeline.working_dir().join("AGENTS.md"),
+            "UPDATED_AGENTS_HINT",
+        )?;
+        let skill_dir = pipeline.working_dir().join(".agents/skills/hot-skill");
+        std::fs::create_dir_all(&skill_dir)?;
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: hot-skill\ndescription: HOT_MID_REPLY_SKILL_DESC\n---\nHOT_MID_REPLY_SKILL_BODY",
+        )?;
+        gate.release();
+        anyhow::Ok(())
+    };
+    let (first_run, mutation) = tokio::join!(run, mutate);
+    first_run?.assert_message(-1, Agent, "finished first reply");
+    mutation?;
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].system_contains("INITIAL_AGENTS_HINT"));
+    assert!(!calls[0].system_contains("UPDATED_AGENTS_HINT"));
+    assert!(!calls[0].system_contains("HOT_MID_REPLY_SKILL_DESC"));
+    assert_eq!(calls[1].system_prompt(), calls[0].system_prompt());
+
+    let second_run = pipeline.run(["second reply"]).await?;
+    second_run.assert_message(-1, Agent, "finished second reply");
+    let third_call = api.calls().pop().expect("second reply call");
+    assert!(third_call.system_contains("UPDATED_AGENTS_HINT"));
+    assert!(third_call.system_contains("HOT_MID_REPLY_SKILL_DESC"));
+    assert!(!third_call.system_contains("INITIAL_AGENTS_HINT"));
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn mid_reply_manage_extensions_updates_tools_while_keeping_system_prompt_fixed() -> Result<()>
+{
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("enable developer").call(
+        crate::agents::platform_extensions::MANAGE_EXTENSIONS_TOOL_NAME_COMPLETE,
+        json!({
+            "action": "enable",
+            "extension_name": "developer"
+        }),
+    );
+    api.on("installed successfully").reply("developer enabled");
+    api.on("use developer next").reply("ready");
+
+    let first = pipeline.run(["enable developer"]).await?;
+    first.assert_message(-1, Agent, "developer enabled");
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(!calls[0].advertises_tool("shell"));
+    assert!(!calls[0].system_contains("## developer"));
+    assert!(calls[1].advertises_tool("shell"));
+    assert_eq!(calls[1].system_prompt(), calls[0].system_prompt());
+
+    let next = pipeline.run(["use developer next"]).await?;
+    next.assert_message(-1, Agent, "ready");
+    let third_call = api.calls().pop().expect("next reply call");
+    assert!(third_call.advertises_tool("shell"));
+    assert!(third_call.system_contains("## developer"));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_reply_steer_keeps_system_prompt_fixed_until_next_reply() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    std::fs::write(
+        pipeline.working_dir().join("AGENTS.md"),
+        "BEFORE_STEER_HINT",
+    )?;
+
+    let gate = api.on("start steering test").hold_reply("starting");
+    api.on("steer instruction").reply("steered done");
+    api.on("after steer reply").reply("next done");
+
+    let run = pipeline.run(["start steering test"]);
+    let steer = async {
+        gate.entered().await;
+        std::fs::write(pipeline.working_dir().join("AGENTS.md"), "AFTER_STEER_HINT")?;
+        pipeline
+            .steer(crate::conversation::message::Message::user().with_text("steer instruction"))
+            .await;
+        gate.release();
+        anyhow::Ok(())
+    };
+    let (result, steered) = tokio::join!(run, steer);
+    result?.assert_message(-1, Agent, "steered done");
+    steered?;
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    assert!(calls[0].system_contains("BEFORE_STEER_HINT"));
+    assert!(calls[1].input_contains("steer instruction"));
+    assert_eq!(calls[1].system_prompt(), calls[0].system_prompt());
+
+    pipeline.run(["after steer reply"]).await?;
+    let next_call = api.calls().pop().expect("next reply call");
+    assert!(next_call.system_contains("AFTER_STEER_HINT"));
+    assert!(!next_call.system_contains("BEFORE_STEER_HINT"));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mid_reply_inband_compaction_and_manual_compact_refresh_system_prompt() -> Result<()> {
+    const WRITE_SUMMARY: &str = "write a structured summary of the conversation so far";
+
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline
+        .with_model_config(
+            oi_kit_providers::model::ModelConfig::new("gpt-4.1").with_context_limit(Some(200)),
+        )
+        .await;
+    std::fs::write(
+        pipeline.working_dir().join("AGENTS.md"),
+        "PRE_AUTO_COMPACT_HINT",
+    )?;
+    let held_reply = api.on("trigger auto compact").hold_reply("initial work");
+    api.on(WRITE_SUMMARY).reply("inband-summary-notes");
+    api.on("Your context was compacted")
+        .reply("continued after auto compact");
+
+    let run = pipeline.run(["trigger auto compact"]);
+    let mutate_and_steer = async {
+        held_reply.entered().await;
+        std::fs::write(
+            pipeline.working_dir().join("AGENTS.md"),
+            "POST_AUTO_COMPACT_HINT",
+        )?;
+        pipeline
+            .steer(crate::conversation::message::Message::user().with_text("continue work"))
+            .await;
+        held_reply.release();
+        anyhow::Ok(())
+    };
+    let (result, mutated) = tokio::join!(run, mutate_and_steer);
+    let result = result?;
+    mutated?;
+    result.assert_message(-1, Agent, "continued after auto compact");
+    assert_eq!(result.history_replacements(), 1);
+
+    let calls = api.calls();
+    assert_eq!(calls.len(), 3);
+    assert!(calls[0].system_contains("PRE_AUTO_COMPACT_HINT"));
+    assert!(calls[1].input_contains(WRITE_SUMMARY));
+    // The in-band summarization inference keeps the pre-compaction prompt, then
+    // the post-compaction continuation refreshes to the updated instructions.
+    assert_eq!(calls[1].system_prompt(), calls[0].system_prompt());
+    assert!(calls[2].system_contains("POST_AUTO_COMPACT_HINT"));
+    assert!(!calls[2].system_contains("PRE_AUTO_COMPACT_HINT"));
+
+    let compact_gate = api.on(WRITE_SUMMARY).hold_reply("manual-summary-notes");
+    let compact_run = pipeline.run(["/compact"]);
+    let edit_during_compact = async {
+        compact_gate.entered().await;
+        std::fs::write(
+            pipeline.working_dir().join("AGENTS.md"),
+            "POST_MANUAL_COMPACT_HINT",
+        )?;
+        compact_gate.release();
+        anyhow::Ok(())
+    };
+    let (compact_result, edited) = tokio::join!(compact_run, edit_during_compact);
+    compact_result?.assert_emitted("Compaction complete");
+    edited?;
+
+    api.on("after manual compact").reply("after compact reply");
+    let after = pipeline.run(["after manual compact"]).await?;
+    after.assert_message(-1, Agent, "after compact reply");
+    let calls = api.calls();
+    assert_eq!(calls.len(), 5);
+    assert!(calls[3].system_contains("POST_AUTO_COMPACT_HINT"));
+    assert!(calls[4].system_contains("POST_MANUAL_COMPACT_HINT"));
+    assert!(!calls[4].system_contains("POST_AUTO_COMPACT_HINT"));
+
     Ok(())
 }
