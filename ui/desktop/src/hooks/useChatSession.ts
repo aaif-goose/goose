@@ -9,6 +9,7 @@ import type { Session } from '../types/session';
 
 import {
   createUserMessage,
+  withAttachmentLabel,
   type ImageData,
   type Message,
   type NotificationEvent,
@@ -137,8 +138,9 @@ export function useChatSession({
   );
 
   const submitToAcpSession = useCallback(
-    async (targetSessionId: string, userMessage: Message) => {
+    async (targetSessionId: string, userMessage: Message, attachment?: UserInput['attachment']) => {
       await acpChatSessionController.submitMessage(targetSessionId, userMessage, {
+        attachment,
         getCurrentSnapshot: () =>
           targetSessionId === sessionId
             ? getCurrentSnapshot()
@@ -186,7 +188,8 @@ export function useChatSession({
 
       const currentMessages = currentSnapshot.messages;
       const hasExistingMessages = currentMessages.length > 0;
-      const hasNewMessage = userMessage.trim().length > 0 || images.length > 0;
+      const hasNewMessage =
+        userMessage.trim().length > 0 || images.length > 0 || !!input.attachment;
       const clearsConversation = hasNewMessage && isClearCommand(userMessage);
 
       if (!hasNewMessage && !hasExistingMessages) {
@@ -206,17 +209,18 @@ export function useChatSession({
       }
 
       const newMessage = hasNewMessage ? createUserMessage(userMessage, images) : lastMessage;
+      const displayed = withAttachmentLabel(newMessage, input.attachment);
       const messagesForStore = clearsConversation
         ? []
         : hasNewMessage
-          ? [...currentMessages, newMessage]
+          ? [...currentMessages, displayed]
           : [...currentMessages];
 
       if (clearsConversation || hasNewMessage) {
         acpChatSessionActions.setMessages(sessionId, messagesForStore);
       }
 
-      await submitToAcpSession(sessionId, newMessage);
+      await submitToAcpSession(sessionId, newMessage, input.attachment);
     },
     [getCurrentSnapshot, sessionId, submitToAcpSession]
   );
@@ -248,9 +252,14 @@ export function useChatSession({
 
       try {
         const steeredMessage = createUserMessage(userMessage, images);
-        const response = await acpSteerSession(sessionId, steeredMessage, activeRunId);
+        const response = await acpSteerSession(
+          sessionId,
+          steeredMessage,
+          activeRunId,
+          input.attachment
+        );
         const localSteerMessage: Message = {
-          ...steeredMessage,
+          ...withAttachmentLabel(steeredMessage, input.attachment),
           id: response.messageId,
           metadata: { ...steeredMessage.metadata, steer: true },
         };

@@ -203,6 +203,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ to navigate messages"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Remove extra documents to send one at a time"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Processing dropped files..."
   },
@@ -1319,8 +1322,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Only images can be attached when connected to an external backend"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Attach one document up to 30 MiB per message"
   },
   "finalOutputLine.notCollected": {
     "defaultMessage": "Structured result wasn't collected"

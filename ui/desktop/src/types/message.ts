@@ -289,7 +289,67 @@ export function imageDataFromMessage(message: Message): ImageData[] {
     }));
 }
 
+export interface FileAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  // Only the first send uploads bytes. Edits reference the session's copy.
+  data?: string;
+}
+
+export function withAttachmentLabel(message: Message, attachment?: FileAttachment): Message {
+  if (!attachment) return message;
+  const { id, name, mimeType } = attachment;
+  const text = `\nAttached file: ${name} (${mimeType})`;
+  return {
+    ...message,
+    content: [
+      ...message.content,
+      { type: 'text', text, _meta: { 'goose/document': { id, name, mimeType } } },
+    ],
+  };
+}
+
+// The store clones messages and content blocks but shares the document label.
+// Keep failed uploads with that label, outside the serialized transcript.
+const failedUploads = new WeakMap<object, FileAttachment>();
+
+export function rememberFailedUpload(message: Message, attachment: FileAttachment) {
+  const label = documentLabel(message);
+  if (label && label.id === attachment.id && attachment.data !== undefined) {
+    failedUploads.set(label.key, attachment);
+  }
+}
+
+export function attachedDocument(message: Message): FileAttachment | undefined {
+  const label = documentLabel(message);
+  if (!label) return undefined;
+  const { key, ...attachment } = label;
+  return failedUploads.get(key) ?? attachment;
+}
+
+function documentLabel(message: Message) {
+  for (const content of message.content) {
+    if (content.type !== 'text') continue;
+    const doc = content._meta?.['goose/document'];
+    if (
+      doc &&
+      typeof doc === 'object' &&
+      'id' in doc &&
+      typeof doc.id === 'string' &&
+      'name' in doc &&
+      typeof doc.name === 'string' &&
+      'mimeType' in doc &&
+      typeof doc.mimeType === 'string'
+    ) {
+      return { key: doc, id: doc.id, name: doc.name, mimeType: doc.mimeType };
+    }
+  }
+  return undefined;
+}
+
 export interface UserInput {
+  attachment?: FileAttachment;
   msg: string;
   images: ImageData[];
 }
@@ -324,6 +384,17 @@ export function createUserMessage(text: string, images?: ImageData[]): Message {
 
 export function generateMessageId(): string {
   return Math.random().toString(36).substring(2, 10);
+}
+
+export function getEditableContent(message: Message) {
+  return getTextAndImageContent({
+    ...message,
+    content: message.content.filter(
+      (part) =>
+        part.type !== 'text' ||
+        (!part._meta?.['goose/document'] && !part._meta?.['goose/attachment'])
+    ),
+  });
 }
 
 export function getTextAndImageContent(message: Message): {

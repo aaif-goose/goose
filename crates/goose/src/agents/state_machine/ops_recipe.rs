@@ -134,10 +134,7 @@ impl RecipeOperation {
             }
             .into(),
             GooseEffect::SetRecipe(Box::new(Some(recipe))),
-            Message::user()
-                .with_text(prompt)
-                .with_visibility(false, true)
-                .into(),
+            oi_kit_agent::command::expanded_prompt(command_message, prompt).into(),
         ])
     }
 }

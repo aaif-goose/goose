@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { X, Clock, Send, GripVertical, Zap, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from './ui/button';
-import { ImageData } from '../types/message';
+import { ImageData, type FileAttachment } from '../types/message';
 import { getTextDirection } from '../utils/textDirection';
 import { defineMessages, useIntl } from '../i18n';
 
@@ -93,6 +93,7 @@ export interface QueuedMessage {
   content: string;
   timestamp: number;
   images: ImageData[];
+  attachment?: FileAttachment;
 }
 
 interface MessageQueueProps {
@@ -231,6 +232,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                 className="text-sm text-muted-foreground truncate"
                 title={nextMessage.content}
               >
+                {nextMessage.attachment && `${nextMessage.attachment.name} `}
                 {nextMessage.content.length > 40
                   ? `${nextMessage.content.substring(0, 40)}...`
                   : nextMessage.content}
@@ -482,6 +484,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                         setEditContent(message.content);
                       }}
                     >
+                      {message.attachment && `${message.attachment.name} `}
                       {message.content.length > 80
                         ? `${message.content.substring(0, 80)}...`
                         : message.content}

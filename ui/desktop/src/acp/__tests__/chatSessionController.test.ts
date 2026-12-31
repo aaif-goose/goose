@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Message } from '../../types/message';
+import { attachedDocument, withAttachmentLabel, type Message } from '../../types/message';
 import { ChatState } from '../../types/chatState';
 import type { Session } from '../../types/session';
+import { cloneMessage } from '../adapter/shared';
 import { acpChatSessionController } from '../chatSessionController';
 import {
   acpChatSessionActions,
@@ -11,6 +12,7 @@ import {
 import { acpCancelPrompt, acpPromptSession } from '../prompt';
 import {
   acpLoadSession,
+  acpForkSession,
   acpTruncateSessionConversation,
   isAcpSessionLoadInFlight,
   sessionInfoToSession,
@@ -354,6 +356,97 @@ describe('acpChatSessionController.updateMessage', () => {
     vi.mocked(acpChatSessionStore.getSnapshot).mockReturnValue(snapshotWithActivePrompt(null));
     vi.mocked(acpChatSessionActions.waitForPromptCancellation).mockResolvedValue(undefined);
   });
+
+  it('retries a failed document upload with bytes but never serializes them', async () => {
+    const attachment = {
+      id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+      name: 'doc.pdf',
+      mimeType: 'application/pdf',
+      data: 'JVBERg==',
+    };
+    const original = userMessage();
+    const displayed = withAttachmentLabel(original, attachment);
+    const snapshot = {
+      ...snapshotWithActivePrompt(null),
+      chatState: ChatState.Idle,
+      messages: [displayed],
+    };
+    vi.mocked(acpChatSessionStore.getSnapshot).mockReturnValue(snapshot);
+    vi.mocked(acpPromptSession).mockRejectedValueOnce(new Error('offline'));
+    await acpChatSessionController.submitMessage(SESSION_ID, original, {
+      getCurrentSnapshot: () => snapshotWithActivePrompt(null),
+      onFinish: vi.fn(),
+      attachment,
+    });
+    const retry = cloneMessage(displayed);
+    expect(JSON.stringify(retry)).not.toContain(attachment.data);
+    const options = {
+      getCurrentSnapshot: () => ({ ...snapshot, messages: [retry] }),
+      onFinish: vi.fn(),
+    };
+    await acpChatSessionController.updateMessage(SESSION_ID, original.id, '', 'edit', [], options);
+    expect(acpPromptSession).toHaveBeenLastCalledWith(
+      SESSION_ID,
+      expect.objectContaining({ content: [] }),
+      attachment
+    );
+    expect(acpChatSessionActions.setMessages).toHaveBeenCalledTimes(1);
+    const replacement = vi.mocked(acpChatSessionActions.setMessages).mock.calls[0][1][0];
+    expect(attachedDocument(replacement)?.id).toBe(attachment.id);
+    expect(attachedDocument(replacement)?.data).toBeUndefined();
+  });
+
+  it.each(['edit', 'fork'] as const)(
+    'retains the document on %s without sending the bytes again',
+    async (mode) => {
+      const attachment = {
+        id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+        name: 'doc.pdf',
+        mimeType: 'application/pdf',
+      };
+      const original = userMessage();
+      original.content.push({
+        type: 'text',
+        text: 'Attached file: doc.pdf',
+        _meta: { 'goose/document': attachment },
+      });
+      const snapshot = {
+        ...snapshotWithActivePrompt(null),
+        chatState: ChatState.Idle,
+        messages: [original],
+      };
+      vi.mocked(acpForkSession).mockResolvedValueOnce('fork');
+      const events = vi.spyOn(window, 'dispatchEvent');
+      try {
+        await acpChatSessionController.updateMessage(
+          SESSION_ID,
+          original.id,
+          'New question',
+          mode,
+          [],
+          {
+            getCurrentSnapshot: () => snapshot,
+            onFinish: vi.fn(),
+          }
+        );
+        if (mode === 'fork') {
+          expect(events).toHaveBeenCalledWith(
+            expect.objectContaining({
+              detail: expect.objectContaining({ editedMessage: 'New question', attachment }),
+            })
+          );
+        } else {
+          expect(acpPromptSession).toHaveBeenCalledWith(
+            SESSION_ID,
+            expect.objectContaining({ content: [{ type: 'text', text: 'New question' }] }),
+            attachment
+          );
+        }
+      } finally {
+        events.mockRestore();
+      }
+    }
+  );
 
   it('rejects edits before truncating while cancellation is pending', async () => {
     vi.mocked(acpChatSessionStore.getSnapshot).mockReturnValue({

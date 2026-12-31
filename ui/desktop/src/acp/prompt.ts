@@ -3,17 +3,27 @@ import type {
   SteerSessionRequest_unstable,
   SteerSessionResponse_unstable,
 } from '@aaif/goose-acp-client';
-import type { Message } from '../types/message';
-import { getAcpClient } from './acpConnection';
+import type { FileAttachment, Message } from '../types/message';
+import { getAcpClient, getAcpInitializeResponse } from './acpConnection';
+
+async function checkAttachmentSupport() {
+  const { agentCapabilities } = await getAcpInitializeResponse();
+  const goose = agentCapabilities?._meta?.goose;
+  if (!goose || typeof goose !== 'object' || !('fileAttachments' in goose)) {
+    throw new Error('Update the remote goose server to attach documents');
+  }
+}
 
 export async function acpPromptSession(
   sessionId: string,
-  message: Message
+  message: Message,
+  attachment?: FileAttachment
 ): Promise<PromptResponse> {
   const client = await getAcpClient();
+  if (attachment) await checkAttachmentSupport();
   return client.connection.agent.request(methods.agent.session.prompt, {
     sessionId,
-    prompt: messageToAcpPromptContent(message),
+    prompt: messageToAcpPromptContent(message, attachment),
   });
 }
 
@@ -25,17 +35,25 @@ export async function acpCancelPrompt(sessionId: string): Promise<void> {
 export async function acpSteerSession(
   sessionId: string,
   message: Message,
-  expectedRunId: string
+  expectedRunId: string,
+  attachment?: FileAttachment
 ): Promise<SteerSessionResponse_unstable> {
   const client = await getAcpClient();
+  if (attachment) await checkAttachmentSupport();
   return client.goose.sessionSteer_unstable({
     sessionId,
     expectedRunId,
-    prompt: messageToAcpPromptContent(message) as unknown as SteerSessionRequest_unstable['prompt'],
+    prompt: messageToAcpPromptContent(
+      message,
+      attachment
+    ) as unknown as SteerSessionRequest_unstable['prompt'],
   });
 }
 
-export function messageToAcpPromptContent(message: Message): ContentBlock[] {
+export function messageToAcpPromptContent(
+  message: Message,
+  attachment?: FileAttachment
+): ContentBlock[] {
   const prompt: ContentBlock[] = [];
 
   for (const content of message.content) {
@@ -60,5 +78,15 @@ export function messageToAcpPromptContent(message: Message): ContentBlock[] {
     }
   }
 
+  if (attachment) {
+    prompt.push({
+      type: 'resource',
+      resource: {
+        uri: `goose-attachment:///${encodeURIComponent(attachment.name)}?${attachment.data === undefined ? 'ref' : 'id'}=${attachment.id}`,
+        mimeType: attachment.mimeType,
+        blob: attachment.data ?? '',
+      },
+    });
+  }
   return prompt;
 }

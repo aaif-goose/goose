@@ -134,7 +134,9 @@ fn replay_conversation_to_client(
         for content_item in &message.content {
             match content_item {
                 MessageContent::Text(text) => {
-                    let mut tc = TextContent::new(text.text.clone());
+                    let Some(mut tc) = acp_message_text(text) else {
+                        continue;
+                    };
                     if let Some(audience) =
                         text.annotations.as_ref().and_then(|a| a.audience.as_ref())
                     {

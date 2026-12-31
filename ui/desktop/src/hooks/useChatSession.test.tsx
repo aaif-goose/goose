@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   snapshot: undefined as unknown,
   submitMessage: vi.fn(),
+  setMessages: vi.fn(),
 }));
 
 vi.mock('../acp/chatSessionController', () => ({
@@ -17,7 +18,7 @@ vi.mock('../acp/chatSessionController', () => ({
 vi.mock('../acp/chatSessionStore', () => ({
   useAcpChatSessionSnapshot: () => mocks.snapshot,
   acpChatSessionStore: { getSnapshot: () => mocks.snapshot },
-  acpChatSessionActions: { setMessages: vi.fn() },
+  acpChatSessionActions: { setMessages: mocks.setMessages },
 }));
 
 vi.mock('../acp/acpConnection', () => ({
@@ -66,6 +67,43 @@ describe('useChatSession handleSubmit', () => {
     await act(() => result.current.handleSubmit({ msg: '', images: [] }));
 
     expect(mocks.submitMessage).not.toHaveBeenCalled();
+  });
+
+  it('submits a file on its own and keeps only its label in the local transcript', async () => {
+    const { result } = renderChatSession([]);
+    const attachment = {
+      id: '55fbc75a-76e9-4bb2-a7f9-607cd6d67dd1',
+      name: 'report.pdf',
+      mimeType: 'application/pdf',
+      data: 'JVBERg==',
+    };
+
+    await act(() => result.current.handleSubmit({ msg: '', images: [], attachment }));
+
+    expect(mocks.submitMessage).toHaveBeenCalledWith(
+      'sess-1',
+      expect.objectContaining({ content: [] }),
+      expect.objectContaining({ attachment })
+    );
+    const message = mocks.submitMessage.mock.calls[0][1];
+    expect(mocks.setMessages).toHaveBeenCalledWith('sess-1', [
+      {
+        ...message,
+        content: [
+          {
+            type: 'text',
+            text: '\nAttached file: report.pdf (application/pdf)',
+            _meta: {
+              'goose/document': {
+                id: attachment.id,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+              },
+            },
+          },
+        ],
+      },
+    ]);
   });
 
   it('sends the last user message again on an empty submit', async () => {

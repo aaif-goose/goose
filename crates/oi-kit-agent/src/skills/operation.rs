@@ -247,9 +247,10 @@ where
             )
         }
     };
-    let prompt = Message::user()
-        .with_text(loaded_skill_context(skill, &content))
-        .with_visibility(false, true);
+    let prompt = crate::command::expanded_prompt(
+        kickoff(conversation)?,
+        loaded_skill_context(skill, &content),
+    );
     applied([
         E::from(hide_kickoff_from_agent(kickoff_message_id(conversation)?)),
         E::from(ConversationEffect::from(prompt)),

@@ -4,11 +4,17 @@ import { defineMessages, useIntl } from '../i18n';
 import { toastError } from '../toasts';
 
 const i18n = defineMessages({
-  remoteAttachmentUnsupported: {
-    id: 'fileDrop.remoteAttachmentUnsupported',
-    defaultMessage: 'Only images can be attached when connected to an external backend',
+  attachmentLimit: {
+    id: 'fileDrop.attachmentLimit',
+    defaultMessage: 'Attach one document up to 30 MiB per message',
   },
 });
+
+export const MAX_DOCUMENT_BYTES = 30 * 1024 * 1024;
+
+export function externalBackend() {
+  return window.appConfig?.get('GOOSE_EXTERNAL_BACKEND') === true;
+}
 
 export interface DroppedFile {
   id: string;
@@ -17,6 +23,7 @@ export interface DroppedFile {
   type: string;
   isImage: boolean;
   dataUrl?: string;
+  blob?: string;
   isLoading?: boolean;
   error?: string;
 }
@@ -43,23 +50,26 @@ export const useFileDrop = () => {
     };
   }, []);
 
-  // Non-image attachments are sent as a client-local path, which an external
-  // backend cannot open. Drop them with a notice and return the files to keep.
   const rejectUnsupportedFiles = useCallback(
-    (files: File[]): File[] => {
-      if (window.appConfig?.get('GOOSE_EXTERNAL_BACKEND') !== true) {
-        return files;
+    (files: File[], existing = droppedFiles): File[] => {
+      if (!externalBackend()) return files;
+      let taken = existing.some((file) => !file.isImage && !file.error);
+      const rejected: string[] = [];
+      const accepted = files.filter((file) => {
+        if (file.type.startsWith('image/')) return true;
+        if (taken || file.size > MAX_DOCUMENT_BYTES) {
+          rejected.push(file.name);
+          return false;
+        }
+        taken = true;
+        return true;
+      });
+      if (rejected.length) {
+        toastError({ title: intl.formatMessage(i18n.attachmentLimit), msg: rejected.join(', ') });
       }
-      const rejected = files.filter((file) => !file.type.startsWith('image/'));
-      if (rejected.length > 0) {
-        toastError({
-          title: intl.formatMessage(i18n.remoteAttachmentUnsupported),
-          msg: rejected.map((file) => file.name).join(', '),
-        });
-      }
-      return files.filter((file) => file.type.startsWith('image/'));
+      return accepted;
     },
-    [intl]
+    [intl, droppedFiles]
   );
 
   const addDroppedFiles = useCallback(async (files: File[]) => {
@@ -72,7 +82,7 @@ export const useFileDrop = () => {
         let droppedFile: DroppedFile;
 
         try {
-          const path = window.electron.getPathForFile(file);
+          const path = externalBackend() ? '' : window.electron.getPathForFile(file);
           const isImage = file.type.startsWith('image/');
 
           droppedFile = {
@@ -81,7 +91,7 @@ export const useFileDrop = () => {
             name: file.name,
             type: file.type,
             isImage,
-            isLoading: isImage, // Only images need loading state for preview generation
+            isLoading: isImage || externalBackend(),
           };
         } catch (error) {
           console.error('Error processing file:', file.name, error);
@@ -99,20 +109,19 @@ export const useFileDrop = () => {
 
         droppedFileObjects.push(droppedFile);
 
-        if (droppedFile.isImage && !droppedFile.error) {
+        if (droppedFile.isLoading && !droppedFile.error) {
           const reader = new FileReader();
           activeReadersRef.current.add(reader);
 
           reader.onload = async (event) => {
             const dataUrl = event.target?.result as string;
             try {
-              // Compress the image
-              const compressedDataUrl = await compressImageDataUrl(dataUrl);
+              const content = droppedFile.isImage
+                ? { dataUrl: await compressImageDataUrl(dataUrl) }
+                : { blob: dataUrl.slice(dataUrl.indexOf(',') + 1) };
               setDroppedFiles((prev) =>
                 prev.map((f) =>
-                  f.id === droppedFile.id
-                    ? { ...f, dataUrl: compressedDataUrl, isLoading: false }
-                    : f
+                  f.id === droppedFile.id ? { ...f, ...content, isLoading: false } : f
                 )
               );
             } catch (compressionError) {
@@ -129,11 +138,11 @@ export const useFileDrop = () => {
           };
 
           reader.onerror = () => {
-            console.error('Failed to read image:', file.name);
+            console.error('Failed to read file:', file.name);
             setDroppedFiles((prev) =>
               prev.map((f) =>
                 f.id === droppedFile.id
-                  ? { ...f, error: 'Failed to load image', isLoading: false }
+                  ? { ...f, error: 'Failed to read file', isLoading: false }
                   : f
               )
             );
@@ -170,5 +179,6 @@ export const useFileDrop = () => {
     handleDrop,
     handleDragOver,
     rejectUnsupportedFiles,
+    addDroppedFiles,
   };
 };

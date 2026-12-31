@@ -2006,24 +2006,21 @@ async fn handle_interactive_session(args: InteractiveSessionArgs) -> Result<()> 
             let session_manager = SessionManager::instance();
             let original = session_manager.get_session(id, true).await?;
 
-            let target_id = if fork {
-                let copied = session_manager
-                    .copy_session(id, original.name.clone())
-                    .await?;
-                let copied_id = copied.id.clone();
-                session_id = Some(copied.id);
-                copied_id
+            let target = if fork {
+                let copied = session_manager.copy_session(id, original.name).await?;
+                session_id = Some(copied.id.clone());
+                copied
             } else {
-                id.clone()
+                original
             };
 
             if edit {
-                let conversation = original
+                let conversation = target
                     .conversation
                     .ok_or_else(|| anyhow::anyhow!("session has no messages to edit"))?;
                 let edited = crate::session::editor::edit_conversation(&conversation)?;
                 session_manager
-                    .replace_conversation(&target_id, &edited)
+                    .replace_conversation(&target.id, &edited)
                     .await?;
             }
         }

@@ -23,12 +23,7 @@ import { useNavigation } from '../hooks/useNavigation';
 import { RecipeHeader } from './RecipeHeader';
 import type { Recipe } from '../recipe';
 import RecipeActivities from './recipes/RecipeActivities';
-import {
-  getTextAndImageContent,
-  type ImageData,
-  type Message,
-  type UserInput,
-} from '../types/message';
+import { getEditableContent, type ImageData, type Message, type UserInput } from '../types/message';
 import { useAutoSubmit } from '../hooks/useAutoSubmit';
 import { Goose } from './icons';
 import EnvironmentBadge from './GooseSidebar/EnvironmentBadge';
@@ -290,7 +285,7 @@ export default function BaseChat({
     return messages
       .reduce<string[]>((history, message) => {
         if (message.role === 'user') {
-          const text = getTextAndImageContent(message).textContent.trim();
+          const text = getEditableContent(message).textContent.trim();
           if (text) {
             history.push(text);
           }
@@ -379,6 +374,7 @@ export default function BaseChat({
         shouldStartAgent: boolean;
         editedMessage: string;
         editedImages: ImageData[];
+        attachment?: UserInput['attachment'];
       }>;
       window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
       const { newSessionId, shouldStartAgent, editedMessage, editedImages } = customEvent.detail;
@@ -392,7 +388,11 @@ export default function BaseChat({
       navigate(`/pair?${params.toString()}`, {
         state: {
           disableAnimation: true,
-          initialMessage: { msg: editedMessage, images: editedImages },
+          initialMessage: {
+            msg: editedMessage,
+            images: editedImages,
+            attachment: customEvent.detail.attachment,
+          },
         },
       });
     };

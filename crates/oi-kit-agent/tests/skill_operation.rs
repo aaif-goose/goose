@@ -176,6 +176,36 @@ async fn lists_skills_in_the_prompt_and_runs_them_as_commands() -> Result<()> {
 }
 
 #[tokio::test]
+async fn skill_expansion_keeps_only_the_file_reference() -> Result<()> {
+    use rmcp::model::{MetaObject, TextContent};
+    let commands =
+        SlashCommandOperation::<(), ConversationEffect>::new(vec![Arc::new(operation())]);
+    let mut kickoff = Message::user()
+        .with_text("/review Card a11y")
+        .with_generated_id_if_missing();
+    for (key, text) in [
+        ("goose/document", "\nAttached file: report.pdf"),
+        ("goose/attachment", "\nUser attached file: /tmp/report.pdf"),
+    ] {
+        let mut meta = MetaObject::default();
+        meta.0.insert(key.into(), json!({"name":"report.pdf"}));
+        kickoff =
+            kickoff.with_content(MessageContent::Text(TextContent::new(text).with_meta(meta)));
+    }
+    let conversation = Conversation::new_unvalidated(vec![kickoff]);
+    let OperationResult::Applied(step) = commands.run(&(), &conversation, &emitter()).await? else {
+        panic!("/review should run the skill");
+    };
+    let prompt = appended(&step.effects)[0];
+    assert!(prompt.is_agent_visible() && !prompt.is_user_visible());
+    let text = prompt.as_concat_text();
+    assert!(text.contains("Review Card against a11y."));
+    assert_eq!(text.matches("/tmp/report.pdf").count(), 1);
+    assert!(!text.contains("Attached file:"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn loaded_skill_titles_preserve_kind_labels() -> Result<()> {
     let mut skill = Skills.skills(&()).await?.remove(0);
     skill.supporting_files.clear();

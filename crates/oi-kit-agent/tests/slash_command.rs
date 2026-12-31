@@ -96,3 +96,49 @@ async fn runs_the_first_command_that_answers_to_a_fresh_kickoff() -> Result<()> 
     );
     Ok(())
 }
+
+fn with_document(prompt: &str, key: &str) -> Message {
+    use oi_kit_provider_types::conversation::message::MessageContent;
+    use rmcp::model::{MetaObject, TextContent};
+    let mut meta = MetaObject::default();
+    meta.0
+        .insert(key.into(), serde_json::json!({"name":"report (final).pdf"}));
+    Message::user()
+        .with_text(prompt)
+        .with_content(MessageContent::Text(
+            TextContent::new("\nAttached file: report (final).pdf").with_meta(meta),
+        ))
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn slash_dispatch_ignores_attachment_references() -> Result<()> {
+    let operation = SlashCommandOperation::new(vec![Echo::new("echo")]);
+    for (prompt, expected) in [("/echo", "echo: "), ("/echo keep this", "echo: keep this")] {
+        let message = with_document(prompt, "goose/attachment");
+        assert_eq!(
+            dispatch(&operation, vec![message]).await?.as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn bang_dispatch_ignores_document_labels() -> Result<()> {
+    use oi_kit_agent::bang_command::BangCommandOperation;
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, CancellationToken::new());
+    let message = with_document("!echo hello", "goose/document");
+    let conversation = Conversation::new_unvalidated(vec![message]);
+    let operation = BangCommandOperation::new("shell", "command");
+    let result: OperationResult<Message> = operation.run(&(), &conversation, &emit).await?;
+    let OperationResult::Applied(result) = result else {
+        panic!("expected a tool request")
+    };
+    let request = result.effects[0].content[0].as_tool_request().unwrap();
+    let call = request.tool_call.as_ref().unwrap();
+    assert_eq!(call.arguments.as_ref().unwrap()["command"], "echo hello");
+    Ok(())
+}

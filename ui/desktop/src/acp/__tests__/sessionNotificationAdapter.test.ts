@@ -346,6 +346,48 @@ describe('createAcpSessionNotificationAdapter', () => {
         expect(firstContent(messages[0])).toMatchObject({ type: 'text', text: 'haha' });
       });
 
+      it.each([false, true])(
+        'keeps the question separate from the document on steer replay (local: %s)',
+        (local) => {
+          const question = { type: 'text' as const, text: 'Read this' };
+          const label = {
+            type: 'text' as const,
+            text: '\nAttached file: report.pdf (application/pdf)',
+            _meta: {
+              'goose/document': { id: 'doc-1', name: 'report.pdf', mimeType: 'application/pdf' },
+            },
+          };
+          const adapter = createAcpSessionNotificationAdapter(
+            local
+              ? [
+                  {
+                    id: 'steer-1',
+                    role: 'user',
+                    created: 123,
+                    content: [question, label],
+                    metadata: { userVisible: true, agentVisible: true, steer: true },
+                  },
+                ]
+              : []
+          );
+          const chunk = (content: typeof question | typeof label) =>
+            acpUpdate({
+              sessionUpdate: 'user_message_chunk',
+              content,
+              _meta: { goose: { messageId: 'steer-1', steer: true } },
+            } as SessionNotification['update']);
+
+          adapter.apply(chunk({ type: 'text', text: 'Read' }));
+          adapter.apply(chunk({ type: 'text', text: ' this' }));
+          const messages = expectMessagesAndLocalSteerConfirmation(
+            adapter.apply(chunk(label)),
+            'steer-1'
+          );
+          expect(messages).toHaveLength(1);
+          expect(messages[0].content).toEqual([question, label]);
+        }
+      );
+
       it('appends a second steer chunk to a steer it did not draw locally', () => {
         const adapter = createAcpSessionNotificationAdapter();
         const steerChunk = (text: string) =>

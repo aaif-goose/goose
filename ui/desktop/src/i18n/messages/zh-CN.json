@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ 浏览消息"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "请移除多余的文档，每次只发送一个"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "正在处理拖入的文件…"
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "连接到外部后端时只能附加图片"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "每条消息可附加一个不超过 30 MiB 的文档"
   },
   "goosehintsModal.close": {
     "defaultMessage": "关闭"

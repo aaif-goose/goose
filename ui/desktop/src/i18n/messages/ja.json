@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓でメッセージを移動"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "1 件ずつ送信するには、余分なドキュメントを削除してください"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "ドロップしたファイルを処理中..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "外部バックエンドに接続している場合、添付できるのは画像のみです"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "メッセージごとに 30 MiB 以下のドキュメントを 1 件添付できます"
   },
   "goosehintsModal.close": {
     "defaultMessage": "閉じる"

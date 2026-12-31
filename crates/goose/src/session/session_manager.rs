@@ -2613,6 +2613,86 @@ impl SessionStorage {
             .await
     }
 
+    fn attachment_dir(&self, session_id: &str) -> PathBuf {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        let key = URL_SAFE_NO_PAD.encode(Sha256::digest(session_id.as_bytes()));
+        self.session_dir.join(format!("attachments-{key}"))
+    }
+
+    fn attachment_path(&self, session_id: &str, id: uuid::Uuid) -> PathBuf {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        self.attachment_dir(session_id)
+            .join(URL_SAFE_NO_PAD.encode(Sha256::digest(id.as_bytes())))
+    }
+
+    pub(crate) async fn resolve_attachment(
+        &self,
+        session_id: &str,
+        id: uuid::Uuid,
+    ) -> Result<PathBuf> {
+        let path = self.attachment_path(session_id, id);
+        anyhow::ensure!(
+            tokio::fs::symlink_metadata(self.attachment_dir(session_id))
+                .await?
+                .is_dir()
+                && tokio::fs::symlink_metadata(&path).await?.is_file(),
+            "missing session attachment"
+        );
+        Ok(path)
+    }
+
+    pub(crate) async fn store_attachment(
+        &self,
+        session_id: &str,
+        id: uuid::Uuid,
+        data: &[u8],
+    ) -> Result<PathBuf> {
+        use tokio::io::AsyncWriteExt;
+
+        // Serialize with delete_session so an upload cannot recreate a deleted session's files.
+        let mut tx = self.pool().await?.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("SELECT 1 FROM sessions WHERE id = ?")
+            .bind(session_id)
+            .fetch_one(&mut *tx)
+            .await?;
+
+        let dir = self.attachment_dir(session_id);
+        match tokio::fs::create_dir(&dir).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                anyhow::ensure!(
+                    tokio::fs::symlink_metadata(&dir).await?.is_dir(),
+                    "invalid attachment directory"
+                );
+            }
+            Err(e) => return Err(e.into()),
+        }
+        // A steer can store the upload just before its run ends. Desktop then
+        // sends the same document again as a regular prompt.
+        let target = self.attachment_path(session_id, id);
+        if let Ok(existing) = tokio::fs::symlink_metadata(&target).await {
+            anyhow::ensure!(
+                existing.is_file()
+                    && existing.len() == data.len() as u64
+                    && tokio::fs::read(&target).await? == data,
+                "attachment ID already used for a different file"
+            );
+            tx.commit().await?;
+            return Ok(target);
+        }
+
+        let (file, path) = tempfile::NamedTempFile::new_in(dir)?.into_parts();
+        let mut file = tokio::fs::File::from_std(file);
+        file.write_all(data).await?;
+        file.flush().await?;
+        drop(file);
+        path.persist_noclobber(&target)?;
+        tx.commit().await?;
+        Ok(target)
+    }
+
     async fn delete_session(&self, session_id: &str) -> Result<()> {
         let pool = self.pool().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -2647,6 +2727,11 @@ impl SessionStorage {
             .execute(&mut *tx)
             .await?;
 
+        match tokio::fs::remove_dir_all(self.attachment_dir(session_id)).await {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -2857,8 +2942,45 @@ impl SessionStorage {
         })
     }
 
+    fn attachment_digest(bytes: &[u8]) -> String {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))
+    }
+
     async fn export_session(&self, id: &str) -> Result<String> {
-        let session = self.get_session(id, true).await?;
+        let mut session = self.get_session(id, true).await?;
+        // Export neither the file nor its private server path. A digest lets the
+        // same server recognize a retained file without trusting an imported path.
+        let mut digests = HashMap::new();
+        if let Some(conversation) = &mut session.conversation {
+            for message in conversation.messages_mut() {
+                for content in &mut message.content {
+                    let MessageContent::Text(text) = content else {
+                        continue;
+                    };
+                    let Some(info) = text
+                        .meta
+                        .as_mut()
+                        .and_then(|m| m.0.get_mut("goose/attachment"))
+                    else {
+                        continue;
+                    };
+                    let file_id = uuid::Uuid::parse_str(info["id"].as_str().unwrap_or_default())?;
+                    if let std::collections::hash_map::Entry::Vacant(entry) = digests.entry(file_id)
+                    {
+                        let path = self.resolve_attachment(id, file_id).await?;
+                        let bytes = tokio::fs::read(path).await?;
+                        entry.insert(Self::attachment_digest(&bytes));
+                    }
+                    info.as_object_mut()
+                        .ok_or_else(|| anyhow::anyhow!("invalid attachment"))?
+                        .remove("path");
+                    info["sha256"] = serde_json::Value::String(digests[&file_id].clone());
+                    text.text = format!("\nUser attached file: {info}");
+                }
+            }
+        }
         serde_json::to_string_pretty(&session).map_err(Into::into)
     }
 
@@ -2907,11 +3029,104 @@ impl SessionStorage {
         builder.apply().await?;
 
         if let Some(conversation) = import.conversation {
-            self.replace_conversation(&session.id, &sanitize_imported_conversation(conversation))
-                .await?;
+            self.copy_conversation(
+                &import.id,
+                &session.id,
+                sanitize_imported_conversation(conversation),
+                true,
+            )
+            .await?;
         }
 
         self.get_session(&session.id, true).await
+    }
+
+    async fn copy_conversation(
+        &self,
+        source: &str,
+        target: &str,
+        mut conversation: Conversation,
+        importing: bool,
+    ) -> Result<()> {
+        let copy = async {
+            let mut copied = HashMap::new();
+            for message in conversation.messages_mut() {
+                let mut retained = None;
+                for content in &mut message.content {
+                    let MessageContent::Text(text) = content else {
+                        continue;
+                    };
+                    let Some(info) = text
+                        .meta
+                        .as_mut()
+                        .and_then(|m| m.0.get_mut("goose/attachment"))
+                    else {
+                        continue;
+                    };
+                    let id = match uuid::Uuid::parse_str(info["id"].as_str().unwrap_or_default()) {
+                        Ok(id) => id,
+                        Err(_) if importing => continue,
+                        Err(err) => return Err(err.into()),
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(entry) = copied.entry(id) {
+                        // Only resolve session-local IDs, never paths from the transcript.
+                        let path = match self.resolve_attachment(source, id).await {
+                            Ok(path) => path,
+                            Err(_) if importing => continue,
+                            Err(err) => return Err(err),
+                        };
+                        let bytes = tokio::fs::read(path).await?;
+                        if importing && info["sha256"] != Self::attachment_digest(&bytes) {
+                            continue;
+                        }
+                        entry.insert(self.store_attachment(target, id, &bytes).await?);
+                    }
+                    info.as_object_mut()
+                        .ok_or_else(|| anyhow::anyhow!("invalid attachment"))?
+                        .remove("sha256");
+                    info["path"] = serde_json::to_value(&copied[&id])?;
+                    text.text = format!("\nUser attached file: {info}");
+                    retained = Some(info["id"].clone());
+                }
+                if importing {
+                    // A transcript from another server is still readable and forkable.
+                    message.content.retain_mut(|content| {
+                        let MessageContent::Text(text) = content else {
+                            return true;
+                        };
+                        let Some(meta) = &mut text.meta else {
+                            return true;
+                        };
+                        if let Some(info) = meta.0.get("goose/attachment") {
+                            return retained.as_ref() == info.get("id") && retained.is_some();
+                        }
+                        if meta.0.get("goose/document").is_some_and(|label| {
+                            retained.is_none() || retained.as_ref() != label.get("id")
+                        }) {
+                            meta.0.remove("goose/document");
+                            text.text.push_str(" (file not included)");
+                        }
+                        true
+                    });
+                }
+            }
+            // Native history still points to the source files. Force a fresh
+            // handoff of the rebound conversation on the next agent connection.
+            if !copied.is_empty() {
+                for message in conversation.messages_mut() {
+                    if let Some(inference) = message.metadata.inference.as_mut() {
+                        inference.provider_session_id = None;
+                    }
+                }
+            }
+            self.replace_conversation(target, &conversation).await
+        }
+        .await;
+        if let Err(err) = copy {
+            self.delete_session(target).await?;
+            return Err(err);
+        }
+        Ok(())
     }
 
     async fn copy_session(
@@ -2957,7 +3172,7 @@ impl SessionStorage {
         builder.apply().await?;
 
         if let Some(conversation) = original_session.conversation {
-            self.replace_conversation(&new_session.id, &conversation)
+            self.copy_conversation(session_id, &new_session.id, conversation, false)
                 .await?;
         }
 

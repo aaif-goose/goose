@@ -6,8 +6,12 @@ import type { Session } from '../types/session';
 import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
 import {
   createUserMessage,
+  attachedDocument,
+  withAttachmentLabel,
+  rememberFailedUpload,
   getPendingToolConfirmationIds,
   type ImageData,
+  type FileAttachment,
   type Message,
 } from '../types/message';
 import {
@@ -45,6 +49,7 @@ export interface AcpSnapshotOptions {
 export type PromptOutcome = { status: 'completed' } | { status: 'failed'; message?: string };
 
 export interface AcpSubmitMessageOptions extends AcpSnapshotOptions {
+  attachment?: FileAttachment;
   onFinish(outcome: PromptOutcome): void | Promise<void>;
 }
 
@@ -110,6 +115,7 @@ async function forkSessionWithEditedMessage(
       shouldStartAgent: true,
       editedMessage,
       editedImages,
+      attachment: attachedDocument(message),
     },
   });
   window.dispatchEvent(event);
@@ -188,7 +194,7 @@ async function submitMessage(
   acpChatSessionActions.startPromptAttempt(sessionId, promptAttemptId);
 
   try {
-    await acpPromptSession(sessionId, userMessage);
+    await acpPromptSession(sessionId, userMessage, options.attachment);
     if (acpChatSessionActions.clearPromptCancellation(sessionId, promptAttemptId)) {
       return;
     }
@@ -196,6 +202,12 @@ async function submitMessage(
       void options.onFinish({ status: 'completed' });
     }
   } catch (error) {
+    if (options.attachment?.data !== undefined) {
+      const displayed = acpChatSessionStore
+        .getSnapshot(sessionId)
+        ?.messages.find((m) => m.id === userMessage.id);
+      if (displayed) rememberFailedUpload(displayed, options.attachment);
+    }
     if (acpChatSessionActions.clearPromptCancellation(sessionId, promptAttemptId)) {
       return;
     }
@@ -323,10 +335,14 @@ async function updateMessage(
     const truncatedMessages = currentMessages.filter((m) => m.created < message.created);
     const updatedUserMessage = createUserMessage(newContent, retainedImages);
 
-    const messagesForUI = [...truncatedMessages, updatedUserMessage];
+    const attachment = attachedDocument(message);
+    const messagesForUI = [
+      ...truncatedMessages,
+      withAttachmentLabel(updatedUserMessage, attachment),
+    ];
     acpChatSessionActions.setMessages(sessionId, messagesForUI);
 
-    await submitMessage(sessionId, updatedUserMessage, options);
+    await submitMessage(sessionId, updatedUserMessage, { ...options, attachment });
   } catch (error) {
     acpChatSessionActions.setChatState(sessionId, ChatState.Idle);
     throw error;

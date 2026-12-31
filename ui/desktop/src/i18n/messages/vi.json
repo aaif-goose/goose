@@ -182,6 +182,9 @@
   "chatInput.navigationShortcut": {
     "defaultMessage": "{prefix}↑/{prefix}↓ để điều hướng tin nhắn"
   },
+  "chatInput.oneDocument": {
+    "defaultMessage": "Xóa các tài liệu khác để gửi từng tài liệu một"
+  },
   "chatInput.processingDroppedFiles": {
     "defaultMessage": "Đang xử lý các tệp đã thả..."
   },
@@ -1265,8 +1268,8 @@
   "externalBackendSection.workingDirPlaceholder": {
     "defaultMessage": "/home/goose/workspace"
   },
-  "fileDrop.remoteAttachmentUnsupported": {
-    "defaultMessage": "Chỉ có thể đính kèm hình ảnh khi kết nối với backend bên ngoài"
+  "fileDrop.attachmentLimit": {
+    "defaultMessage": "Mỗi tin nhắn chỉ được đính kèm một tài liệu tối đa 30 MiB"
   },
   "goosehintsModal.close": {
     "defaultMessage": "Đóng"

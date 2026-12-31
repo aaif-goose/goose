@@ -51,12 +51,26 @@ export function applyContentChunk(
       return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);
     }
 
+    if (content.type === 'text' && content._meta?.['goose/document']) {
+      // A locally drawn steer already has its label when the server echoes it.
+      if (
+        !existing.content.some((part) => part.type === 'text' && part._meta?.['goose/document'])
+      ) {
+        existing.content.push(content);
+      }
+      return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);
+    }
+
     const lastContent = existing.content[existing.content.length - 1];
     if (reconcileLocalSteerTextChunk(state, existing, content, gooseMeta.steer)) {
       return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);
     }
 
-    if (lastContent?.type === 'text' && content.type === 'text') {
+    if (
+      lastContent?.type === 'text' &&
+      content.type === 'text' &&
+      !lastContent._meta?.['goose/document']
+    ) {
       lastContent.text += content.text;
     } else if (content.type === 'image' && hasImageContent(existing, content)) {
       return messagesChangeWithLocalSteerConfirmation(state, existing, gooseMeta.steer);
@@ -83,7 +97,13 @@ export function applyContentChunk(
     applyInferenceMeta(message, gooseMeta);
     state.messages.push(message);
     // A steer this client never drew still streams; the next chunk appends to this one.
-    if (gooseMeta.steer && role === 'user' && messageId && content.type === 'text') {
+    if (
+      gooseMeta.steer &&
+      role === 'user' &&
+      messageId &&
+      content.type === 'text' &&
+      !content._meta?.['goose/document']
+    ) {
       state.localSteerTextByMessageId.set(messageId, content.text);
     }
   }
@@ -228,7 +248,8 @@ function reconcileLocalSteerTextChunk(
   if (
     content.type !== 'text' ||
     message.content.length === 0 ||
-    message.content[0].type !== 'text'
+    message.content[0].type !== 'text' ||
+    !!message.content[0]._meta?.['goose/document']
   ) {
     return false;
   }
