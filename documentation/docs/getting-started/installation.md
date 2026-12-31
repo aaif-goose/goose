@@ -234,6 +234,21 @@ import { PanelLeft } from 'lucide-react';
         After updating your PATH, you can run `goose` commands from any directory.
         :::
 
+        <h3>Use goose from an external app</h3>
+
+        - **Full CLI:** Install the standalone CLI using the steps above. If the app lets you set an executable path, point it to the standalone `goose.exe` in the directory printed by the installer.
+        - **ACP over stdio:** Download the [Windows x64 `goose-acp` ZIP](https://github.com/aaif-goose/goose/releases/download/stable/goose-acp-x86_64-pc-windows-msvc.zip), extract it to a directory of your choice, and set the app's ACP command to the full path to `goose-acp.exe`.
+
+        The `Goose.exe` in the Desktop app folder opens the GUI. Desktop's `resources\bin\goose.exe` is its private backend. Keep the integration's executable outside the Desktop installation so it stays in place when you update or uninstall Desktop.
+
+        If the app looks up `goose.exe` on PATH, use the Windows user PATH setup above and restart the app. In a new PowerShell window, list matching executables in lookup order:
+
+        ```powershell
+        Get-Command goose.exe -CommandType Application -All | Select-Object -ExpandProperty Path
+        ```
+
+        The first match should be the standalone CLI. If it points into Desktop, remove the Desktop directory from PATH or set the app to use the standalone CLI's full path.
+
         <details>
         <summary>Install via Windows Subsystem for Linux (WSL)</summary>
 
