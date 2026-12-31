@@ -569,6 +569,291 @@ fn anthropic_flavored_input_schema(input_schema: Arc<JsonObject>) -> Arc<JsonObj
     input_schema
 }
 
+const SCHEMA_COMBINATORS: [&str; 3] = ["allOf", "anyOf", "oneOf"];
+/// What a member of a top level combinator may contain and still be flattened.
+const PLAIN_MEMBER_KEYWORDS: [&str; 8] = [
+    "type",
+    "title",
+    "description",
+    "properties",
+    "required",
+    "allOf",
+    "anyOf",
+    "oneOf",
+];
+
+/// Anthropic models reject `allOf`, `anyOf` and `oneOf` at the top level of a tool's input schema,
+/// and every request carries the whole tool list, so one such tool fails every turn. Returns the
+/// input schema and description to send in place of the tool's own, or `None` when the schema has
+/// no top level combinator and can be sent unchanged.
+///
+/// When every member of those combinators, at any depth, is a plain object schema (see
+/// `PLAIN_MEMBER_KEYWORDS`, plus `additionalProperties: false`), as in discriminated unions, the
+/// schema is flattened: the members' properties are merged, and a property they define
+/// differently becomes a nested `anyOf`. `allOf` keeps what its members require; `anyOf` and
+/// `oneOf` keep only the names every alternative requires, and the alternatives are described in
+/// front of the description instead.
+///
+/// Any other schema, one with an `anyOf` or `oneOf` inside an `anyOf` or `oneOf` member, or one
+/// with a `$ref` into its top level combinators, gets `{"type": "object"}`, with the whole schema
+/// in front of the description, so the model still sees all of it.
+pub fn flatten_top_level_combinators(tool: &Tool) -> Option<(JsonObject, Option<String>)> {
+    let schema = tool.input_schema.as_ref();
+    if !SCHEMA_COMBINATORS
+        .iter()
+        .any(|key| schema.contains_key(*key))
+    {
+        return None;
+    }
+
+    let (flattened, constraints) = flatten(schema).unwrap_or_else(|| {
+        let constraint = format!(
+            "Input constraint: The input must match this JSON Schema: {}",
+            Value::Object(schema.clone())
+        );
+        (json_object!({"type": "object"}), Some(constraint))
+    });
+    let description = match (constraints, tool.description.as_deref()) {
+        (None, description) => description.map(str::to_string),
+        (Some(constraints), None | Some("")) => Some(constraints),
+        (Some(constraints), Some(description)) => Some(format!("{constraints}\n\n{description}")),
+    };
+    Some((flattened, description))
+}
+
+fn flatten(schema: &JsonObject) -> Option<(JsonObject, Option<String>)> {
+    // Such a `$ref` would point at nothing once the combinators are removed.
+    if refers_into_combinators(schema) {
+        return None;
+    }
+    let flat = FlatSchema::read(schema)?;
+
+    let mut flattened = schema.clone();
+    for key in SCHEMA_COMBINATORS {
+        flattened.remove(key);
+    }
+    if !flattened.contains_key("type") {
+        flattened.insert("type".to_string(), Value::from("object"));
+    }
+    let required: Vec<Value> = flat
+        .required
+        .iter()
+        .map(|&name| Value::from(name))
+        .collect();
+    if required.is_empty() {
+        flattened.remove("required");
+    } else {
+        flattened.insert("required".to_string(), Value::Array(required));
+    }
+    let constraints = flat.constraint_text();
+    flattened.insert(
+        "properties".to_string(),
+        Value::Object(flat.into_properties()),
+    );
+    Some((flattened, constraints))
+}
+
+fn refers_into_combinators(object: &JsonObject) -> bool {
+    fn search(value: &Value) -> bool {
+        match value {
+            Value::Object(object) => refers_into_combinators(object),
+            Value::Array(items) => items.iter().any(search),
+            _ => false,
+        }
+    }
+    object.iter().any(|(key, value)| {
+        let reference = matches!(key.as_str(), "$ref" | "$dynamicRef");
+        (reference && value.as_str().is_some_and(points_into_combinators)) || search(value)
+    })
+}
+
+fn points_into_combinators(reference: &str) -> bool {
+    let Some((_, pointer)) = reference.split_once("#/") else {
+        return false;
+    };
+    SCHEMA_COMBINATORS.iter().any(|key| {
+        pointer
+            .strip_prefix(*key)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+fn plain_member(member: &Value) -> Option<&JsonObject> {
+    let object = member.as_object()?;
+    object
+        .iter()
+        .all(|(key, value)| {
+            PLAIN_MEMBER_KEYWORDS.contains(&key.as_str())
+                || (key == "additionalProperties" && *value == Value::Bool(false))
+        })
+        .then_some(object)
+}
+
+/// The parameters, required names and constraint lines of one schema member.
+#[derive(Default)]
+struct FlatSchema<'a> {
+    /// Property names in first seen order, each with its distinct definitions.
+    properties: Vec<(&'a str, Vec<&'a Value>)>,
+    required: Vec<&'a str>,
+    constraints: Vec<String>,
+}
+
+impl<'a> FlatSchema<'a> {
+    /// Reads a schema and the members of its combinators, or `None` if a member isn't plain.
+    fn read(object: &'a JsonObject) -> Option<Self> {
+        let mut flat = Self::default();
+        if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+            for (name, property) in properties {
+                flat.add_property(name, property);
+            }
+        }
+        if let Some(required) = object.get("required").and_then(Value::as_array) {
+            for name in required.iter().filter_map(Value::as_str) {
+                flat.require(name);
+            }
+        }
+        for key in SCHEMA_COMBINATORS {
+            let Some(value) = object.get(key) else {
+                continue;
+            };
+            let mut members = Vec::new();
+            for member in value.as_array()? {
+                members.push(Self::read(plain_member(member)?)?);
+            }
+            if key == "allOf" {
+                for member in members {
+                    flat.add_all(member);
+                }
+            } else if members.iter().any(|member| !member.constraints.is_empty()) {
+                // A choice inside one alternative can't be stated as a line of its own.
+                return None;
+            } else {
+                flat.add_alternatives(key, &members);
+            }
+        }
+        Some(flat)
+    }
+
+    /// Whether one of the first `count` properties is `name`.
+    fn declares(&self, name: &str, count: usize) -> bool {
+        self.properties[..count]
+            .iter()
+            .any(|(known, _)| *known == name)
+    }
+
+    fn add_property(&mut self, name: &'a str, definition: &'a Value) {
+        match self.properties.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, variants)) => {
+                if !variants.contains(&definition) {
+                    variants.push(definition);
+                }
+            }
+            None => self.properties.push((name, vec![definition])),
+        }
+    }
+
+    fn require(&mut self, name: &'a str) {
+        if !self.required.contains(&name) {
+            self.required.push(name);
+        }
+    }
+
+    fn add_all(&mut self, member: Self) {
+        for (name, definitions) in member.properties {
+            if !self.declares(name, self.properties.len()) {
+                for definition in definitions {
+                    self.add_property(name, definition);
+                }
+            }
+        }
+        for name in member.required {
+            self.require(name);
+        }
+        self.constraints.extend(member.constraints);
+    }
+
+    fn add_alternatives(&mut self, combinator: &str, alternatives: &[Self]) {
+        let declared = self.properties.len();
+        for alternative in alternatives {
+            for &(name, ref definitions) in &alternative.properties {
+                if self.declares(name, declared) {
+                    continue;
+                }
+                for &definition in definitions {
+                    self.add_property(name, definition);
+                }
+            }
+        }
+
+        if let Some((first, rest)) = alternatives.split_first() {
+            for &name in &first.required {
+                if rest.iter().all(|a| a.required.contains(&name)) {
+                    self.require(name);
+                }
+            }
+        }
+
+        let mut distinct: Vec<String> = Vec::new();
+        for alternative in alternatives {
+            // An alternative that adds no names can't be described, so neither can the choice.
+            let Some(described) = alternative.describe() else {
+                return;
+            };
+            if !distinct.contains(&described) {
+                distinct.push(described);
+            }
+        }
+        if !distinct.is_empty() {
+            let quantifier = if combinator == "oneOf" {
+                "exactly one"
+            } else {
+                "at least one"
+            };
+            self.constraints.push(format!(
+                "Provide parameters for {quantifier} of: {}.",
+                distinct.join(" or ")
+            ));
+        }
+    }
+
+    fn describe(&self) -> Option<String> {
+        let names: Vec<&str> = if self.required.is_empty() {
+            self.properties.iter().map(|(name, _)| *name).collect()
+        } else {
+            self.required.clone()
+        };
+        (!names.is_empty()).then(|| format!("({})", names.join(", ")))
+    }
+
+    fn constraint_text(&self) -> Option<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for constraint in &self.constraints {
+            let line = format!("Input constraint: {constraint}");
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    fn into_properties(self) -> Map<String, Value> {
+        let mut properties = Map::new();
+        for (name, variants) in self.properties {
+            let property = match variants.as_slice() {
+                [only] => (*only).clone(),
+                _ => {
+                    let mut any_of = Map::new();
+                    let variants = variants.iter().map(|&variant| variant.clone()).collect();
+                    any_of.insert("anyOf".to_string(), Value::Array(variants));
+                    Value::Object(any_of)
+                }
+            };
+            properties.insert(name.to_string(), property);
+        }
+        properties
+    }
+}
+
 /// Convert internal Tool format to Anthropic's API tool specification
 pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Value> {
     let mut unique_tools = HashSet::new();
@@ -576,11 +861,18 @@ pub fn format_tools(tools: &[Tool], options: &AnthropicFormatOptions) -> Vec<Val
 
     for tool in tools {
         if unique_tools.insert(tool.name.clone()) {
+            let (input_schema, description) = match flatten_top_level_combinators(tool) {
+                Some((schema, description)) => (Arc::new(schema), description),
+                None => (
+                    anthropic_flavored_input_schema(tool.input_schema.clone()),
+                    tool.description.as_deref().map(str::to_string),
+                ),
+            };
             let mut spec = json!({
                 NAME_FIELD: tool.name,
-                "input_schema": anthropic_flavored_input_schema(tool.input_schema.clone())
+                "input_schema": input_schema
             });
-            if let Some(description) = &tool.description {
+            if let Some(description) = description {
                 spec["description"] = json!(description);
             }
             tool_specs.push(spec);
@@ -1851,6 +2143,185 @@ mod tests {
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["name"], "no_desc_tool");
         assert!(spec[0].get("description").is_none());
+    }
+
+    #[test]
+    fn test_top_level_combinators_are_flattened() {
+        // pages_create from bookstack-mcp-server, the tool in #12773.
+        let tool = Tool::new(
+            "pages_create",
+            "Create a page",
+            object!({
+                "type": "object",
+                "properties": {
+                    "book_id": {"type": "integer"},
+                    "chapter_id": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "html": {"type": "string"},
+                    "markdown": {"type": "string"}
+                },
+                "required": ["name"],
+                "allOf": [
+                    {"anyOf": [
+                        {"title": "Page directly inside a book", "required": ["book_id"]},
+                        {"title": "Page inside a chapter", "required": ["chapter_id"]}
+                    ]},
+                    {"anyOf": [
+                        {"required": ["html"], "properties": {"html": {"type": "string", "minLength": 1}}},
+                        {"required": ["markdown"], "properties": {"markdown": {"type": "string", "minLength": 1}}}
+                    ]}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(
+            spec[0]["input_schema"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "book_id": {"type": "integer"},
+                    "chapter_id": {"type": "integer"},
+                    "name": {"type": "string"},
+                    "html": {"type": "string"},
+                    "markdown": {"type": "string"}
+                },
+                "required": ["name"]
+            })
+        );
+        assert_eq!(
+            spec[0]["description"],
+            "Input constraint: Provide parameters for at least one of: (book_id) or (chapter_id).\n\
+             Input constraint: Provide parameters for at least one of: (html) or (markdown).\n\n\
+             Create a page"
+        );
+    }
+
+    #[test]
+    fn test_discriminated_union_keeps_every_variant_of_the_discriminator() {
+        let tool = Tool::new(
+            "records",
+            "Create or delete a record",
+            object!({
+                "type": "object",
+                "oneOf": [
+                    {"type": "object", "properties": {"action": {"const": "create"}, "title": {"type": "string"}}, "required": ["action", "title"], "additionalProperties": false},
+                    {"type": "object", "properties": {"action": {"const": "delete"}, "id": {"type": "integer"}}, "required": ["action", "id"], "additionalProperties": false}
+                ]
+            }),
+        );
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(
+            spec[0]["input_schema"],
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": {"anyOf": [{"const": "create"}, {"const": "delete"}]},
+                    "title": {"type": "string"},
+                    "id": {"type": "integer"}
+                },
+                "required": ["action"]
+            })
+        );
+        assert_eq!(
+            spec[0]["description"],
+            "Input constraint: Provide parameters for exactly one of: (action, title) or (action, id).\n\n\
+             Create or delete a record"
+        );
+    }
+
+    #[test]
+    fn test_other_top_level_combinator_schemas_are_sent_in_the_description() {
+        let schemas = [
+            // A discriminated union of `$ref`s, as pydantic writes one.
+            object!({
+                "$defs": {
+                    "Cat": {"type": "object", "properties": {"pet_type": {"const": "cat"}, "meows": {"type": "integer"}}, "required": ["pet_type", "meows"]},
+                    "Dog": {"type": "object", "properties": {"pet_type": {"const": "dog"}, "barks": {"type": "number"}}, "required": ["pet_type", "barks"]}
+                },
+                "discriminator": {"propertyName": "pet_type", "mapping": {"cat": "#/$defs/Cat", "dog": "#/$defs/Dog"}},
+                "oneOf": [{"$ref": "#/$defs/Cat"}, {"$ref": "#/$defs/Dog"}]
+            }),
+            // zod-to-json-schema refers to a reused schema where it first appeared.
+            object!({
+                "type": "object",
+                "anyOf": [
+                    {"type": "object", "properties": {"kind": {"const": "file"}, "path": {"type": "string", "minLength": 1}}, "required": ["kind", "path"], "additionalProperties": false},
+                    {"type": "object", "properties": {"kind": {"const": "dir"}, "path": {"$ref": "#/anyOf/0/properties/path"}}, "required": ["kind", "path"], "additionalProperties": false}
+                ]
+            }),
+            object!({
+                "type": "object",
+                "properties": {"id": {"type": "string"}},
+                "allOf": [{"anyOf": [
+                    {"required": ["id"]},
+                    {"patternProperties": {"^x-": {"type": "string"}}}
+                ]}]
+            }),
+            object!({"type": "object", "anyOf": [true, {"required": ["id"]}]}),
+            object!({"type": "object", "oneOf": {"required": ["id"]}}),
+            // A choice inside one alternative, which a constraint line can't state.
+            object!({
+                "type": "object",
+                "anyOf": [
+                    {"required": ["id"], "oneOf": [{"required": ["name"]}, {"required": ["email"]}]},
+                    {"required": ["path"]}
+                ]
+            }),
+        ];
+
+        for input_schema in schemas {
+            let tool = Tool::new("pets", "Manage pets", input_schema.clone());
+
+            let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+            assert_eq!(spec[0]["input_schema"], json!({"type": "object"}));
+            assert_eq!(
+                spec[0]["description"],
+                format!(
+                    "Input constraint: The input must match this JSON Schema: {}\n\nManage pets",
+                    Value::Object(input_schema)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn test_schema_with_only_all_of_keeps_a_missing_description() {
+        let mut tool = Tool::new(
+            "merge",
+            "",
+            object!({
+                "type": "object",
+                "allOf": [{"properties": {"x": {"type": "string"}}, "required": ["x"]}]
+            }),
+        );
+        tool.description = None;
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert!(spec[0].get("description").is_none());
+        assert_eq!(spec[0]["input_schema"]["required"], json!(["x"]));
+    }
+
+    #[test]
+    fn test_schema_without_top_level_combinators_is_sent_unchanged() {
+        let input_schema = object!({
+            "type": "object",
+            "properties": {
+                "value": {"anyOf": [{"type": "string"}, {"type": "number"}]}
+            },
+            "required": ["value"]
+        });
+        let tool = Tool::new("echo", "Echo a value", input_schema.clone());
+
+        let spec = format_tools(&[tool], &AnthropicFormatOptions::default());
+
+        assert_eq!(spec[0]["input_schema"], Value::Object(input_schema));
+        assert_eq!(spec[0]["description"], "Echo a value");
     }
 
     #[test]
