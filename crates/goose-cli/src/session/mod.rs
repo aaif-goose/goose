@@ -43,7 +43,8 @@ use completion::GooseCompleter;
 use goose::action_required_manager::InactiveElicitation;
 use goose::agents::extension::{Envs, ExtensionConfig, PLATFORM_EXTENSIONS};
 use goose::agents::{
-    context_management_unsupported_message, SessionConfig, StateMachineServices, COMPACT_TRIGGERS,
+    context_management_unsupported_message, list_custom_slash_commands, CustomSlashCommand,
+    SessionConfig, StateMachineServices, COMPACT_TRIGGERS,
 };
 use goose::config::extensions::name_to_key;
 use goose::config::{Config, GooseMode};
@@ -286,6 +287,12 @@ pub struct CompletionCache {
     pub provider_names: Vec<String>,
     pub provider_models: HashMap<String, Vec<String>>,
     pub current_session_provider: String,
+    /// Resolved custom (recipe/skill) slash commands, from
+    /// `goose::agents::list_custom_slash_commands`.
+    pub custom_commands: Vec<CustomSlashCommand>,
+    /// When `custom_commands` was last refreshed. `None` means never (or
+    /// invalidated): `last_updated` only tracks the prompts/providers half.
+    pub custom_commands_updated: Option<Instant>,
     pub last_updated: Instant,
     pub hint_status: HintStatus,
 }
@@ -298,6 +305,8 @@ impl CompletionCache {
             provider_names: Vec::new(),
             provider_models: HashMap::new(),
             current_session_provider: String::new(),
+            custom_commands: Vec::new(),
+            custom_commands_updated: None,
             last_updated: Instant::now(),
             hint_status: HintStatus::Default,
         }
@@ -657,6 +666,17 @@ impl CliSession {
                 .is_some_and(|h| h.is_finished())
             {
                 self.ensure_extensions_loaded(true).await?;
+            }
+
+            // Keep the custom-command listing fresh once the background
+            // loader is done; refreshing while it is still enumerating would
+            // double the work and widen the plugin auto-update race.
+            let loader_done = self
+                .extension_loading
+                .as_ref()
+                .is_none_or(|h| h.is_finished());
+            if loader_done {
+                self.maybe_refresh_custom_commands().await;
             }
 
             self.display_context_usage().await?;
@@ -1831,10 +1851,13 @@ impl CliSession {
     }
 
     async fn refresh_completion_cache(
-        services: &StateMachineServices,
+        services: &Arc<StateMachineServices>,
         session_id: &str,
         completion_cache: &Arc<std::sync::RwLock<CompletionCache>>,
     ) -> Result<()> {
+        // Refresh the custom-command listing first so it lands even if the
+        // prompts or provider sections below fail.
+        Self::refresh_custom_commands(services, session_id, completion_cache).await;
         let prompts = services
             .current_tools(session_id)
             .await?
@@ -1914,12 +1937,71 @@ impl CliSession {
         Ok(())
     }
 
+    /// Refreshes the cached custom slash-command listing. Never fails the
+    /// caller: a stale listing beats no listing, and a refresh error must not
+    /// be misattributed as an extension-loading failure.
+    async fn refresh_custom_commands(
+        services: &Arc<StateMachineServices>,
+        session_id: &str,
+        completion_cache: &Arc<std::sync::RwLock<CompletionCache>>,
+    ) {
+        let session = match services
+            .session_manager
+            .get_session(session_id, false)
+            .await
+        {
+            Ok(session) => session,
+            Err(error) => {
+                warn!("Could not load session for slash-command listing: {error}");
+                // A failed attempt still counts as an attempt, so persistent
+                // failures back off to the TTL instead of every input cycle.
+                completion_cache.write().unwrap().custom_commands_updated = Some(Instant::now());
+                return;
+            }
+        };
+        match list_custom_slash_commands(&session, services).await {
+            Ok(commands) => {
+                let mut cache = completion_cache.write().unwrap();
+                cache.custom_commands = commands;
+                cache.custom_commands_updated = Some(Instant::now());
+            }
+            Err(error) => {
+                warn!("Could not list custom slash commands: {error}");
+                // A failed attempt still counts as an attempt, so persistent
+                // failures back off to the TTL instead of every input cycle.
+                completion_cache.write().unwrap().custom_commands_updated = Some(Instant::now());
+            }
+        }
+    }
+
+    /// Custom commands come from config files and installed skills, which can
+    /// change on disk at any time. The loader and explicit cache updates
+    /// (`/model`, `/new`) also refresh them, but interactive prompts re-check
+    /// staleness on this bound.
+    const CUSTOM_COMMANDS_TTL: Duration = Duration::from_secs(60);
+
+    async fn maybe_refresh_custom_commands(&self) {
+        let stale = self
+            .completion_cache
+            .read()
+            .unwrap()
+            .custom_commands_updated
+            .is_none_or(|updated| updated.elapsed() >= Self::CUSTOM_COMMANDS_TTL);
+        if stale {
+            Self::refresh_custom_commands(&self.services, &self.session_id, &self.completion_cache)
+                .await;
+        }
+    }
+
     /// Invalidate the completion cache
     /// This should be called when extensions are added or removed
     async fn invalidate_completion_cache(&self) {
         let mut cache = self.completion_cache.write().unwrap();
         cache.prompts.clear();
         cache.prompt_info.clear();
+        // Keep the custom-command listing until the next refresh; only its
+        // freshness marker resets, so the TTL check re-enumerates promptly.
+        cache.custom_commands_updated = None;
         cache.last_updated = Instant::now();
     }
 

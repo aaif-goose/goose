@@ -1,3 +1,4 @@
+use crate::session::input::{is_cli_reserved, CLI_RESERVED_COMMANDS};
 use goose::agents::execute_commands::list_commands;
 use goose::config::{Config, GooseMode};
 use rustyline::completion::{Completer, FilenameCompleter, Pair};
@@ -233,24 +234,33 @@ impl GooseCompleter {
 
     /// Complete slash commands
     fn complete_slash_commands(&self, line: &str) -> Result<(usize, Vec<Pair>)> {
-        let mut commands = vec![
-            "/exit".to_string(),
-            "/quit".to_string(),
-            "/help".to_string(),
-            "/?".to_string(),
-            "/t".to_string(),
-            "/extension".to_string(),
-            "/builtin".to_string(),
-            "/mode".to_string(),
-            "/model".to_string(),
-            "/new".to_string(),
-            "/rename".to_string(),
-        ];
-        commands.extend(
-            list_commands()
-                .iter()
-                .map(|command| format!("/{}", command.name)),
-        );
+        // Table-driven: the CLI-reserved names, the runtime builtins, and the
+        // cached custom-command listing (the same resolved listing /help
+        // renders). Custom commands are refreshed by the session, never
+        // enumerated here, so keystrokes stay off the config and disk.
+        let cache = self.completion_cache.read().unwrap();
+        let mut commands: Vec<String> = CLI_RESERVED_COMMANDS
+            .iter()
+            .map(|name| format!("/{}", name))
+            .chain(
+                list_commands()
+                    .iter()
+                    .map(|command| format!("/{}", command.name)),
+            )
+            .collect();
+        for command in &cache.custom_commands {
+            if is_cli_reserved(&command.name) {
+                continue;
+            }
+            commands.push(format!("/{}", command.name));
+            // Dispatch matches aliases too, so they complete as well.
+            for alias in &command.aliases {
+                if !is_cli_reserved(alias) {
+                    commands.push(format!("/{}", alias));
+                }
+            }
+        }
+        drop(cache);
         commands.sort();
         commands.dedup();
 
@@ -717,6 +727,52 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].display, "/rename");
         assert_eq!(candidates[0].replacement, "/rename ");
+    }
+
+    fn cache_with_custom_commands(
+        commands: Vec<goose::agents::CustomSlashCommand>,
+    ) -> Arc<RwLock<CompletionCache>> {
+        let mut cache = CompletionCache::new();
+        cache.custom_commands = commands;
+        Arc::new(RwLock::new(cache))
+    }
+
+    #[test]
+    fn test_complete_slash_commands_includes_cached_custom_commands() {
+        let completer = GooseCompleter::new(cache_with_custom_commands(vec![
+            goose::agents::CustomSlashCommand {
+                name: "zzz-custom-command".to_string(),
+                aliases: vec!["zzc".to_string()],
+                description: "A custom recipe command".to_string(),
+                input_hint: None,
+            },
+        ]));
+
+        let (pos, candidates) = completer.complete_slash_commands("/zzz-custom").unwrap();
+        assert_eq!(pos, 0);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, "/zzz-custom-command");
+        assert_eq!(candidates[0].replacement, "/zzz-custom-command ");
+
+        // Aliases dispatch, so they complete too.
+        let (_pos, candidates) = completer.complete_slash_commands("/zzc").unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, "/zzc");
+    }
+
+    #[test]
+    fn test_complete_slash_commands_lists_reserved_cli_names() {
+        // The table-driven candidate list replaces the old hardcoded one and
+        // must not regress the names it used to omit.
+        let completer = GooseCompleter::new(create_test_cache());
+
+        for name in ["/r", "/edit", "/t", "/?"] {
+            let (_pos, candidates) = completer.complete_slash_commands(name).unwrap();
+            assert!(
+                candidates.iter().any(|c| c.display == name),
+                "slash completion should list {name}"
+            );
+        }
     }
 
     #[test]

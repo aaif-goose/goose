@@ -21,6 +21,7 @@ mod prompt_skill_lifecycle;
 mod provider_lifecycle;
 mod recipe_scheduling_lifecycle;
 mod reconstruction_isolation_lifecycle;
+mod slash_command_introspection;
 mod steering_lifecycle;
 mod tool_lifecycle;
 
