@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "제공업체 및 모델 초기화"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "기존 Muse CLI 로그인 사용"
+  },
   "navigation.itemApps": {
     "defaultMessage": "앱"
   },

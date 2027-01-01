@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use futures::future::BoxFuture;
@@ -125,8 +125,8 @@ fn join_url(host: &str, path: &str) -> String {
     format!("{}{}", host.trim_end_matches('/'), path)
 }
 
-pub(crate) fn has_configured_token() -> bool {
-    TokenCache::new().has_token() || muse_cli_token().is_some()
+pub fn has_configured_token() -> bool {
+    TokenCache::new().has_token()
 }
 
 fn muse_cli_auth_path() -> PathBuf {
@@ -356,21 +356,9 @@ impl MuseCodeAuth {
 
     async fn get_valid_token(&self) -> Result<MuseToken, ProviderError> {
         let generation = MUSE_TOKEN_GENERATION.load(Ordering::SeqCst);
-        if let Some(token) = self.cache.load() {
-            match self.use_or_refresh(token, generation).await {
-                Ok(token) => return self.ensure_api_key(token, generation).await,
-                Err(ProviderError::NotConfigured) => {}
-                Err(error) => return Err(error),
-            }
-        }
-
-        if let Some(token) = muse_cli_token() {
-            if token.expires_at > Utc::now() {
-                return self.ensure_api_key(token, generation).await;
-            }
-        }
-
-        Err(ProviderError::NotConfigured)
+        let token = self.cache.load().ok_or(ProviderError::NotConfigured)?;
+        let token = self.use_or_refresh(token, generation).await?;
+        self.ensure_api_key(token, generation).await
     }
 
     async fn ensure_api_key(
@@ -483,6 +471,25 @@ impl AuthProvider for SharedAuthProvider {
 }
 
 impl MuseCodeProvider {
+    pub async fn reuse_cli_login() -> Result<()> {
+        let generation = MUSE_TOKEN_GENERATION.load(Ordering::SeqCst);
+        let token = tokio::task::spawn_blocking(muse_cli_token)
+            .await?
+            .filter(|token| token.expires_at > Utc::now())
+            .context("No active Muse CLI login found. Sign in to Muse CLI or use normal sign-in in goose.")?;
+
+        let provider = from_env(None).await?;
+        if token.api_key.is_empty() {
+            provider.auth.ensure_api_key(token, generation).await?;
+        } else {
+            provider
+                .auth
+                .save_unless_cleaned(&token, generation)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn cleanup() -> Result<()> {
         let _guard = global_muse_refresh_mutex().lock().await;
         TokenCache::new().clear()?;
@@ -920,7 +927,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn uses_muse_cli_auth_json_when_goose_cache_is_empty() {
+    async fn uses_muse_cli_auth_json_only_after_explicit_reuse() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v1/models"))
@@ -956,15 +963,27 @@ mod tests {
         .unwrap();
         std::env::set_var("GOOSE_PATH_ROOT", temp_dir.path());
         std::env::set_var("MUSE_CODE_HOST", server.uri());
-        std::env::set_var("MUSE_AUTH_PATH", cli_path);
+        std::env::set_var("MUSE_AUTH_PATH", &cli_path);
 
         let provider = MuseCodeProviderDef::from_env(Vec::new(), None)
             .await
             .expect("provider should build");
+        assert!(!has_configured_token());
+        assert!(matches!(
+            provider.fetch_supported_models().await,
+            Err(ProviderError::NotConfigured)
+        ));
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        MuseCodeProvider::reuse_cli_login()
+            .await
+            .expect("explicit reuse should save a goose login");
+        assert!(has_configured_token());
+        std::fs::remove_file(&cli_path).unwrap();
         provider
             .fetch_supported_models()
             .await
-            .expect("cli token should authorize");
+            .expect("the goose login should authorize without the Muse CLI file");
 
         let requests = server.received_requests().await.expect("requests recorded");
         assert_eq!(

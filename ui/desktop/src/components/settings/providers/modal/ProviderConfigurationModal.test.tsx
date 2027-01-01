@@ -2,9 +2,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  acpAuthenticateProvider,
   acpDeleteProviderConfig,
   acpEnableProvider,
   acpRefreshProviderDetails,
+  acpReuseMuseCliLogin,
   acpSaveProviderConfig,
 } from '../../../../acp/providers';
 import { IntlTestWrapper } from '../../../../i18n/test-utils';
@@ -26,6 +28,7 @@ vi.mock('../../../../acp/providers', () => ({
   acpDeleteProviderConfig: vi.fn(),
   acpEnableProvider: vi.fn(),
   acpRefreshProviderDetails: vi.fn(),
+  acpReuseMuseCliLogin: vi.fn(),
   acpSaveProviderConfig: vi.fn(),
   acpReadProviderConfig: vi.fn().mockResolvedValue([]),
 }));
@@ -57,6 +60,42 @@ const oauthProvider: ProviderDetails = {
 };
 
 describe('ProviderConfigurationModal', () => {
+  it('reuses the Muse CLI login only when the user chooses that action', async () => {
+    const getConnectionInfo = window.electron.getAcpConnectionInfo;
+    window.electron.getAcpConnectionInfo = vi.fn().mockResolvedValue({ isManagedBackend: true });
+    try {
+      const user = userEvent.setup();
+      const onConfigured = vi.fn();
+      const provider = {
+        ...oauthProvider,
+        name: 'muse_code',
+        metadata: { ...oauthProvider.metadata, display_name: 'Meta Muse Code' },
+      };
+      render(
+        <ProviderConfigurationModal
+          provider={provider}
+          onClose={vi.fn()}
+          onConfigured={onConfigured}
+        />,
+        { wrapper: IntlTestWrapper }
+      );
+
+      const reuseButton = await screen.findByRole('button', {
+        name: 'Use existing Muse CLI login',
+      });
+      expect(screen.getByRole('button', { name: 'Sign in with Meta Muse Code' })).toBeVisible();
+      expect(acpReuseMuseCliLogin).not.toHaveBeenCalled();
+
+      await user.click(reuseButton);
+
+      expect(acpReuseMuseCliLogin).toHaveBeenCalledOnce();
+      expect(acpAuthenticateProvider).not.toHaveBeenCalled();
+      expect(onConfigured).toHaveBeenCalledWith(provider);
+    } finally {
+      window.electron.getAcpConnectionInfo = getConnectionInfo;
+    }
+  });
+
   it('configures Z.AI Coding Plan through the standard Desktop API key form', async () => {
     const user = userEvent.setup();
     const onConfigured = vi.fn();

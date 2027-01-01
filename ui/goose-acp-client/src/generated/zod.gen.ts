@@ -1042,6 +1042,11 @@ export const zProviderConfigAuthenticateRequest_unstable = z.object({
 });
 
 /**
+ * Reuse the host's existing Muse CLI login after the user explicitly selects it.
+ */
+export const zProviderConfigReuseMuseCliLoginRequest_unstable = z.record(z.string(), z.unknown());
+
+/**
  * List provider credentials stored locally by goose.
  */
 export const zProviderSecretsListRequest_unstable = z.record(z.string(), z.unknown());
@@ -2430,6 +2435,7 @@ export const zExtRequest = z.object({
             zProviderConfigSaveRequest_unstable,
             zProviderConfigDeleteRequest_unstable,
             zProviderConfigAuthenticateRequest_unstable,
+            zProviderConfigReuseMuseCliLoginRequest_unstable,
             zProviderSecretsListRequest_unstable,
             zProviderSecretDeleteRequest_unstable,
             zCanonicalModelInfoRequest_unstable,

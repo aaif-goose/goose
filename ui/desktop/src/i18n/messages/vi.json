@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "Đặt lại nhà cung cấp và mô hình"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "Dùng thông tin đăng nhập Muse CLI hiện có"
+  },
   "navigation.itemApps": {
     "defaultMessage": "Ứng dụng"
   },

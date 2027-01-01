@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "प्रदाता और मॉडल रीसेट करें"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "मौजूदा Muse CLI लॉगिन का उपयोग करें"
+  },
   "navigation.itemApps": {
     "defaultMessage": "ऐप्स"
   },

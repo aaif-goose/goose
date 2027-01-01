@@ -221,6 +221,11 @@
       "responseType": "ProviderConfigChangeResponse_unstable"
     },
     {
+      "method": "_goose/unstable/providers/config/reuse-muse-cli-login",
+      "requestType": "ProviderConfigReuseMuseCliLoginRequest_unstable",
+      "responseType": "ProviderConfigChangeResponse_unstable"
+    },
+    {
       "method": "_goose/unstable/providers/secrets/list",
       "requestType": "ProviderSecretsListRequest_unstable",
       "responseType": "ProviderSecretsListResponse_unstable"

@@ -143,6 +143,7 @@ import type {
   ProviderConfigDeleteRequest_unstable,
   ProviderConfigReadRequest_unstable,
   ProviderConfigReadResponse_unstable,
+  ProviderConfigReuseMuseCliLoginRequest_unstable,
   ProviderConfigSaveRequest_unstable,
   ProviderConfigStatusRequest_unstable,
   ProviderConfigStatusResponse_unstable,
@@ -736,6 +737,18 @@ export class GooseExtClient {
   ): Promise<ProviderConfigChangeResponse_unstable> {
     const raw = await this.conn.request(
       "_goose/unstable/providers/config/authenticate",
+      params,
+    );
+    return zProviderConfigChangeResponse_unstable.parse(
+      raw,
+    ) as ProviderConfigChangeResponse_unstable;
+  }
+
+  async providersConfigReuseMuseCliLogin_unstable(
+    params: ProviderConfigReuseMuseCliLoginRequest_unstable,
+  ): Promise<ProviderConfigChangeResponse_unstable> {
+    const raw = await this.conn.request(
+      "_goose/unstable/providers/config/reuse-muse-cli-login",
       params,
     );
     return zProviderConfigChangeResponse_unstable.parse(

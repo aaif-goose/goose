@@ -268,10 +268,9 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     fn test_global_agents_md_in_agents_home() {
         let root = TempDir::new().unwrap();
-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
 
         let agents_home = root.path().join(".agents");
         fs::create_dir_all(&agents_home).unwrap();
@@ -292,17 +291,14 @@ mod tests {
             &gitignore,
         );
 
-        std::env::remove_var("GOOSE_PATH_ROOT");
-
         assert!(hints.contains("Global Hints"));
         assert!(hints.contains("Global agents home instructions"));
     }
 
     #[test]
-    #[serial_test::serial]
     fn test_global_agents_md_imports_not_filtered_by_project_gitignore() {
         let root = TempDir::new().unwrap();
-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
 
         let agents_home = root.path().join(".agents");
         fs::create_dir_all(&agents_home).unwrap();
@@ -327,16 +323,13 @@ mod tests {
             &gitignore,
         );
 
-        std::env::remove_var("GOOSE_PATH_ROOT");
-
         assert!(hints.contains("Imported policy content"));
     }
 
     #[test]
-    #[serial_test::serial]
     fn test_global_agents_md_skipped_when_not_in_context_file_names() {
         let root = TempDir::new().unwrap();
-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
 
         let agents_home = root.path().join(".agents");
         fs::create_dir_all(&agents_home).unwrap();
@@ -353,8 +346,6 @@ mod tests {
             &[GOOSE_HINTS_FILENAME.to_string()],
             &gitignore,
         );
-
-        std::env::remove_var("GOOSE_PATH_ROOT");
 
         assert!(!hints.contains("Global agents home instructions"));
     }
@@ -746,10 +737,9 @@ End of hints"#;
     }
 
     #[test]
-    #[serial_test::serial]
     fn hint_files_exclude_global_hints_inside_working_directory() {
         let root = TempDir::new().unwrap();
-        std::env::set_var("GOOSE_PATH_ROOT", root.path());
+        let _guard = env_lock::lock_env([("GOOSE_PATH_ROOT", Some(root.path().to_str().unwrap()))]);
 
         let config_dir = root.path().join("config");
         let nested = config_dir.join("nested");
@@ -765,8 +755,6 @@ End of hints"#;
             serde_json::json!({ "path": "config/nested/file.rs" }),
             root.path(),
         );
-
-        std::env::remove_var("GOOSE_PATH_ROOT");
 
         assert!(initial_hints.contains("global instructions"));
         assert!(files.is_empty());

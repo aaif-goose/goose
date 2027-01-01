@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "Сбросить провайдера и модель"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "Использовать существующий вход в Muse CLI"
+  },
   "navigation.itemApps": {
     "defaultMessage": "Приложения"
   },

@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "Set Semula Penyedia dan Model"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "Gunakan log masuk Muse CLI sedia ada"
+  },
   "navigation.itemApps": {
     "defaultMessage": "Apl"
   },

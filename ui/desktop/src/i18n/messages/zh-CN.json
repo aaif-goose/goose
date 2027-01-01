@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "重置提供商和模型"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "使用现有的 Muse CLI 登录"
+  },
   "navigation.itemApps": {
     "defaultMessage": "应用"
   },

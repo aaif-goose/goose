@@ -383,6 +383,14 @@ impl AcpConnection {
         self.on_authenticate_provider_config(req).await
     }
 
+    #[custom_method(ProviderConfigReuseMuseCliLoginRequest)]
+    async fn dispatch_reuse_muse_cli_login(
+        &self,
+        _req: ProviderConfigReuseMuseCliLoginRequest,
+    ) -> Result<ProviderConfigChangeResponse, agent_client_protocol::Error> {
+        self.on_reuse_muse_cli_login().await
+    }
+
     #[custom_method(ProviderSecretsListRequest)]
     async fn dispatch_list_provider_secrets(
         &self,

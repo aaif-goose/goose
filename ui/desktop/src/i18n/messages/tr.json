@@ -2360,6 +2360,9 @@
   "modelsSection.resetTitle": {
     "defaultMessage": "Sağlayıcıyı ve Modeli Sıfırla"
   },
+  "museCliLoginButton.reuseLogin": {
+    "defaultMessage": "Mevcut Muse CLI oturumunu kullan"
+  },
   "navigation.itemApps": {
     "defaultMessage": "Uygulamalar"
   },

@@ -313,6 +313,11 @@ export async function acpAuthenticateProvider(providerId: string): Promise<void>
   await client.goose.providersConfigAuthenticate_unstable({ providerId });
 }
 
+export async function acpReuseMuseCliLogin(): Promise<void> {
+  const client = await getAcpClient();
+  await client.goose.providersConfigReuseMuseCliLogin_unstable({});
+}
+
 export async function acpListProviderSecrets(): Promise<ProviderSecretDto[]> {
   const client = await getAcpClient();
   const { secrets } = await client.goose.providersSecretsList_unstable({});

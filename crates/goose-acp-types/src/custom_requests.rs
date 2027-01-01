@@ -1073,6 +1073,15 @@ pub struct ProviderConfigAuthenticateRequest {
     pub provider_id: String,
 }
 
+/// Reuse the host's existing Muse CLI login after the user explicitly selects it.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+#[request(
+    method = "_goose/unstable/providers/config/reuse-muse-cli-login",
+    response = ProviderConfigChangeResponse
+)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderConfigReuseMuseCliLoginRequest {}
+
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderConfigChangeResponse {

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { acpAuthenticateProvider } from '../../acp/providers';
+import { acpAuthenticateProvider, acpReuseMuseCliLogin } from '../../acp/providers';
 import { useProviderDeviceCode } from '../../hooks/useProviderDeviceCode';
 import type { ProviderDetails } from '../../types/providers';
 import DefaultProviderSetupForm, {
@@ -9,6 +9,7 @@ import { providerConfigSubmitHandler } from '../settings/providers/modal/subcomp
 import ProviderLogo from '../settings/providers/modal/subcomponents/ProviderLogo';
 import { SecureStorageNotice } from '../settings/providers/modal/subcomponents/SecureStorageNotice';
 import AcpReadinessPanel from '../settings/providers/AcpReadinessPanel';
+import MuseCliLoginButton from '../settings/providers/MuseCliLoginButton';
 import { Button } from '../ui/button';
 import { ChevronRight, LogIn } from 'lucide-react';
 import { defineMessages, useIntl } from '../../i18n';
@@ -93,11 +94,15 @@ function OAuthForm({
   const [isLoading, setIsLoading] = useState(false);
   const { deviceCode, clearDeviceCode } = useProviderDeviceCode(provider.name);
 
-  const handleLogin = async () => {
+  const handleLogin = async (reuseMuseCliLogin = false) => {
     setIsLoading(true);
     clearDeviceCode();
     try {
-      await acpAuthenticateProvider(provider.name);
+      if (reuseMuseCliLogin) {
+        await acpReuseMuseCliLogin();
+      } else {
+        await acpAuthenticateProvider(provider.name);
+      }
       await onConfigured(provider.name);
     } catch (err) {
       onError(`Setup failed: ${errorMessage(err)}`);
@@ -111,7 +116,7 @@ function OAuthForm({
   return (
     <div className="flex flex-col items-center gap-3 py-4">
       <Button
-        onClick={handleLogin}
+        onClick={() => handleLogin()}
         disabled={isLoading}
         className="flex items-center gap-2 px-6 py-3"
         size="lg"
@@ -121,6 +126,9 @@ function OAuthForm({
           ? intl.formatMessage(i18n.signingIn)
           : intl.formatMessage(i18n.signInWith, { providerName: provider.metadata.display_name })}
       </Button>
+      {provider.name === 'muse_code' && (
+        <MuseCliLoginButton disabled={isLoading} onClick={() => handleLogin(true)} />
+      )}
       {isDeviceCodeFlow && isLoading && deviceCode ? (
         <div className="flex flex-col items-center gap-2 w-full">
           <p className="text-xs text-text-muted text-center">
