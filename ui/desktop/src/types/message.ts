@@ -367,10 +367,14 @@ export function generateMessageId(): string {
 }
 
 export function fileUriToPath(uri: string): string {
-  const decoded = (uri.startsWith('file://') ? uri.slice('file://'.length) : uri)
+  const withoutScheme = uri.startsWith('file://') ? uri.slice('file://'.length) : uri;
+  const decoded = withoutScheme
     .split('/')
     .map((segment) => decodeURIComponent(segment))
     .join('/');
+  if (!withoutScheme.startsWith('/')) {
+    return `//${decoded}`;
+  }
   const drive = decoded.match(/^\/([A-Za-z]:\/.*)$/);
   return drive ? drive[1] : decoded;
 }

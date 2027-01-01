@@ -25,6 +25,13 @@ describe('fileUriToPath', () => {
     expect(fileUriToPath('file:///workspace/my%20notes.txt')).toBe('/workspace/my notes.txt');
     expect(fileUriToPath('file:///C:/Users/me/my%20notes.txt')).toBe('C:/Users/me/my notes.txt');
   });
+
+  it('keeps the UNC authority so network-share paths round-trip', () => {
+    expect(fileUriToPath('file://server/share/notes.txt')).toBe('//server/share/notes.txt');
+    expect(pathToFileUri(fileUriToPath('file://server/share/notes.txt'))).toBe(
+      'file://server/share/notes.txt'
+    );
+  });
 });
 
 describe('attachmentsFromMessage', () => {
