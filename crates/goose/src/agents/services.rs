@@ -30,6 +30,7 @@ use crate::agents::state_machine_builder::{
     build_agent_state_machine, build_state_machine, StateMachineConfig,
 };
 use crate::agents::subagent_handler::ForegroundSubagentRunner;
+use crate::agents::tool_deferral::ToolDeferralStrategy;
 use crate::agents::tool_execution::ToolCallResult;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::types::{
@@ -129,7 +130,7 @@ pub struct TurnSettings {
     pub on_failure_timeout: std::time::Duration,
     pub stop_hook_block_cap: u32,
     pub tool_pair_summarization: bool,
-    pub defer_tools: bool,
+    pub deferral: ToolDeferralStrategy,
     pub always_load_tools: Vec<String>,
     pub compaction_threshold: f64,
     pub compaction_token_limit: usize,
@@ -160,9 +161,12 @@ impl TurnSettings {
             ),
             stop_hook_block_cap: stop_hook_block_cap_from_config(config),
             tool_pair_summarization: crate::context_mgmt::tool_pair_summarization_enabled(),
-            defer_tools: config
-                .get_param::<String>("GOOSE_TOOL_DEFERRAL")
-                .is_ok_and(|value| value == "lookup"),
+            deferral: ToolDeferralStrategy::from_setting(
+                config
+                    .get_param::<String>("GOOSE_TOOL_DEFERRAL")
+                    .ok()
+                    .as_deref(),
+            ),
             always_load_tools: config
                 .get_param::<String>("GOOSE_TOOL_DEFERRAL_ALWAYS_LOAD")
                 .unwrap_or_default()
@@ -1007,7 +1011,7 @@ impl StateMachineServices {
             standalone_compaction: settings.standalone_compaction,
             tool_call_cutoff,
             tool_pair_summarization: settings.tool_pair_summarization,
-            defer_tools: settings.defer_tools,
+            deferral: settings.deferral,
             always_load_tools: settings.always_load_tools.clone(),
             session_manager: self.session_manager.clone(),
             services: Arc::clone(self),

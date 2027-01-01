@@ -51,7 +51,7 @@ The following settings can be configured at the root level of your config.yaml f
 | `GOOSE_CACHE_TTL` | Anthropic prompt-cache TTL; `1h` keeps the cached prefix alive across idle gaps at a higher cache-write rate. Headless runs always use `5m` | "5m", "1h" | "5m" | No |
 | `GOOSE_MODE` | [Tool execution behavior](/docs/guides/managing-tools/goose-permissions) | "auto", "approve", "smart_approve" | "auto" | No |
 | `GOOSE_MAX_TURNS` | [Maximum number of turns](/docs/guides/sessions/smart-context-management#maximum-turns) allowed without user input | Integer (e.g., 10, 50, 100) | 1000 | No |
-| `GOOSE_TOOL_DEFERRAL` | Publish MCP tool names up front; enable schemas on demand with `enable_tools` | "lookup" | Disabled when unset | No |
+| `GOOSE_TOOL_DEFERRAL` | Defer MCP tool schemas: `off` sends them all, `lookup` lists tool names and adds the schema to the next request after `enable_tools`, `wrapper` sends fixed `enable_tools` and `call_tool` tools instead and dispatches `call_tool` by name | `"off"`, `"lookup"`, or `"wrapper"` | `"off"` (unset or unrecognised) | No |
 | `GOOSE_TOOL_DEFERRAL_ALWAYS_LOAD` | Comma-separated exact model-visible tool names to keep eager when deferral is enabled | String (e.g., "serverA__toolA,serverB__toolC") | Empty | No |
 | `GOOSE_TOOLSHIM` | Enable tool interpretation | true/false | false | No |
 | `GOOSE_TOOLSHIM_OLLAMA_MODEL` | Model for tool interpretation | Model name (e.g., "llama3.2") | System default | No |
@@ -75,7 +75,13 @@ The following settings can be configured at the root level of your config.yaml f
 
 Additional [environment variables](/docs/guides/environment-variables) may also be supported in config.yaml.
 
-With `GOOSE_TOOL_DEFERRAL: lookup`, the model calls `enable_tools` to load MCP tool schemas on demand; platform tools remain available immediately. `GOOSE_TOOL_DEFERRAL_ALWAYS_LOAD` keeps selected tools eager using their exact model-visible names, including extension prefixes. Whitespace around comma-separated entries is ignored. This list has no effect unless deferral is enabled and does not override availability, visibility, or permissions.
+`GOOSE_TOOL_DEFERRAL` withholds MCP tool schemas from the request instead of sending them all up front. Platform tools are always available immediately in every mode.
+
+- `off` (the default, and what an unset or unrecognised value means) sends every schema eagerly.
+- `lookup` lists the withheld tool names in the system prompt. `enable_tools` returns only the accepted names in its result; the enabled tools and their schemas are added to the tool list of the next request, and the model then calls the tool by its real name. Enabling changes the tool list, so it invalidates the cached prompt prefix.
+- `wrapper` is engine-agnostic: the request always carries the same fixed `enable_tools` and `call_tool` tool definitions instead of the real MCP tool names. `enable_tools` returns the requested definitions in a tool result (a tail append), and the model runs any MCP tool through `call_tool` with `{"tool": "<exact name>", "arguments_json": "<JSON object string>"}`. goose resolves the wrapper call to the real tool before approval, argument coercion, and dispatch, so engines that validate offered tool names or build a grammar over them still work and the prompt head stays fixed.
+
+`GOOSE_TOOL_DEFERRAL_ALWAYS_LOAD` keeps selected tools eager using their exact model-visible names, including extension prefixes. Whitespace around comma-separated entries is ignored. This list has no effect unless deferral is enabled and does not override availability, visibility, or permissions.
 
 ## Example Configuration
 

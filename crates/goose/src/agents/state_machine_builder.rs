@@ -28,9 +28,10 @@ use crate::agents::state_machine::{
     SlashCommandOperation, StateMachine, StatusOperation, Step, StopHookOperation,
     SubagentOperation, SubdirectoryHintOperation, ThinkingRecoveryOperation, ToolApprovalOperation,
     ToolDeferral, ToolDeferralOperation, ToolPairCompactionOperation, UnavailableDecisions,
-    UnhandledToolCallsOperation, NO_SKILLS_HELP,
+    UnhandledToolCallsOperation, WrapperToolOperation, NO_SKILLS_HELP,
 };
 use crate::agents::subagent_handler::ForegroundSubagentRunner;
+use crate::agents::tool_deferral::ToolDeferralStrategy;
 use crate::agents::tool_execution::DECLINED_RESPONSE;
 use crate::agents::tool_snapshot::ToolSnapshot;
 use crate::agents::StateMachineServices;
@@ -49,7 +50,7 @@ pub(crate) struct StateMachineConfig<'a> {
     pub(crate) standalone_compaction: bool,
     pub(crate) tool_call_cutoff: usize,
     pub(crate) tool_pair_summarization: bool,
-    pub(crate) defer_tools: bool,
+    pub(crate) deferral: ToolDeferralStrategy,
     pub(crate) always_load_tools: Vec<String>,
     pub(crate) session_manager: Arc<SessionManager>,
     pub(crate) services: Arc<StateMachineServices>,
@@ -115,7 +116,7 @@ pub(crate) fn build_state_machine(
         standalone_compaction,
         tool_call_cutoff,
         tool_pair_summarization,
-        defer_tools,
+        deferral,
         always_load_tools,
         session_manager,
         services,
@@ -133,7 +134,10 @@ pub(crate) fn build_state_machine(
         context_relevance,
     } = config;
     let manages_own_context = provider.manages_own_context();
-    let deferral = Arc::new(ToolDeferral::new(defer_tools, always_load_tools));
+    let lookup = Arc::new(ToolDeferral::new(
+        matches!(deferral, ToolDeferralStrategy::Lookup),
+        always_load_tools.clone(),
+    ));
 
     let skills: Arc<dyn Operation<Session, GooseEffect> + '_> = Arc::new(
         SkillOperation::new(Arc::new(GooseSkillSource)).with_no_skills_help(NO_SKILLS_HELP),
@@ -199,17 +203,29 @@ pub(crate) fn build_state_machine(
             Arc::clone(&tool_snapshot),
         )),
         Arc::new(ExpiredToolsOperation::new(Arc::clone(&tool_snapshot))),
-        Arc::new(ExtensionOperation::new(Arc::new(GooseExtensions::new(
+    ]);
+    if matches!(deferral, ToolDeferralStrategy::Wrapper) {
+        operations.push(Arc::new(WrapperToolOperation::new(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
-            Arc::clone(&deferral),
-        )))),
-        Arc::new(ToolDeferralOperation::new(
+            always_load_tools,
+        )));
+    } else {
+        operations.push(Arc::new(ExtensionOperation::new(Arc::new(
+            GooseExtensions::new(
+                Arc::clone(&services),
+                Arc::clone(&tool_snapshot),
+                Arc::clone(&lookup),
+            ),
+        ))));
+        operations.push(Arc::new(ToolDeferralOperation::new(
             Arc::clone(&services),
             Arc::clone(&tool_snapshot),
-            deferral,
-        )),
-        Arc::new(UnhandledToolCallsOperation::new()),
+            lookup,
+        )));
+    }
+    operations.extend([
+        Arc::new(UnhandledToolCallsOperation::new()) as Arc<dyn Operation<_, _>>,
         Arc::new(
             SubagentOperation::new(Arc::new(subagent_runner)).with_max_concurrency(
                 Config::global()
