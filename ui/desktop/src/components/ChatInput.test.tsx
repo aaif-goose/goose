@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IntlTestWrapper } from '../i18n/test-utils';
@@ -31,14 +31,24 @@ const notes = new File(['notes'], 'notes.txt', { type: 'text/plain' });
 const image = (name: string) => new File([name], name, { type: 'image/png' });
 
 function stubResizeObserver() {
+  const callbacks = new Set<() => void>();
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      private notify: () => void;
+      constructor(callback: (entries: []) => void) {
+        this.notify = () => callback([]);
+      }
+      observe() {
+        callbacks.add(this.notify);
+      }
       unobserve() {}
-      disconnect() {}
+      disconnect() {
+        callbacks.delete(this.notify);
+      }
     }
   );
+  return () => callbacks.forEach((notify) => notify());
 }
 
 function renderComposer(
@@ -214,15 +224,18 @@ describe('ChatInput expand toggle', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value } });
   const expandButton = () => screen.queryByRole('button', { name: 'Expand input' });
   const collapseButton = () => screen.queryByRole('button', { name: 'Collapse input' });
+  let rowsPerLine: number;
+  let notifyResize: () => void;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    stubResizeObserver();
+    notifyResize = stubResizeObserver();
+    rowsPerLine = 1;
     // jsdom has no layout, so derive the content height from the line count.
     Object.defineProperty(HTMLTextAreaElement.prototype, 'scrollHeight', {
       configurable: true,
       get(this: HTMLTextAreaElement) {
-        return this.value.split('\n').length * 24;
+        return this.value.split('\n').length * rowsPerLine * 24;
       },
     });
   });
@@ -242,19 +255,33 @@ describe('ChatInput expand toggle', () => {
     await waitFor(() => expect(expandButton()).not.toBeInTheDocument());
   });
 
+  it('appears when a narrower input wraps the draft past the cap', async () => {
+    renderComposer();
+    const input = screen.getByRole('textbox');
+    setDraft(lines(6));
+    await waitFor(() => expect(input.style.height).toBe('144px'));
+
+    rowsPerLine = 2;
+    act(() => notifyResize());
+
+    await waitFor(() => expect(expandButton()).toBeInTheDocument());
+    expect(input.style.height).toBe('240px');
+  });
+
   it('makes the input taller and goes back to the cap on the second click', async () => {
     const { user } = renderComposer();
     const input = screen.getByRole('textbox');
     setDraft(lines(11));
     await waitFor(() => expect(expandButton()).toBeInTheDocument());
-    expect(input.style.minHeight).toBe('38px');
 
     await user.click(expandButton()!);
-    expect(input.style.minHeight).toBe('max(240px, 50vh)');
+    expect(input.style.flexBasis).toBe('max(240px, 50vh)');
     expect(input.style.maxHeight).toBe('max(240px, 50vh)');
+    // The minimum stays low so the input can shrink when a message queue needs the space.
+    expect(input.style.minHeight).toBe('38px');
 
     await user.click(collapseButton()!);
-    expect(input.style.minHeight).toBe('38px');
+    expect(input.style.flexBasis).toBe('auto');
     expect(input.style.maxHeight).toBe('240px');
     expect(expandButton()).toBeInTheDocument();
   });

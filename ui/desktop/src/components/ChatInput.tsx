@@ -740,6 +740,19 @@ export default function ChatInput({
     }
   }, [debouncedAutosize, displayValue, isExpanded, textAreaRef]);
 
+  // A narrower input wraps the draft into more lines, so measure it again.
+  useEffect(() => {
+    const el = bottomBarRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (textAreaRef.current) {
+        debouncedAutosize(textAreaRef.current);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [debouncedAutosize, textAreaRef]);
+
   // Set consistent minimum height when displayValue is empty
   useEffect(() => {
     if (textAreaRef.current && displayValue === '') {
@@ -1469,7 +1482,7 @@ export default function ChatInput({
 
   return (
     <div
-      className={`flex flex-col relative h-auto p-4 transition-colors ${
+      className={`flex flex-col relative h-auto min-h-0 p-4 transition-colors ${
         disableAnimation ? '' : 'page-transition'
       } ${
         isFocused
@@ -1503,9 +1516,10 @@ export default function ChatInput({
           className="border-b border-border-primary"
         />
       )}
-      {/* Input row with inline action buttons wrapped in form */}
-      <form onSubmit={onFormSubmit} className="relative">
-        <div className="relative">
+      {/* Input row with inline action buttons wrapped in form. It is the only
+          part that shrinks, so the queue and the bottom bar stay visible. */}
+      <form onSubmit={onFormSubmit} className="relative flex flex-col min-h-0">
+        <div className="relative flex flex-col min-h-0">
           <textarea
             data-testid="chat-input"
             autoFocus
@@ -1524,7 +1538,8 @@ export default function ChatInput({
             rows={1}
             readOnly={isRecording || liveVoiceBlocksSubmission}
             style={{
-              minHeight: isExpanded ? expandedHeight : `${minTextareaHeight}px`,
+              flexBasis: isExpanded ? expandedHeight : 'auto',
+              minHeight: `${minTextareaHeight}px`,
               maxHeight: isExpanded ? expandedHeight : `${maxHeight}px`,
               overflowY: 'auto',
             }}
