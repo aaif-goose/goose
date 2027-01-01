@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Laluan setempat untuk fail ini tidak dapat diperoleh"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Runtuhkan ruang input"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Ralat Imlak"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Kembangkan ruang input"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Gagal membaca fail imej"

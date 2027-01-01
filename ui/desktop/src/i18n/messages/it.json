@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Impossibile ottenere il percorso locale di questi file"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Comprimi campo di immissione"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Errore di dettatura"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Espandi campo di immissione"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Impossibile leggere il file immagine"

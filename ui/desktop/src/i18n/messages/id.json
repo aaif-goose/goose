@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Tidak dapat memperoleh jalur lokal untuk berkas ini"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Ciutkan kolom input"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Kesalahan Dikte"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Perluas kolom input"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Gagal membaca berkas gambar"

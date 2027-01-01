@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
-import { ArrowUp, Bug } from 'lucide-react';
+import { ArrowUp, Bug, Maximize2, Minimize2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 import { Button } from './ui/button';
 import type { View } from '../utils/navigationUtils';
@@ -160,6 +160,14 @@ const i18n = defineMessages({
   viewEditRecipe: {
     id: 'chatInput.viewEditRecipe',
     defaultMessage: 'View/Edit Recipe',
+  },
+  expandInput: {
+    id: 'chatInput.expandInput',
+    defaultMessage: 'Expand input',
+  },
+  collapseInput: {
+    id: 'chatInput.collapseInput',
+    defaultMessage: 'Collapse input',
   },
 });
 
@@ -703,6 +711,10 @@ export default function ChatInput({
 
   const minTextareaHeight = 38;
 
+  const expandedHeight = `max(${maxHeight}px, 50vh)`;
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [exceedsMaxHeight, setExceedsMaxHeight] = useState(false);
+
   const debouncedAutosize = useMemo(
     () =>
       debounce((element: HTMLTextAreaElement) => {
@@ -714,6 +726,7 @@ export default function ChatInput({
         const scrollHeight = element.scrollHeight;
         const newHeight = Math.max(minTextareaHeight, Math.min(scrollHeight, maxHeight));
         element.style.height = `${newHeight}px`;
+        setExceedsMaxHeight(scrollHeight > maxHeight);
 
         // Restore scroll position
         element.scrollTop = scrollTop;
@@ -725,12 +738,13 @@ export default function ChatInput({
     if (textAreaRef.current) {
       debouncedAutosize(textAreaRef.current);
     }
-  }, [debouncedAutosize, displayValue, textAreaRef]);
+  }, [debouncedAutosize, displayValue, isExpanded, textAreaRef]);
 
   // Set consistent minimum height when displayValue is empty
   useEffect(() => {
     if (textAreaRef.current && displayValue === '') {
       textAreaRef.current.style.height = `${minTextareaHeight}px`;
+      setIsExpanded(false);
     }
   }, [displayValue, textAreaRef, minTextareaHeight]);
 
@@ -1510,8 +1524,8 @@ export default function ChatInput({
             rows={1}
             readOnly={isRecording || liveVoiceBlocksSubmission}
             style={{
-              minHeight: `${minTextareaHeight}px`,
-              maxHeight: `${maxHeight}px`,
+              minHeight: isExpanded ? expandedHeight : `${minTextareaHeight}px`,
+              maxHeight: isExpanded ? expandedHeight : `${maxHeight}px`,
               overflowY: 'auto',
             }}
             className="w-full outline-none border-none focus:ring-0 bg-transparent px-3 pt-3 pb-1.5 text-sm resize-none text-text-primary placeholder:text-text-secondary"
@@ -1750,6 +1764,28 @@ export default function ChatInput({
               <TooltipContent>Attach file</TooltipContent>
             </Tooltip>
           </>
+        )}
+
+        {/* Right: expand toggle, only for drafts that outgrow the height cap */}
+        {(isExpanded || exceedsMaxHeight) && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                onClick={() => setIsExpanded(!isExpanded)}
+                variant="ghost"
+                size="sm"
+                shape="round"
+                aria-label={intl.formatMessage(isExpanded ? i18n.collapseInput : i18n.expandInput)}
+                className="text-text-primary/70 hover:text-text-primary cursor-pointer transition-colors"
+              >
+                {isExpanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {intl.formatMessage(isExpanded ? i18n.collapseInput : i18n.expandInput)}
+            </TooltipContent>
+          </Tooltip>
         )}
 
         {liveVoice && (

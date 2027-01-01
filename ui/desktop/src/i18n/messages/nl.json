@@ -194,8 +194,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Het lokale pad van deze bestanden kon niet worden opgehaald"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Invoerveld inklappen"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Fout bij dicteren"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Invoerveld uitklappen"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Afbeelding lezen mislukt"

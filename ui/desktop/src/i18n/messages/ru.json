@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Не удалось получить локальный путь к этим файлам"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Свернуть поле ввода"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Ошибка диктовки"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Развернуть поле ввода"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Не удалось прочитать файл изображения"

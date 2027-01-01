@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "これらのファイルのローカルパスを取得できませんでした"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "入力欄を折りたたむ"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "音声入力エラー"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "入力欄を展開"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "画像ファイルの読み込みに失敗しました"
