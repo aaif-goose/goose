@@ -45,8 +45,11 @@ async fn steering_is_fifo_during_inference_and_survives_compaction() -> Result<(
     assert!(calls[1].input_contains("first use blue"));
     assert!(calls[1].input_contains("then make it matte"));
 
-    let large_response = "x"
-        .repeat((pipeline.context_limit() as f64 * pipeline::COMPACTION_THRESHOLD * 1.01) as usize);
+    // Break the filler up so the streamed reply isn't stopped as a repetition loop.
+    let large_response: String =
+        (1..=(pipeline.context_limit() as f64 * pipeline::COMPACTION_THRESHOLD * 1.01) as usize)
+            .map(|i| if i % 900 == 0 { '-' } else { 'x' })
+            .collect();
     let held_response = api.on("continue near the limit").hold_reply(large_response);
     api.on(SUMMARIZE_HISTORY).reply("steered work summarized");
     api.on(WRITE_SUMMARY).reply("steered work summarized");
@@ -74,6 +77,72 @@ async fn steering_is_fifo_during_inference_and_survives_compaction() -> Result<(
     let continuation = calls.last().expect("continuation request");
     assert!(continuation.input_contains("steered work summarized"));
     assert!(continuation.input_contains("redirect before compaction"));
+
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repetition_stop_keeps_queued_steering_for_the_next_turn() -> Result<()> {
+    const STEERS: [&str; 2] = ["first use blue", "then make it matte"];
+
+    let (pipeline, api) = test_pipeline().await?;
+    let looping_response = api.on("paint it").hold_reply("again ".repeat(400));
+    api.on("carry on").reply("followed both changes");
+
+    let run = pipeline.run(["paint it"]);
+    let steer = async {
+        looping_response.entered().await;
+        for text in STEERS {
+            pipeline.steer(Message::user().with_text(text)).await;
+        }
+        looping_response.release();
+    };
+    let (stopped, ()) = tokio::join!(run, steer);
+    let stopped = stopped?;
+
+    // The turn ends without another request, and nothing is left in the queue to discard.
+    assert_eq!(api.call_count(), 1);
+    assert!(!pipeline.has_pending_steers().await);
+
+    // Both messages are saved once, in order, after the notice.
+    let messages = stopped.conversation().messages();
+    let notice = messages
+        .iter()
+        .position(|message| {
+            message
+                .content
+                .iter()
+                .filter_map(|content| content.as_system_notification())
+                .any(|notification| notification.msg.contains("kept repeating"))
+        })
+        .expect("the repetition notice was persisted");
+    let after_notice = &messages[notice + 1..];
+    assert_eq!(
+        after_notice
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect::<Vec<_>>(),
+        STEERS
+    );
+    assert!(after_notice.iter().all(|message| message.metadata.steer));
+
+    // The model sees them on the next turn.
+    let resumed = pipeline.run(["carry on"]).await?;
+    resumed.assert_message(-1, Agent, "followed both changes");
+    let calls = api.calls();
+    assert_eq!(calls.len(), 2);
+    for text in STEERS {
+        assert!(calls[1].input_contains(text));
+        assert_eq!(
+            resumed
+                .conversation()
+                .messages()
+                .iter()
+                .filter(|message| message.as_concat_text() == text)
+                .count(),
+            1
+        );
+    }
 
     Ok(())
 }

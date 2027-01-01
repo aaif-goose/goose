@@ -7,7 +7,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use futures::StreamExt;
 use oi_kit_provider_types::base::Provider;
-use oi_kit_provider_types::conversation::message::{InferenceMetadata, Message, MessageContent};
+use oi_kit_provider_types::conversation::message::{
+    InferenceMetadata, Message, MessageContent, SystemNotificationType,
+};
 use oi_kit_provider_types::conversation::token_usage::ProviderUsage;
 use oi_kit_provider_types::conversation::{
     effective_role, fix_conversation, merge_consecutive_messages_for_request, Conversation,
@@ -19,9 +21,11 @@ use tracing_futures::Instrument;
 
 use crate::machine::MachineSession;
 use crate::operation::{
-    applied, messages_since_kickoff, not_applicable, trailing_error, Emitter, Inference,
-    InferenceInput, Operation, OperationResult, CLIENT_LOG,
+    applied, messages_since_kickoff, not_applicable, trailing_error, yielded_with, Emitter,
+    Inference, InferenceInput, Operation, OperationResult, CLIENT_LOG,
 };
+use crate::repetition::{RepetitionGuard, REPETITION_STOP_MESSAGE};
+use crate::steer::{drain_steers, SteerQueue};
 use crate::tool_call_state::add_error_response;
 use oi_kit_provider_types::maybe_send::{MaybeSend, MaybeSync};
 
@@ -272,6 +276,7 @@ pub struct InferenceRunner<'a, S, E> {
     provider: Arc<dyn Provider>,
     model_config: ModelConfig,
     request_preparer: Arc<dyn InferenceRequestPreparer<S> + 'a>,
+    steer_queue: Option<SteerQueue>,
     output: Mutex<InferenceOutput>,
     effect: std::marker::PhantomData<fn() -> E>,
 }
@@ -395,6 +400,7 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             provider,
             model_config,
             request_preparer: Arc::new(IdentityInferenceRequestPreparer),
+            steer_queue: None,
             output: Mutex::new(InferenceOutput::default()),
             effect: std::marker::PhantomData,
         }
@@ -405,6 +411,14 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
         request_preparer: Arc<dyn InferenceRequestPreparer<S> + 'a>,
     ) -> Self {
         self.request_preparer = request_preparer;
+        self
+    }
+
+    /// The queue shared with [`SteerOperation`](crate::steer::SteerOperation). A response
+    /// stopped for repeating itself ends the turn before that operation runs again, so the
+    /// messages still queued are saved with it.
+    pub fn with_steer_queue(mut self, steer_queue: SteerQueue) -> Self {
+        self.steer_queue = Some(steer_queue);
         self
     }
 
@@ -461,6 +475,28 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             self.emit_message(message, emit);
         }
         applied(self.take_output())
+    }
+
+    /// Ends a response that was stopped for repeating itself. The output already
+    /// produced is kept and the turn yields, so no other step resumes inference.
+    /// Queued steering is saved after the notice for the next turn to pick up.
+    async fn repetition_outcome(
+        &self,
+        operation_logs: &mut Vec<String>,
+        emit: &Emitter,
+    ) -> Result<OperationResult<E>> {
+        let mut notice = Message::assistant().with_system_notification(
+            SystemNotificationType::InlineMessage,
+            REPETITION_STOP_MESSAGE,
+        );
+        attach_operation_logs(&mut notice, operation_logs);
+        self.emit_message(notice, emit);
+        if let Some(queue) = &self.steer_queue {
+            for message in drain_steers(queue).await {
+                self.emit_message(message, emit);
+            }
+        }
+        yielded_with(self.take_output())
     }
 }
 
@@ -601,6 +637,8 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
             });
 
             let mut tool_request_ids = HashSet::new();
+            let mut repetition_guard = RepetitionGuard::default();
+            let mut repetition_stopped = false;
             while let Some(result) = stream.next().await {
                 let (msg_opt, usage_opt) = match result {
                     Ok(chunk) => chunk,
@@ -631,6 +669,9 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                         _ => true,
                     });
                     drop_repeated_tool_call_thinking(&self.output().accumulator, &mut chunk);
+                    // Hidden requests are in-band compaction, which falls back to a
+                    // standalone summary when its reply hits the output limit.
+                    repetition_stopped = !hide_response && repetition_guard.observe(&chunk);
                     if chunk.content.is_empty() && !chunk.metadata.output_token_limit_reached {
                         self.output().accumulator.push(chunk);
                     } else if hide_response {
@@ -643,6 +684,15 @@ impl<S: MachineSession, E: InferenceEffect> Inference<S, E> for InferenceRunner<
                         self.emit_message(chunk, emit);
                     }
                 }
+                if repetition_stopped {
+                    break;
+                }
+            }
+
+            if repetition_stopped {
+                // Stop reading; for streaming HTTP providers this also closes the request.
+                drop(stream);
+                return self.repetition_outcome(&mut operation_logs, emit).await;
             }
 
             let empty_output = self.output().accumulator.iter().all(is_empty_response);

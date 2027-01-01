@@ -12,6 +12,7 @@ pub mod max_turns;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mcp;
 pub mod operation;
+mod repetition;
 pub mod skills;
 pub mod slash_command;
 pub mod steer;
