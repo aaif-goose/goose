@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "제공업체 이름 조회"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "JSON 파일 선택"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "지우기"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "모델 메타데이터에 models.dev JSON 파일을 사용합니다. 변경 사항은 다시 시작한 후 적용됩니다."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "모델 카탈로그 설정을 업데이트할 수 없습니다"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "로컬 모델 카탈로그"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "제공업체 설정"
   },

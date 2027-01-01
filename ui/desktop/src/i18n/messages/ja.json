@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "プロバイダー名の確認"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "JSON ファイルを選択"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "クリア"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "モデルのメタデータに models.dev の JSON ファイルを使用します。変更は再起動後に適用されます。"
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "モデルカタログの設定を更新できませんでした"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "ローカルモデルカタログ"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "プロバイダーを設定"
   },

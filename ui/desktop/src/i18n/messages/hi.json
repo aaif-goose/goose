@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "प्रदाता का नाम लुकअप"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "JSON फ़ाइल चुनें"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "हटाएँ"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "मॉडल मेटाडेटा के लिए models.dev की JSON फ़ाइल का उपयोग करें। बदलाव ऐप दोबारा शुरू करने पर लागू होंगे।"
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "मॉडल कैटलॉग की सेटिंग अपडेट नहीं हो सकी"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "स्थानीय मॉडल कैटलॉग"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "प्रदाताओं को कॉन्फ़िगर करें"
   },

@@ -144,9 +144,17 @@ pub fn load_cached_catalog(cache_dir: &Path) -> Result<bool> {
     if !path.exists() {
         return Ok(false);
     }
-    let content = std::fs::read_to_string(path)?;
-    activate(super::models_dev::from_models_dev(&content)?)?;
+    load_local_catalog(&path)?;
     Ok(true)
+}
+
+/// Replaces the active model catalog with a local models.dev snapshot.
+pub fn load_local_catalog(path: &Path) -> Result<()> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("Could not read model catalog '{}'", path.display()))?;
+    let registry = super::models_dev::from_models_dev(&content)
+        .with_context(|| format!("Invalid models.dev catalog '{}'", path.display()))?;
+    activate(registry)
 }
 
 pub struct RemoteCatalog {

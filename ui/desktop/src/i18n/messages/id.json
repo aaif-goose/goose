@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Pencarian nama penyedia"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Pilih File JSON"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Hapus"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Gunakan file JSON dari models.dev untuk metadata model. Perubahan berlaku setelah aplikasi dimulai ulang."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Pengaturan katalog model tidak dapat diperbarui"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Katalog Model Lokal"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Konfigurasikan penyedia"
   },

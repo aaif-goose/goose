@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Sağlayıcı adı araması"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "JSON Dosyası Seç"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Temizle"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Model meta verileri için bir models.dev JSON dosyası kullanın. Değişiklikler yeniden başlatınca uygulanır."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Model kataloğu ayarı güncellenemedi"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Yerel Model Kataloğu"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Sağlayıcıları yapılandırma"
   },

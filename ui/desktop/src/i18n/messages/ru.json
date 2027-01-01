@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Поиск имени провайдера"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Выбрать файл JSON"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Очистить"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Используйте файл JSON с models.dev для метаданных моделей. Изменения вступят в силу после перезапуска."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Не удалось обновить настройку каталога моделей"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Локальный каталог моделей"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Настроить провайдеров"
   },

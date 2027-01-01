@@ -2174,6 +2174,21 @@
   "modelAndProviderContext.unknownProviderTitle": {
     "defaultMessage": "Tra cứu tên nhà cung cấp"
   },
+  "modelCatalogSettings.choose": {
+    "defaultMessage": "Chọn tệp JSON"
+  },
+  "modelCatalogSettings.clear": {
+    "defaultMessage": "Xóa"
+  },
+  "modelCatalogSettings.description": {
+    "defaultMessage": "Dùng tệp JSON từ models.dev cho siêu dữ liệu mô hình. Thay đổi có hiệu lực sau khi khởi động lại."
+  },
+  "modelCatalogSettings.saveFailed": {
+    "defaultMessage": "Không thể cập nhật cài đặt danh mục mô hình"
+  },
+  "modelCatalogSettings.title": {
+    "defaultMessage": "Danh mục mô hình cục bộ"
+  },
   "modelSettingsButtons.configureProviders": {
     "defaultMessage": "Cấu hình nhà cung cấp"
   },
