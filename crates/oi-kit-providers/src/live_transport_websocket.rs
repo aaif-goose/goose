@@ -1,9 +1,8 @@
-//! Native WebSocket transport for OpenAI Live sessions.
+//! Native WebSocket transport for live sessions.
 
 use crate::{
     api_client::{ApiClient, TlsConfig},
-    live::LiveTransport,
-    openai_live::OpenAiLiveWebSocketRequest,
+    live::{LiveTransport, LiveWebSocketRequest},
 };
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -26,12 +25,12 @@ pub struct WebSocketLiveTransport {
 }
 
 impl WebSocketLiveTransport {
-    pub async fn connect(request: OpenAiLiveWebSocketRequest) -> Result<Self> {
+    pub async fn connect(request: LiveWebSocketRequest) -> Result<Self> {
         Self::connect_with_tls_config(request, None).await
     }
 
     pub(crate) async fn connect_with_tls_config(
-        request: OpenAiLiveWebSocketRequest,
+        request: LiveWebSocketRequest,
         tls_config: Option<&TlsConfig>,
     ) -> Result<Self> {
         let client = ApiClient::http_client_builder(tls_config)?
