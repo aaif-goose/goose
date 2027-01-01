@@ -12,8 +12,9 @@ pub fn handle_validate(recipe_name: &str) -> Result<()> {
     let recipe_file = load_recipe_file(recipe_name)?;
     validate_recipe_template_from_file(&recipe_file).map_err(|err| {
         anyhow::anyhow!(
-            "{} recipe file is invalid: {}",
+            "{} recipe file '{}' is invalid: {}",
             style("✗").red().bold(),
+            recipe_file.file_path.display(),
             err
         )
     })?;
@@ -171,7 +172,13 @@ fn generate_deeplink(
 ) -> Result<(String, goose::recipe::Recipe)> {
     let recipe_file = load_recipe_file(recipe_name)?;
     // Load the recipe file first to validate it
-    let recipe = validate_recipe_template_from_file(&recipe_file)?;
+    let recipe = validate_recipe_template_from_file(&recipe_file).map_err(|err| {
+        anyhow::anyhow!(
+            "invalid recipe '{}': {}",
+            recipe_file.file_path.display(),
+            err
+        )
+    })?;
     match recipe_deeplink::encode(&recipe) {
         Ok(encoded) => {
             let mut full_url = format!("goose://recipe?config={}", encoded);

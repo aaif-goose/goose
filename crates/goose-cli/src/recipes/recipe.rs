@@ -20,6 +20,7 @@ fn create_user_prompt_callback() -> impl Fn(&str, &str) -> Result<String> {
 
 pub fn load_recipe(recipe_name: &str, params: Vec<(String, String)>) -> Result<Recipe> {
     let recipe_file = load_recipe_file(recipe_name)?;
+    let recipe_file_path = recipe_file.file_path.clone();
     let recipe_content = recipe_file.content;
     let recipe_dir = recipe_file.parent_dir;
     match build_recipe_from_template(
@@ -33,7 +34,10 @@ pub fn load_recipe(recipe_name: &str, params: Vec<(String, String)>) -> Result<R
             "Please provide the following parameters in the command line: {}",
             missing_parameters_command_line(parameters)
         )),
-        Err(e) => Err(anyhow::anyhow!(e.to_string())),
+        Err(RecipeError::Invalid { source }) => Err(anyhow::anyhow!(
+            "invalid recipe '{}': {source}",
+            recipe_file_path.display()
+        )),
     }
 }
 
@@ -54,9 +58,12 @@ pub fn render_recipe_as_yaml(recipe_name: &str, params: Vec<(String, String)>) -
 pub fn explain_recipe(recipe_name: &str, params: Vec<(String, String)>) -> Result<()> {
     let recipe_file = load_recipe_file(recipe_name)?;
     let recipe_dir_str = recipe_file.parent_dir.display().to_string();
+    let recipe_file_path = recipe_file.file_path.clone();
     let recipe_file_content = &recipe_file.content;
     let recipe_template =
-        parse_and_validate_parameters(recipe_file_content, Some(recipe_dir_str.clone()))?;
+        parse_and_validate_parameters(recipe_file_content, Some(recipe_dir_str.clone())).map_err(
+            |err| anyhow::anyhow!("invalid recipe '{}': {}", recipe_file_path.display(), err),
+        )?;
     let recipe_parameters = recipe_template.parameters.clone();
 
     let (params_for_template, missing_params) = apply_values_to_parameters_without_file_expansion(
@@ -116,6 +123,26 @@ mod tests {
                 RecipeParameterRequirement::Required
             ));
             assert_eq!(param.description, "A test parameter");
+        }
+
+        #[test]
+        fn syntax_error_includes_path_and_line() {
+            let temp_dir = tempfile::tempdir().unwrap();
+            let recipe_path = temp_dir.path().join("broken_recipe.yaml");
+            std::fs::write(
+                &recipe_path,
+                "instructions: |\n  hello\n# comment ends the block scalar\n  orphaned\n",
+            )
+            .unwrap();
+
+            let err = load_recipe(recipe_path.to_str().unwrap(), Vec::new())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("broken_recipe.yaml"), "path missing in: {err}");
+            assert!(
+                err.contains("invalid YAML at line"),
+                "line missing in: {err}"
+            );
         }
     }
 
