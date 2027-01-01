@@ -211,6 +211,43 @@ describe('acpChatSessionStore', () => {
     expect(snapshot.sessionLoadError).toBeUndefined();
   });
 
+  it('refreshes advertised config options when the active session updates them', () => {
+    const currentSessionId = sessionId('session-config-options');
+    const initialOptions = [
+      {
+        id: 'thinking_effort',
+        name: 'Thinking Effort',
+        type: 'select' as const,
+        currentValue: 'max',
+        options: [{ value: 'max', name: 'Max' }],
+      },
+    ];
+    const updatedOptions = [
+      {
+        id: 'thinking_effort',
+        name: 'Reasoning Level',
+        category: 'thought_level',
+        type: 'select' as const,
+        currentValue: 'xhigh',
+        options: [{ value: 'xhigh', name: 'Extra high' }],
+      },
+    ];
+
+    acpChatSessionActions.finishSessionLoad(currentSessionId, {
+      ...session(currentSessionId),
+      acp_config_options: initialOptions,
+    });
+    const snapshot = acpChatSessionActions.applyAcpSessionNotification({
+      sessionId: currentSessionId,
+      update: {
+        sessionUpdate: 'config_option_update',
+        configOptions: updatedOptions,
+      },
+    });
+
+    expect(snapshot.session?.acp_config_options).toEqual(updatedOptions);
+  });
+
   it('keeps multiple session snapshots isolated', () => {
     const firstSessionId = sessionId('session-1');
     const secondSessionId = sessionId('session-2');

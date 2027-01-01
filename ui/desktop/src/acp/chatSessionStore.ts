@@ -454,6 +454,12 @@ function createAcpChatSessionStoreInternal(): AcpChatSessionStoreInternal {
     notification
   ) => {
     const entry = getOrCreateEntry(notification.sessionId);
+    if (notification.update.sessionUpdate === 'config_option_update' && entry.session) {
+      entry.session = {
+        ...entry.session,
+        acp_config_options: notification.update.configOptions,
+      };
+    }
     if (shouldClearProgressMessage(notification)) {
       entry.progressMessage = undefined;
     }

@@ -4,6 +4,7 @@ import {
   type ListSessionsRequest,
   type LoadSessionResponse,
   type NewSessionRequest,
+  type SessionConfigOption,
   type SessionInfo,
 } from '@agentclientprotocol/sdk/unstable';
 import type { GooseExtension, SessionExportFormat } from '@aaif/goose-acp-client';
@@ -81,7 +82,11 @@ function sessionInfoMeta(s: SessionInfo): GooseSessionInfoMeta {
   return (s._meta ?? {}) as GooseSessionInfoMeta;
 }
 
-export function sessionInfoToSession(s: SessionInfo, loadMeta: LoadSessionMeta = {}): Session {
+export function sessionInfoToSession(
+  s: SessionInfo,
+  loadMeta: LoadSessionMeta = {},
+  configOptions?: SessionConfigOption[] | null
+): Session {
   const meta = sessionInfoMeta(s);
   const createdAt = meta.createdAt ?? s.updatedAt ?? '';
   const updatedAt = s.updatedAt ?? createdAt;
@@ -102,6 +107,7 @@ export function sessionInfoToSession(s: SessionInfo, loadMeta: LoadSessionMeta =
     message_count: meta.messageCount ?? 0,
     extension_data: {},
     archived_at: meta.archivedAt,
+    acp_config_options: configOptions ?? undefined,
     project_id: meta.projectId,
     provider_name: meta.providerId,
     model_config: modelConfig,
@@ -226,6 +232,7 @@ async function loadAcpSession(sessionId: string): Promise<AcpLoadSessionResult> 
 export interface AcpNewSessionResult {
   sessionId: string;
   sessionInfo: SessionInfo;
+  configOptions?: SessionConfigOption[] | null;
   meta: LoadSessionMeta;
 }
 
@@ -270,6 +277,7 @@ export async function acpNewSession(
   return {
     sessionId,
     sessionInfo: sessionInfoResponse.session,
+    configOptions: response.configOptions,
     meta: parseSessionResponseMeta(response._meta),
   };
 }

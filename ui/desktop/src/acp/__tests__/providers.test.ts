@@ -126,7 +126,14 @@ describe('ACP providers', () => {
     await expect(
       acpSetSessionProviderModel('session-1', 'anthropic', 'claude', null, partial)
     ).rejects.toThrow('Model rejected');
-    expect(partial).toHaveBeenCalledWith({ providerId: 'anthropic', modelId: '' });
+    expect(partial).toHaveBeenCalledWith({
+      providerId: 'anthropic',
+      modelId: '',
+      configOptions: [
+        selectConfigOption('provider', 'anthropic'),
+        selectConfigOption('model', 'unset'),
+      ],
+    });
   });
 
   it('sets thinking effort after provider and model, then returns the final config response', async () => {
@@ -199,6 +206,84 @@ describe('ACP providers', () => {
     expect(applied).toEqual({
       providerId: 'anthropic',
       modelId: 'claude-sonnet-4-5',
+      configOptions: [
+        selectConfigOption('provider', 'anthropic'),
+        selectConfigOption('model', 'claude-sonnet-4-5'),
+        selectConfigOption('thinking_effort', 'high'),
+      ],
+    });
+  });
+
+  it('preserves an advertised opaque effort value and refreshed config options', async () => {
+    const configOptions = [
+      selectConfigOption('provider', 'claude-acp'),
+      selectConfigOption('model', 'claude-sonnet'),
+      {
+        ...selectConfigOption('effort', 'xhigh'),
+        name: 'Reasoning effort',
+        category: 'thought_level',
+        options: [{ value: 'xhigh', name: 'Extra high' }],
+      },
+    ];
+    const request = vi.fn().mockResolvedValue({ configOptions });
+    vi.mocked(getAcpClient).mockResolvedValue({
+      connection: { agent: { request } },
+    } as unknown as Awaited<ReturnType<typeof getAcpClient>>);
+
+    const applied = await acpSetSessionProviderModel(
+      'session-1',
+      'claude-acp',
+      'claude-sonnet',
+      'xhigh',
+      undefined,
+      'effort'
+    );
+
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenNthCalledWith(3, methods.agent.session.setConfigOption, {
+      sessionId: 'session-1',
+      configId: 'effort',
+      value: 'xhigh',
+    });
+    expect(applied).toMatchObject({
+      providerId: 'claude-acp',
+      modelId: 'claude-sonnet',
+      configOptions,
+    });
+  });
+
+  it('does not send a stale effort value after switching to a model with different choices', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({
+        configOptions: [selectConfigOption('provider', 'claude-acp')],
+      })
+      .mockResolvedValueOnce({
+        configOptions: [
+          selectConfigOption('provider', 'claude-acp'),
+          selectConfigOption('model', 'claude-sonnet'),
+          {
+            ...selectConfigOption('effort', 'xhigh'),
+            category: 'thought_level',
+            options: [{ value: 'xhigh', name: 'Extra high' }],
+          },
+        ],
+      });
+    vi.mocked(getAcpClient).mockResolvedValue({
+      connection: { agent: { request } },
+    } as unknown as Awaited<ReturnType<typeof getAcpClient>>);
+
+    const applied = await acpSetSessionProviderModel(
+      'session-1',
+      'claude-acp',
+      'claude-sonnet',
+      'max'
+    );
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(applied.configOptions?.at(-1)).toMatchObject({
+      id: 'effort',
+      currentValue: 'xhigh',
     });
   });
 

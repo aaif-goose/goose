@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Bot, ExternalLink } from 'lucide-react';
+import type { SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import { defineMessages, useIntl } from '../../../../i18n';
 
 import {
@@ -20,6 +21,7 @@ import {
   acpReadThinkingEffort,
   acpSaveThinkingEffort,
 } from '../../../../acp/providers';
+import { useAcpChatSessionSnapshot } from '../../../../acp/chatSessionStore';
 import { useModelAndProvider } from '../../../ModelAndProviderContext';
 import type { View } from '../../../../utils/navigationUtils';
 import Model, {
@@ -240,6 +242,29 @@ function findPreferredModel(
   return validModels[0].value;
 }
 
+function getSessionThinkingEffortOption(configOptions: SessionConfigOption[] | undefined) {
+  const option = configOptions?.find(
+    (candidate) =>
+      candidate.type === 'select' &&
+      (candidate.id === 'thinking_effort' ||
+        candidate.id === 'effort' ||
+        candidate.category === 'thought_level')
+  );
+  if (!option || option.type !== 'select') return null;
+
+  const values = option.options.flatMap((valueOrGroup) =>
+    'options' in valueOrGroup ? valueOrGroup.options : [valueOrGroup]
+  );
+  if (values.length === 0) return null;
+
+  return {
+    id: option.id,
+    name: option.name,
+    currentValue: option.currentValue,
+    options: values.map(({ value, name }) => ({ value, label: name })),
+  };
+}
+
 type SwitchModelModalProps = {
   sessionId: string | null;
   onClose: () => void;
@@ -278,6 +303,7 @@ export const SwitchModelModal = ({
   // Use session-specific model/provider if available, otherwise fall back to config defaults
   const currentModel = sessionModel ?? configModel;
   const currentProvider = sessionProvider ?? configProvider;
+  const activeSession = useAcpChatSessionSnapshot(sessionId ?? '')?.session;
   const [providerOptions, setProviderOptions] = useState<{ value: string; label: string }[]>([]);
   type ModelOption = {
     value: string;
@@ -310,11 +336,43 @@ export const SwitchModelModal = ({
   const [activeProvidersList, setActiveProvidersList] = useState<ProviderDetails[]>([]);
   const fetchedProviders = useRef<Set<string>>(new Set());
   const reasoningRequestId = useRef(0);
-  const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(null);
+  const [thinkingEffort, setThinkingEffort] = useState<string | null>(null);
   const [selectedModelReasoning, setSelectedModelReasoning] = useState<boolean | null>(null);
 
   const modelReasoning = selectedModelReasoning ?? selectedPredefinedModel?.reasoning;
-  const showThinkingControl = modelReasoning === true;
+  const sessionThinkingEffortOption = getSessionThinkingEffortOption(
+    activeSession?.acp_config_options
+  );
+  const activeSessionThinkingEffortOption =
+    Boolean(sessionId) &&
+    provider === currentProvider &&
+    model === currentModel &&
+    sessionThinkingEffortOption
+      ? sessionThinkingEffortOption
+      : null;
+  const isSessionThinkingEffortTarget = activeSessionThinkingEffortOption !== null;
+  const showThinkingControl = isSessionThinkingEffortTarget || modelReasoning === true;
+  const thinkingEffortOptions = isSessionThinkingEffortTarget
+    ? activeSessionThinkingEffortOption.options
+    : THINKING_EFFORT_OPTIONS;
+  const availableThinkingEffortValues = new Set(thinkingEffortOptions.map(({ value }) => value));
+  const selectedThinkingEffort =
+    thinkingEffort && availableThinkingEffortValues.has(thinkingEffort)
+      ? thinkingEffort
+      : isSessionThinkingEffortTarget
+        ? activeSessionThinkingEffortOption.currentValue
+        : 'off';
+  const thinkingEffortConfigId = isSessionThinkingEffortTarget
+    ? activeSessionThinkingEffortOption.id
+    : undefined;
+  const thinkingEffortOptionsKey = [
+    isSessionThinkingEffortTarget ? activeSessionThinkingEffortOption.currentValue : '',
+    ...thinkingEffortOptions.map(({ value }) => value),
+  ].join('\0');
+
+  useEffect(() => {
+    setThinkingEffort(null);
+  }, [sessionId, provider, model, thinkingEffortOptionsKey]);
   const resolveSelectedModelReasoning = useCallback(
     (providerName: string, modelName: string, fallback?: boolean) => {
       const requestId = ++reasoningRequestId.current;
@@ -417,15 +475,22 @@ export const SwitchModelModal = ({
       };
 
       if (showThinkingControl) {
-        const effort = thinkingEffort ?? modelObj.request_params?.thinking_effort ?? 'off';
+        const effort =
+          thinkingEffort ??
+          (isSessionThinkingEffortTarget
+            ? activeSessionThinkingEffortOption.currentValue
+            : (modelObj.request_params?.thinking_effort ?? 'off'));
         modelObj = {
           ...modelObj,
           request_params: { ...modelObj.request_params, thinking_effort: effort },
         };
-        acpSaveThinkingEffort(effort).catch(console.warn);
+        const savedEffort = THINKING_EFFORT_OPTIONS.find(
+          (option) => option.value === effort
+        )?.value;
+        if (savedEffort) acpSaveThinkingEffort(savedEffort).catch(console.warn);
       }
 
-      const success = await changeModel(sessionId, modelObj);
+      const success = await changeModel(sessionId, modelObj, thinkingEffortConfigId);
       if (success) {
         trackModelChanged(modelObj.provider || '', modelObj.name);
         if (currentModel && currentProvider) {
@@ -636,6 +701,7 @@ export const SwitchModelModal = ({
   ]);
 
   const handlePredefinedModelChange = (model: Model) => {
+    setThinkingEffort(null);
     setSelectedPredefinedModel(model);
     resolveSelectedModelReasoning(model.provider, model.name, model.reasoning);
   };
@@ -649,18 +715,21 @@ export const SwitchModelModal = ({
       reasoning?: boolean;
     } | null;
     if (selectedOption?.value === 'custom') {
+      setThinkingEffort(null);
       setIsCustomModel(true);
       setModel('');
       setProvider(selectedOption.provider);
       setSelectedModelReasoning(null);
       setUserClearedModel(false);
     } else if (selectedOption === null) {
+      setThinkingEffort(null);
       // User cleared the selection
       setIsCustomModel(false);
       setModel('');
       setSelectedModelReasoning(null);
       setUserClearedModel(true);
     } else {
+      setThinkingEffort(null);
       setIsCustomModel(false);
       setModel(selectedOption?.value || '');
       setProvider(selectedOption?.provider || '');
@@ -726,14 +795,16 @@ export const SwitchModelModal = ({
   const thinkingEffortControl = showThinkingControl && (
     <div className="mt-2">
       <label className="text-sm text-textSubtle mb-1 block">
-        {intl.formatMessage(i18n.thinkingEffort)}
+        {isSessionThinkingEffortTarget
+          ? activeSessionThinkingEffortOption.name
+          : intl.formatMessage(i18n.thinkingEffort)}
       </label>
       <Select
-        options={THINKING_EFFORT_OPTIONS}
-        value={THINKING_EFFORT_OPTIONS.find((o) => o.value === (thinkingEffort ?? 'off'))}
+        options={thinkingEffortOptions}
+        value={thinkingEffortOptions.find((option) => option.value === selectedThinkingEffort)}
         onChange={(newValue: unknown) => {
-          const option = newValue as { value: ThinkingEffort; label: string } | null;
-          setThinkingEffort(option?.value || 'off');
+          const option = newValue as { value: string; label: string } | null;
+          setThinkingEffort(option?.value ?? null);
         }}
         placeholder={intl.formatMessage(i18n.selectEffortLevel)}
       />
@@ -830,6 +901,7 @@ export const SwitchModelModal = ({
                       setView('ConfigureProviders');
                       onClose(); // Close the current modal
                     } else {
+                      setThinkingEffort(null);
                       setProvider(option?.value || null);
                       setModel('');
                       setIsCustomModel(false);

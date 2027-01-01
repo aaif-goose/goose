@@ -5,7 +5,7 @@ import type {
   ProviderSecretDto,
   ProviderInventoryEntryDto,
 } from '@aaif/goose-acp-client';
-import { methods } from '@agentclientprotocol/sdk/unstable';
+import { methods, type SessionConfigOption } from '@agentclientprotocol/sdk/unstable';
 import type {
   ProviderDetails,
   ThinkingEffort,
@@ -375,6 +375,7 @@ export async function acpSaveThinkingEffort(effort: ThinkingEffort): Promise<voi
 export type AppliedSessionProviderModel = {
   providerId?: string;
   modelId?: string;
+  configOptions?: SessionConfigOption[];
 };
 
 function extractAppliedSessionProviderModel(configOptions: unknown): AppliedSessionProviderModel {
@@ -383,6 +384,7 @@ function extractAppliedSessionProviderModel(configOptions: unknown): AppliedSess
   }
 
   const applied: AppliedSessionProviderModel = {};
+  applied.configOptions = configOptions as SessionConfigOption[];
 
   for (const option of configOptions) {
     if (!option || typeof option !== 'object') {
@@ -422,6 +424,32 @@ function selectCurrentValue(kind: unknown): unknown {
   return undefined;
 }
 
+function findThinkingEffortOption(configOptions: unknown): SessionConfigOption | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+
+  return configOptions.find(
+    (option): option is SessionConfigOption =>
+      Boolean(option) &&
+      typeof option === 'object' &&
+      'type' in option &&
+      option.type === 'select' &&
+      'id' in option &&
+      (option.id === 'thinking_effort' ||
+        option.id === 'effort' ||
+        ('category' in option && option.category === 'thought_level'))
+  );
+}
+
+function selectOptionSupportsValue(option: SessionConfigOption, value: string): boolean {
+  if (option.type !== 'select') return false;
+
+  return option.options.some((entry) =>
+    'options' in entry
+      ? entry.options.some((nestedOption) => nestedOption.value === value)
+      : entry.value === value
+  );
+}
+
 /**
  * Switch the provider (and model) for an active session via ACP config options.
  *
@@ -432,8 +460,9 @@ export async function acpSetSessionProviderModel(
   sessionId: string,
   providerId: string,
   modelId?: string | null,
-  thinkingEffort?: ThinkingEffort | null,
-  onPartialChange?: (applied: AppliedSessionProviderModel) => void
+  thinkingEffort?: string | null,
+  onPartialChange?: (applied: AppliedSessionProviderModel) => void,
+  thinkingEffortConfigId = 'thinking_effort'
 ): Promise<AppliedSessionProviderModel> {
   const client = await getAcpClient();
   let response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
@@ -450,11 +479,14 @@ export async function acpSetSessionProviderModel(
       });
     }
     if (thinkingEffort != null) {
-      response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
-        sessionId,
-        configId: 'thinking_effort',
-        value: thinkingEffort,
-      });
+      const effortOption = findThinkingEffortOption(response.configOptions);
+      if (!effortOption || selectOptionSupportsValue(effortOption, thinkingEffort)) {
+        response = await client.connection.agent.request(methods.agent.session.setConfigOption, {
+          sessionId,
+          configId: effortOption?.id ?? thinkingEffortConfigId,
+          value: thinkingEffort,
+        });
+      }
     }
   } catch (error) {
     // Earlier requests have already taken effect, even though the switch failed.
