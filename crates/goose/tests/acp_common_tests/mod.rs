@@ -93,6 +93,10 @@ pub async fn run_list_sessions<C: Connection>() {
         serde_json::Value::String("acp".to_string()),
     );
     expected_meta.insert("hasRecipe".to_string(), serde_json::Value::Bool(false));
+    expected_meta.insert(
+        "workingDirectoryGroupKey".to_string(),
+        serde_json::Value::String(session.work_dir().to_string_lossy().into_owned()),
+    );
     assert_eq!(
         response,
         ListSessionsResponse::new(vec![SessionInfo::new(

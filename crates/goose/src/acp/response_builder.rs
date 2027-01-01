@@ -2,7 +2,7 @@ use crate::agents::{ExtensionLoadResult, StateMachineServices};
 use crate::config::{Config, GooseMode};
 use crate::providers::inventory::{ProviderInventoryEntry, ProviderInventoryService};
 use crate::providers::maps_all_responses_efforts;
-use crate::session::session_manager::SessionUsageTotals;
+use crate::session::session_manager::{working_directory_group_key, SessionUsageTotals};
 use crate::session::Session;
 use crate::slash_commands::types::{SlashCommandEntry, SlashCommandSource};
 use agent_client_protocol::schema::v1::{
@@ -40,6 +40,7 @@ struct SessionMeta<'a> {
     user_set_name: bool,
     session_type: String,
     has_recipe: bool,
+    working_directory_group_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_id: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,6 +61,10 @@ impl<'a> From<&'a Session> for SessionMeta<'a> {
             user_set_name: session.user_set_name,
             session_type: session.session_type.to_string(),
             has_recipe: session.recipe.is_some(),
+            working_directory_group_key: working_directory_group_key(
+                &session.working_dir.to_string_lossy(),
+            )
+            .to_owned(),
             project_id: session.project_id.as_deref(),
             provider_id: session.provider_name.as_deref(),
             model_id: session
