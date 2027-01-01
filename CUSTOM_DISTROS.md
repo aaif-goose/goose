@@ -47,6 +47,7 @@ goose's architecture is designed for extensibility. Organizations can create "re
 | Preconfigure a model/provider | `config.yaml`, `init-config.yaml`, environment variables | Low |
 | Add custom AI providers | `crates/goose/src/providers/declarative/` | Low |
 | Bundle custom MCP extensions | `config.yaml` extensions section, `ui/desktop/src/built-in-extensions.json`, `ui/desktop/src/components/settings/extensions/bundled-extensions.json` | Medium |
+| Change the assistant's name and creator | `GOOSE_SELF_IDENTIFY_TEXT` in `config.yaml` | Low |
 | Modify system prompts | `crates/goose/src/prompts/` | Low |
 | Customize desktop branding | `ui/desktop/` (icons, names, colors) | Medium |
 | Build a new UI (web, mobile) | Integrate with `goose serve` over ACP | High |
@@ -260,11 +261,10 @@ module.exports = {
 };
 ```
 
-3. **Update the system prompt** to reflect your branding in `crates/goose/src/prompts/system.md`:
+3. **Set the assistant identity** in the `config.yaml` you distribute. This text replaces goose's introduction in the main, subagent, and small local model system prompts:
 
-```markdown
-You are an AI assistant called [YourName], created by [YourCompany].
-...
+```yaml
+GOOSE_SELF_IDENTIFY_TEXT: "You are an AI assistant called [YourName], created by [YourCompany]."
 ```
 
 4. **Customize UI components** in `ui/desktop/src/` (React/TypeScript):

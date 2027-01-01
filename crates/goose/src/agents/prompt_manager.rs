@@ -27,6 +27,7 @@ impl Default for PromptManager {
 
 #[derive(Serialize)]
 struct SystemPromptContext {
+    self_identify_text: Option<String>,
     extensions: Vec<ExtensionInfo>,
     current_date_time: String,
     goose_mode: GooseMode,
@@ -126,6 +127,9 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             .unwrap_or_else(|| Config::global().get_goose_mode().unwrap_or_default());
 
         let context = SystemPromptContext {
+            self_identify_text: Config::global()
+                .get_goose_self_identify_text()
+                .map(|text| sanitize_unicode_tags(&text)),
             extensions: sanitized_extensions_info,
             current_date_time: self.manager.current_date_timestamp.clone(),
             goose_mode,

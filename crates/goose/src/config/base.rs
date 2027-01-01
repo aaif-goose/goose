@@ -1509,6 +1509,13 @@ impl Config {
         }
     }
 
+    pub fn get_goose_self_identify_text(&self) -> Option<String> {
+        self.get_param::<String>("GOOSE_SELF_IDENTIFY_TEXT")
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty())
+    }
+
     pub fn get_goose_thinking_effort(&self) -> Option<ThinkingEffort> {
         self.get_param::<String>("GOOSE_THINKING_EFFORT")
             .ok()
@@ -3131,6 +3138,27 @@ extensions:
         config.set_param("GOOSE_DOCS_ROOT", "   ").unwrap();
 
         assert_eq!(config.get_goose_docs_root().unwrap(), None);
+    }
+
+    #[test]
+    fn get_goose_self_identify_text_reads_system_config() {
+        let _guard = env_lock::lock_env([("GOOSE_SELF_IDENTIFY_TEXT", None::<&str>)]);
+        let (config, _system_config) =
+            new_test_config_with_base("GOOSE_SELF_IDENTIFY_TEXT: You are Acme Assistant.\n");
+
+        assert_eq!(
+            config.get_goose_self_identify_text(),
+            Some("You are Acme Assistant.".to_string())
+        );
+    }
+
+    #[test]
+    fn get_goose_self_identify_text_ignores_blank_value() {
+        let _guard = env_lock::lock_env([("GOOSE_SELF_IDENTIFY_TEXT", None::<&str>)]);
+        let config = new_test_config();
+        config.set_param("GOOSE_SELF_IDENTIFY_TEXT", "   ").unwrap();
+
+        assert_eq!(config.get_goose_self_identify_text(), None);
     }
 
     #[test]
