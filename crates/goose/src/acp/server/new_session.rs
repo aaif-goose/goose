@@ -94,13 +94,19 @@ impl AcpConnection {
         let extension_results = self.activate_acp_session(cx, &reloaded_session).await?;
 
         let reloaded_session = self.reload_session(&session.id).await?;
-        let response = self
+        let mut response = self
             .build_new_session_response(
                 &reloaded_session,
                 &extension_results,
                 &super::agent_thinking_effort_support(&self.services, &reloaded_session.id).await,
             )
             .await?;
+        let confinement = self
+            .services
+            .confinement(&session.id)
+            .await
+            .internal_err()?;
+        super::insert_confinement(response.meta.get_or_insert_default(), &confinement);
         Ok(response)
     }
 

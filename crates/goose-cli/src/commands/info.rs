@@ -1,6 +1,7 @@
 use anyhow::{anyhow, Result};
 use console::style;
 use goose::acp::AgentSession;
+use goose::agents::platform_extensions::developer::shell::shell_confinement;
 use goose::config::paths::Paths;
 use goose::config::Config;
 use goose::conversation::message::Message;
@@ -152,6 +153,10 @@ pub async fn handle_info(verbose: bool, check: bool) -> Result<()> {
             check_path_status(path)
         );
     }
+
+    let confinement = shell_confinement(None).await;
+    println!("\n{}", style("Sandbox:").cyan().bold());
+    print_aligned("Shell:", &confinement.summary(), label_padding);
 
     if verbose {
         println!("\n{}", style("goose Configuration:").cyan().bold());

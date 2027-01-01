@@ -124,7 +124,9 @@ fn read_git_pointer(path: &Path) -> Option<String> {
     (value.len() <= MAX_GIT_POINTER_BYTES as usize).then_some(value)
 }
 
-fn git_metadata_directories(boundary_canonical: &Path) -> Vec<PathBuf> {
+/// The git directory a checkout uses, and its common directory when it is a linked worktree
+/// (`.git` is then a `gitdir:` file).
+pub(crate) fn git_metadata_directories(boundary_canonical: &Path) -> Vec<PathBuf> {
     let dot_git = boundary_canonical.join(".git");
     let git_dir = if std::fs::symlink_metadata(&dot_git)
         .ok()

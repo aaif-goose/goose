@@ -174,6 +174,9 @@ impl ExtensionManagerClient {
                 )
             }
             ManageExtensionAction::Enable => {
+                if let Some(refusal) = crate::sandbox::start_refusal("enabling an extension") {
+                    return Err(ErrorData::new(ErrorCode::INVALID_REQUEST, refusal, None));
+                }
                 if get_extension_by_name(&extension_name).is_none() {
                     return Err(ErrorData::new(
                         ErrorCode::RESOURCE_NOT_FOUND,

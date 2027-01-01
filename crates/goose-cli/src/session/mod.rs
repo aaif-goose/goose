@@ -28,7 +28,8 @@ pub use builder::{
 use console::Color;
 
 use goose::agents::platform_extensions::developer::shell::{
-    parse_shell_output_notification, ShellOutputNotificationParams, ShellOutputStream,
+    parse_shell_output_notification, shell_confinement, ShellOutputNotificationParams,
+    ShellOutputStream,
 };
 use goose::agents::provider_manager::Backend;
 use goose::agents::AgentEvent;
@@ -36,6 +37,7 @@ use goose::agents::SUBAGENT_TOOL_REQUEST_TYPE;
 use goose::output_token_limit::OutputTokenLimitTracker;
 use goose::permission::Permission;
 use goose::providers::base::ProviderUsage;
+use goose::sandbox::Confinement;
 use goose::utils::safe_truncate;
 
 use anyhow::Result;
@@ -61,7 +63,7 @@ use goose::conversation::message::{
 use goose::providers::inventory::ProviderInventoryService;
 use goose::session::SessionManager;
 use rustyline::EditMode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::io::IsTerminal;
@@ -129,7 +131,49 @@ pub(crate) fn derive_extension_name_from_command(cmd: &str, args: &[String]) -> 
     }
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+/// A headless caller has nobody to read the banner, so a refused shell stops it before the
+/// session changes or the agent starts. It still answers in the format asked for, in the same
+/// shape as any other run that ends in an error.
+pub fn exit_if_refused(confinement: &Confinement, output_format: &str) {
+    if confinement.is_refused() {
+        report_refusal(output_format, confinement);
+        std::process::exit(1);
+    }
+}
+
+fn report_refusal(output_format: &str, confinement: &Confinement) {
+    match refusal_output(output_format, confinement) {
+        Some(line) => println!("{line}"),
+        None => output::render_error(&confinement.refusal_message()),
+    }
+}
+
+fn refusal_output(output_format: &str, confinement: &Confinement) -> Option<String> {
+    match output_format {
+        "json" => serde_json::to_string(&JsonOutput {
+            messages: Vec::new(),
+            metadata: JsonMetadata {
+                total_tokens: None,
+                input_tokens: None,
+                output_tokens: None,
+                cache_read_input_tokens: None,
+                cache_write_input_tokens: None,
+                cost_usd: None,
+                status: "error".to_string(),
+                confinement: confinement.clone(),
+            },
+        })
+        .ok(),
+        // A run that fails ends with one `error` event and no `complete`.
+        "stream-json" => serde_json::to_string(&StreamEvent::Error {
+            error: confinement.refusal_message(),
+        })
+        .ok(),
+        _ => None,
+    }
+}
+
+#[derive(Serialize, Debug)]
 struct JsonOutput {
     messages: Vec<Message>,
     metadata: JsonMetadata,
@@ -149,7 +193,7 @@ fn json_output_messages(conversation: &Conversation) -> Vec<Message> {
         .collect()
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Debug)]
 struct JsonMetadata {
     total_tokens: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -163,6 +207,7 @@ struct JsonMetadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     cost_usd: Option<f64>,
     status: String,
+    confinement: Confinement,
 }
 
 #[derive(Serialize, Debug)]
@@ -191,6 +236,7 @@ enum StreamEvent {
         cache_write_input_tokens: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         cost_usd: Option<f64>,
+        confinement: Confinement,
     },
 }
 
@@ -354,6 +400,13 @@ impl CliSession {
             stats,
             extension_loading,
             loading_announced: false,
+        }
+    }
+
+    async fn confinement(&self) -> Confinement {
+        match self.services.confinement(&self.session_id).await {
+            Ok(confinement) => confinement,
+            Err(_) => shell_confinement(None).await,
         }
     }
 
@@ -1623,6 +1676,7 @@ impl CliSession {
         }
 
         if is_json_mode {
+            let confinement = self.confinement().await;
             let status = if terminal_error.is_some() {
                 "error"
             } else {
@@ -1642,6 +1696,7 @@ impl CliSession {
                     cache_write_input_tokens: totals.accumulated_usage.cache_write_input_tokens,
                     cost_usd: totals.accumulated_cost,
                     status: status.to_string(),
+                    confinement,
                 },
                 Err(_) => JsonMetadata {
                     total_tokens: None,
@@ -1651,6 +1706,7 @@ impl CliSession {
                     cache_write_input_tokens: None,
                     cost_usd: None,
                     status: status.to_string(),
+                    confinement,
                 },
             };
             let json_output = JsonOutput {
@@ -1683,6 +1739,7 @@ impl CliSession {
                 ),
                 None => (None, None, None, None, None, None),
             };
+            let confinement = self.confinement().await;
             emit_stream_event(&StreamEvent::Complete {
                 total_tokens,
                 input_tokens,
@@ -1690,6 +1747,7 @@ impl CliSession {
                 cache_read_input_tokens,
                 cache_write_input_tokens,
                 cost_usd,
+                confinement,
             });
         } else if !is_stream_json_mode {
             println!();
@@ -2874,6 +2932,71 @@ fn build_switched_model_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_start_answers_in_the_format_asked_for() {
+        let refused = Confinement::refused("probe exited with code 1");
+        let json: serde_json::Value =
+            serde_json::from_str(&refusal_output("json", &refused).unwrap()).unwrap();
+        assert_eq!(json["messages"], serde_json::json!([]));
+        assert_eq!(json["metadata"]["status"], "error");
+        assert_eq!(json["metadata"]["total_tokens"], serde_json::Value::Null);
+        assert_eq!(
+            json["metadata"]["confinement"]["reason"],
+            "probe exited with code 1"
+        );
+
+        let stream = refusal_output("stream-json", &refused).unwrap();
+        assert_eq!(stream.lines().count(), 1, "{stream}");
+        let event: serde_json::Value = serde_json::from_str(&stream).unwrap();
+        assert_eq!(event["type"], "error");
+        assert!(event["error"]
+            .as_str()
+            .unwrap()
+            .contains("probe exited with code 1"));
+
+        assert_eq!(refusal_output("text", &refused), None);
+    }
+
+    #[test]
+    fn json_outputs_report_confinement() {
+        let metadata = JsonMetadata {
+            total_tokens: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_input_tokens: None,
+            cache_write_input_tokens: None,
+            cost_usd: None,
+            status: "completed".to_string(),
+            confinement: Confinement::refused("probe exited with code 1"),
+        };
+        let complete = StreamEvent::Complete {
+            total_tokens: None,
+            input_tokens: None,
+            output_tokens: None,
+            cache_read_input_tokens: None,
+            cache_write_input_tokens: None,
+            cost_usd: None,
+            confinement: Confinement::off(),
+        };
+        let expected = serde_json::json!({
+            "mode": "external",
+            "active": false,
+            "covers": [],
+            "reason": "probe exited with code 1",
+        });
+
+        assert_eq!(
+            serde_json::to_value(metadata).unwrap()["confinement"],
+            expected
+        );
+        let complete = serde_json::to_value(complete).unwrap();
+        assert_eq!(complete["type"], "complete");
+        assert_eq!(
+            complete["confinement"],
+            serde_json::json!({"mode": "off", "active": false, "covers": []})
+        );
+    }
     use goose::agents::extension::Envs;
     use goose::config::ExtensionConfig;
     use goose::conversation::message::MessageErrorKind;
@@ -3511,6 +3634,14 @@ mod tests {
             .await
             .unwrap();
         let mut session = cli_session(services.clone(), session_id.clone(), None, false).await;
+        {
+            let _guard =
+                env_lock::lock_env([("GOOSE_SANDBOX_COMMAND", Some(r#"["/usr/bin/env"]"#))]);
+            assert_eq!(
+                session.confinement().await.summary(),
+                "off (this session's provider runs its own tools, outside the launcher)"
+            );
+        }
         let mut editor = session.create_editor().unwrap();
         let state_dir = tempfile::tempdir().unwrap();
         let history = HistoryManager {

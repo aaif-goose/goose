@@ -318,6 +318,8 @@ These variables control security features, credential storage, and anonymous usa
 | `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | Classification endpoint URL for ML-based prompt injection detection | URL (e.g., "https://api.example.com/classify") | Unset |
 | `SECURITY_PROMPT_CLASSIFIER_TOKEN` | Authentication token for `SECURITY_PROMPT_CLASSIFIER_ENDPOINT` | String | Unset |
 | `GOOSE_TELEMETRY_ENABLED` | Enable or disable [anonymous usage data collection](/docs/guides/usage-data) | true/false | false |
+| `GOOSE_SANDBOX_COMMAND` | Runs every Developer extension shell command through an external sandbox launcher. goose refuses to run shell commands if the launcher cannot start | List of strings: the launcher and its arguments. `{cwd}` is replaced with the command's working directory, and `{readonly:<flag>}` with `<flag> <path>` for each protected path | Unset (no sandbox) |
+| `GOOSE_SANDBOX_STATUS_COMMAND` | Required with `GOOSE_SANDBOX_COMMAND`. Command that reports the sandbox state as JSON (`active`, `engine`, and each protected path in `readonly`) for the session banner and `goose info`. goose refuses shell commands when a protected path isn't reported as held | List of strings, same expansion as `GOOSE_SANDBOX_COMMAND` | Unset |
 
 **Examples**
 
@@ -346,6 +348,59 @@ When the keyring is disabled (or cannot be accessed and goose [falls back to fil
 * macOS/Linux: `~/.config/goose/secrets.yaml`
 * Windows: `%APPDATA%\Block\goose\config\secrets.yaml`
 :::
+
+### Sandboxing shell commands
+
+`GOOSE_SANDBOX_COMMAND` names a launcher, and goose runs each shell command as `<launcher...> <shell> -c "<command>"`. goose does not include a sandbox engine: any launcher that confines the process it starts works (a bubblewrap or `sandbox-exec` script, a container runtime, a dedicated agent sandbox).
+
+```yaml
+# config.yaml
+GOOSE_SANDBOX_COMMAND: ["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]
+GOOSE_SANDBOX_STATUS_COMMAND: ["my-sandbox", "status", "--json"]
+```
+
+```bash
+# environment: a JSON array
+export GOOSE_SANDBOX_COMMAND='["my-sandbox", "--write", "{cwd}", "{readonly:--deny-write}", "--"]'
+export GOOSE_SANDBOX_STATUS_COMMAND='["my-sandbox", "status", "--json"]'
+```
+
+A sandbox that reads its policy from a settings file instead of flags needs a small adapter that turns `GOOSE_SANDBOX_CWD` and `GOOSE_SANDBOX_READONLY` into that file.
+
+What goose checks:
+
+- Before the first command in a working directory, goose runs `exit 0` through the launcher, built like a real command, and then the status command. If either fails, the status command isn't set, or it reports `"active": false`, every shell command is refused with the reason and nothing runs outside the launcher. The probe counts against the command's timeout.
+- The status command prints JSON and must list each protected path it was given as held. A path is held when a command can't write to it, create it if it's missing, or replace it by renaming a directory above it (`mv .git other`). A path missing from the list, or one not `"held": true`, refuses the shell. A `note` says what holding the path costs and is shown with the status:
+
+  ```json
+  {"active": true, "engine": "my-sandbox", "readonly": [
+    {"path": "/work/.git/hooks", "held": true, "note": "no new files directly in /work/.git"},
+    {"path": "/home/me/.config/goose", "held": true}
+  ]}
+  ```
+
+- When the shell is refused, the interactive CLI and ACP clients still open the session and show the reason (`sandbox: refused: <reason>` in the banner, `confinement` in ACP responses). A headless `goose run` exits non-zero before it creates or resumes a session, whatever its provider, and prints the reason in the requested output format.
+- goose repeats a failed check on the next command. A check that passes is kept until goose exits, for the same arguments, protected paths and directory, so restart goose after changing the launcher's own policy.
+- A value that is set but unusable refuses the shell, and the file tools write nothing. A config file goose can't parse is skipped as for any setting, and the status shows `sandbox: off (could not parse …)`. If that file contains `GOOSE_SANDBOX_COMMAND`, or goose can't read it at all, the shell is refused and goose doesn't rewrite the file.
+- Both programs must be an absolute path or a name on `PATH`. The launcher runs outside the sandbox, so goose refuses the shell and the file tools when a program, an argument or a `--flag=value` is an absolute path inside the working directory, or one reached through a link in it, or the relative name of a file there. So a launcher installed in your home directory is refused in a session that works in the home directory. Use `{cwd}` only for the directory itself: `{cwd}/policy.json` and `./policy.json` are refused.
+- goose doesn't look for a path inside a longer argument (`-fpolicy.json`, `sh -c "..."`, `PATH=bin`): name files by absolute path, in an argument of their own. To restrict a path in the project, use a launcher script outside it that reads `GOOSE_SANDBOX_CWD`.
+- goose can't see what the launcher loads on its own. Don't use one looked up from the working directory, such as `python3 -m my_sandbox` or `npx my-sandbox`, and don't let its policy make its own files writable.
+- The launcher must confine the process before starting it and exit non-zero without running it when it can't. `"sandboxed": true` on a shell result means the command was handed to a launcher that passed these checks. ACP session responses and `goose run` JSON output carry the `confinement` object; the banner and `goose info` show a summary of it.
+
+With a sandbox set, the `write` and `edit` tools, which run inside goose, only write inside the working directory, and there never to a protected path nor to a `.git`, `.goose`, `.agents`, `.config/goose` or `.claude/agents` at any depth. This includes approved writes, and paths that lead elsewhere through a symlink or `..`. They also refuse a file with more than one hard link, such as those in a pnpm `node_modules`.
+
+The protected paths are where goose or git later load code or config from outside the sandbox:
+
+- in the working directory: `.goose`, `.agents`, `.config/goose`, `.claude/agents`, and git's `hooks`, `config`, `config.worktree` and, if it exists, `commondir`, also when they belong to the repository around it or to a linked worktree (with the `.git` file that points to them). In a directory that isn't in a repository, `.git` itself, so `git init` and `git clone` into it fail in the shell. So do commands that change `.git/config`, such as `git remote add` and `git push -u`
+- goose's own: its config directory and config files, saved sessions, `schedule.json`, `scheduled_recipes`, the global plugin and agent directories, and the global recipe directories (including `GOOSE_RECIPE_PATH`)
+
+The launcher gets them as arguments, where `{readonly:--deny-write}` becomes `--deny-write <path>` once per path and `{readonly}` the bare paths, and in its environment as `GOOSE_SANDBOX_READONLY` (a `:`-separated list), with the directory in `GOOSE_SANDBOX_CWD`.
+
+Delegates, scheduled recipes and extensions start programs outside the launcher. With a sandbox set, the model can't delegate, can't create, run or unpause a scheduled recipe, and can't enable an extension. You can still schedule recipes and enable extensions yourself. Recipes you run or schedule aren't limited, so keep them and the files they include outside the project.
+
+**MCP servers run outside the launcher, in the working directory.** One that loads code from there, such as `npx some-server` (it prefers the project's `node_modules`) or `python3 -m some_server`, can load what a shell command wrote before it starts. Give those extensions a `cwd` outside the project, or an absolute path to an installed program.
+
+Only the Developer extension's shell tool and the processes it starts run through the launcher. MCP servers, hooks, the `retry` commands of a recipe you run, CLI providers and the file tools run outside it. So does everything an ACP agent (such as `claude-acp`) runs: a session on one, or on a CLI provider with its own tools, still opens and reports `sandbox: off` with the reason. The list given to the launcher covers the working directory itself, not the same names further down (`pkg/.agents`, a submodule's git directory), nor a missing `.git/commondir`, or a missing `.git` in a subdirectory of a repository (git fails on the empty file many launchers hold them with), nor code kept elsewhere in it, such as a linked plugin or git's `core.hooksPath`: a shell command can write there, so check what it changed before you run goose or git there, or use a launcher that holds them itself. git also takes a directory with its own `HEAD`, `objects` and `refs` for a repository; `git config --global safe.bareRepository explicit` turns that off. On Windows and inside Flatpak the setting is refused for now.
 
 ## Network Configuration
 

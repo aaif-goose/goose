@@ -2,7 +2,7 @@ use crate::agents::extension::PlatformExtensionContext;
 use crate::agents::platform_extensions::PlatformExtension;
 use crate::agents::state_machine::DELEGATED_META_KEY;
 use crate::agents::tool_execution::ToolCallContext;
-use crate::config::paths::Paths;
+use crate::config::paths::SourceDirs;
 use crate::config::{resolve_extensions_for_new_session, Config, GooseMode};
 use crate::conversation::message::Message;
 use crate::recipe::build_recipe::build_recipe_from_template;
@@ -248,48 +248,12 @@ fn scan_agents_from_dir(
 pub fn discover_filesystem_sources(working_dir: &Path) -> Vec<SourceEntry> {
     let mut sources: Vec<SourceEntry> = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-
-    let home = dirs::home_dir();
-    let config = Paths::config_dir();
-
-    let local_recipe_dirs: Vec<PathBuf> = vec![
-        working_dir.join(".goose/recipes"),
-        working_dir.join(".agents/recipes"),
-    ];
-
-    let global_recipe_dirs: Vec<PathBuf> = std::env::var("GOOSE_RECIPE_PATH")
-        .ok()
-        .into_iter()
-        .flat_map(|p| {
-            let sep = if cfg!(windows) { ';' } else { ':' };
-            p.split(sep).map(PathBuf::from).collect::<Vec<_>>()
-        })
-        .chain(
-            [
-                home.as_ref().map(|h| h.join(".goose/recipes")),
-                Some(config.join("recipes")),
-                home.as_ref().map(|h| h.join(".agents/recipes")),
-            ]
-            .into_iter()
-            .flatten(),
-        )
-        .collect();
-
-    let local_agent_dirs: Vec<PathBuf> = vec![
-        working_dir.join(".goose/agents"),
-        working_dir.join(".claude/agents"),
-        working_dir.join(".agents/agents"),
-    ];
-
-    let global_agent_dirs: Vec<PathBuf> = [
-        home.as_ref().map(|h| h.join(".goose/agents")),
-        home.as_ref().map(|h| h.join(".agents/agents")),
-        Some(config.join("agents")),
-        home.as_ref().map(|h| h.join(".claude/agents")),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let SourceDirs {
+        local_recipes: local_recipe_dirs,
+        global_recipes: global_recipe_dirs,
+        local_agents: local_agent_dirs,
+        global_agents: global_agent_dirs,
+    } = SourceDirs::for_working_dir(working_dir);
 
     scan_recipes_from_dir(
         working_dir,
@@ -852,6 +816,9 @@ impl SummonClient {
         working_dir: &Path,
         arguments: Option<JsonObject>,
     ) -> Result<CallToolResult, String> {
+        if let Some(refusal) = crate::sandbox::start_refusal("delegate") {
+            return Err(refusal);
+        }
         let params: DelegateParams = arguments
             .map(|args| serde_json::from_value(serde_json::Value::Object(args)))
             .transpose()
@@ -1424,7 +1391,7 @@ impl PlatformExtension for SummonClient {
 
         let mut tools = vec![self.create_load_tool()];
 
-        if !is_subagent {
+        if !is_subagent && !crate::sandbox::requested() {
             tools.push(self.create_delegate_tool());
         }
 
@@ -1472,6 +1439,9 @@ impl PlatformExtension for SummonClient {
     }
 
     async fn get_instructions(&self, session_id: &str, working_dir: &Path) -> Option<String> {
+        if crate::sandbox::requested() {
+            return None;
+        }
         let sources = self.get_sources(session_id, working_dir).await;
         let instructions = build_subagent_instructions(&sources);
         (!instructions.is_empty()).then_some(instructions)

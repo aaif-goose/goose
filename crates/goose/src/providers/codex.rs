@@ -26,7 +26,7 @@ use oi_kit_providers::request_log::{start_log, LoggerHandleExt};
 use rmcp::model::Role;
 use rmcp::model::Tool;
 
-const CODEX_PROVIDER_NAME: &str = "codex";
+pub(crate) const CODEX_PROVIDER_NAME: &str = "codex";
 pub const CODEX_DOC_URL: &str = "https://developers.openai.com/codex/cli";
 
 /// Spawns the Codex CLI (`codex exec`) as a one-shot child process per turn.

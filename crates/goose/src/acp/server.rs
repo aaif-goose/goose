@@ -4,7 +4,7 @@ use crate::acp::custom_requests::*;
 pub(super) use crate::acp::response_builder::{
     active_run_meta, agent_thinking_effort_support, build_config_options, build_mode_state,
     build_model_state, build_provider_options, build_session_info,
-    build_session_info_with_active_run, build_session_setup_config,
+    build_session_info_with_active_run, build_session_setup_config, insert_confinement,
     send_session_setup_notifications, session_meta, session_provider_selection,
     session_response_meta, should_refresh_inventory_for_session_init,
 };

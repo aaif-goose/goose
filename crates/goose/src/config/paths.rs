@@ -1,6 +1,6 @@
 use etcetera::{choose_app_strategy, AppStrategy, AppStrategyArgs};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct Paths;
 
@@ -83,6 +83,76 @@ impl Paths {
 
     pub fn in_data_dir(subpath: &str) -> PathBuf {
         Self::data_dir().join(subpath)
+    }
+}
+
+/// Where Summon looks for recipes and agents. Kept with goose's other paths because the
+/// sandbox has to keep every one of them read-only: a recipe can start extensions outside it.
+pub struct SourceDirs {
+    pub local_recipes: Vec<PathBuf>,
+    pub global_recipes: Vec<PathBuf>,
+    pub local_agents: Vec<PathBuf>,
+    pub global_agents: Vec<PathBuf>,
+}
+
+impl SourceDirs {
+    pub fn for_working_dir(working_dir: &Path) -> Self {
+        let home = dirs::home_dir();
+        let config = Paths::config_dir();
+
+        let local_recipes = vec![
+            working_dir.join(".goose/recipes"),
+            working_dir.join(".agents/recipes"),
+        ];
+
+        let global_recipes = std::env::var("GOOSE_RECIPE_PATH")
+            .ok()
+            .into_iter()
+            .flat_map(|p| {
+                let sep = if cfg!(windows) { ';' } else { ':' };
+                p.split(sep).map(PathBuf::from).collect::<Vec<_>>()
+            })
+            .chain(
+                [
+                    home.as_ref().map(|h| h.join(".goose/recipes")),
+                    Some(config.join("recipes")),
+                    home.as_ref().map(|h| h.join(".agents/recipes")),
+                ]
+                .into_iter()
+                .flatten(),
+            )
+            .collect();
+
+        let local_agents = vec![
+            working_dir.join(".goose/agents"),
+            working_dir.join(".claude/agents"),
+            working_dir.join(".agents/agents"),
+        ];
+
+        let global_agents = [
+            home.as_ref().map(|h| h.join(".goose/agents")),
+            home.as_ref().map(|h| h.join(".agents/agents")),
+            Some(config.join("agents")),
+            home.as_ref().map(|h| h.join(".claude/agents")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+
+        Self {
+            local_recipes,
+            global_recipes,
+            local_agents,
+            global_agents,
+        }
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &PathBuf> {
+        self.local_recipes
+            .iter()
+            .chain(&self.global_recipes)
+            .chain(&self.local_agents)
+            .chain(&self.global_agents)
     }
 }
 

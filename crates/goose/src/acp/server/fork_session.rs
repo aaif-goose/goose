@@ -72,6 +72,12 @@ impl AcpConnection {
         if let Ok(v) = serde_json::to_value(&extension_results) {
             meta.insert("extensionResults".to_string(), v);
         }
+        let confinement = self
+            .services
+            .confinement(&goose_session.id)
+            .await
+            .internal_err()?;
+        insert_confinement(&mut meta, &confinement);
 
         let (mode_state, config_options) =
             build_session_setup_config(&self.provider_inventory, &goose_session, &effort_support)
