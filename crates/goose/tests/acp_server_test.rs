@@ -1844,6 +1844,94 @@ fn test_prompt_mcp() {
 }
 
 #[test]
+fn test_prompt_mcp_add_tool_result_in_provider_request() {
+    use rmcp::model::{CallToolResult, ContentBlock};
+    use serde_json::{json, Value};
+    use std::time::Duration;
+
+    run_test(async {
+        let result = CallToolResult::success(vec![ContentBlock::text("100")]);
+        let mcp = McpFixture::with_add_result(result).await;
+        let prompt = "Use the add tool to calculate 42 + 58";
+
+        let requests: [Value; 2] = tokio::time::timeout(Duration::from_secs(15), async {
+            let (openai, observer) = OpenAiFixture::observed(
+                vec![
+                    (
+                        format!("{prompt}{TURN_CONTEXT_OPEN}"),
+                        include_str!("acp_test_data/replay_add_call.txt"),
+                    ),
+                    (
+                        "call_add".to_owned(),
+                        include_str!("acp_test_data/replay_100.txt"),
+                    ),
+                ],
+                AcpServerConnection::expected_session_id(),
+            )
+            .await;
+
+            let config = TestConnectionConfig {
+                mcp_servers: vec![McpServer::Http(McpServerHttp::new("test_mcp", &mcp.url))],
+                ..Default::default()
+            };
+            let mut conn = AcpServerConnection::new(config, openai).await;
+            let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+            let output = session
+                .prompt(prompt, PermissionDecision::Cancel)
+                .await
+                .unwrap();
+            assert_eq!(output.text, "100");
+            assert_eq!(observer.remaining(), 0, "unused provider responses");
+
+            observer
+                .take_requests()
+                .try_into()
+                .unwrap_or_else(|reqs: Vec<Value>| {
+                    panic!("expected two Chat Completions POSTs, got {}", reqs.len())
+                })
+        })
+        .await
+        .expect("timed out waiting for ACP add tool turn");
+
+        assert_eq!(mcp.add_call_count(), 1);
+
+        let [first, second] = requests;
+        let add_tool = first["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["function"]["name"] == "test_mcp__add")
+            .expect("missing test_mcp__add tool schema in first request");
+        for param in ["a", "b"] {
+            assert_eq!(
+                add_tool["function"]["parameters"]["properties"][param]["type"],
+                "number"
+            );
+        }
+
+        let messages = second["messages"].as_array().unwrap();
+        let assistant_idx = messages
+            .iter()
+            .position(|m| m["role"] == "assistant" && m["tool_calls"].is_array())
+            .expect("missing assistant tool_calls message in second request");
+        let calls = messages[assistant_idx]["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["id"], "call_add");
+        assert_eq!(calls[0]["function"]["name"], "test_mcp__add");
+        let args: Value =
+            serde_json::from_str(calls[0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args, json!({"a": 42, "b": 58}));
+
+        let tool_msg = messages
+            .get(assistant_idx + 1)
+            .expect("missing tool result message after assistant tool call");
+        assert_eq!(tool_msg["role"], "tool");
+        assert_eq!(tool_msg["tool_call_id"], "call_add");
+        assert_eq!(tool_msg["content"], "100");
+    });
+}
+
+#[test]
 fn test_form_elicitation_carries_requester_and_accepts_response_on_acp_thread() {
     use futures::{io::BufReader, AsyncBufReadExt, AsyncWriteExt, StreamExt};
     use rmcp::ServiceExt;
