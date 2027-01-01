@@ -1779,6 +1779,8 @@ async fn handle_serve_command(args: ServeCommandArgs) -> Result<()> {
     if let Err(error) = server.start_scheduler().await {
         warn!("Scheduler failed to start; scheduled jobs will not run until a client connects: {error}");
     }
+    let _heap_trim =
+        crate::glibc_trim::spawn_periodic_trim(crate::glibc_trim::DEFAULT_TRIM_INTERVAL);
     #[cfg(feature = "roaming")]
     let roam_share = if roam {
         Some(spawn_roam_share(server.clone()))
