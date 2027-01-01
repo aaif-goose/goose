@@ -1637,6 +1637,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "Cancel"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "False"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "This field is required"
   },
@@ -1660,6 +1663,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "Submit"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "True"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "Add pre-configured value"

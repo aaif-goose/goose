@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "İptal"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "Yanlış"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "Bu alan zorunludur"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "Gönder"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "Doğru"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "Önceden yapılandırılmış değer ekleyin"

@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "Отмена"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "False"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "Это поле обязательно"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "Отправить"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "True"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "Добавить предварительно настроенное значение"

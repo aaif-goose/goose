@@ -1559,6 +1559,9 @@
   "jsonSchemaForm.cancel": {
     "defaultMessage": "Hủy"
   },
+  "jsonSchemaForm.false": {
+    "defaultMessage": "Sai"
+  },
   "jsonSchemaForm.fieldRequired": {
     "defaultMessage": "Trường này là bắt buộc"
   },
@@ -1582,6 +1585,9 @@
   },
   "jsonSchemaForm.submit": {
     "defaultMessage": "Gửi"
+  },
+  "jsonSchemaForm.true": {
+    "defaultMessage": "Đúng"
   },
   "keyValueEditor.addValue": {
     "defaultMessage": "Thêm giá trị được cấu hình sẵn"
