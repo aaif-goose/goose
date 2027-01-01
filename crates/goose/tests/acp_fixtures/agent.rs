@@ -83,7 +83,9 @@ impl AcpAgentSession {
                         }
                     }
                 }
-                TurnEvent::Permission { id, .. } => {
+                TurnEvent::Permission {
+                    id, approval_id, ..
+                } => {
                     saw_tool = true;
                     tool_error |= matches!(
                         decision,
@@ -93,7 +95,7 @@ impl AcpAgentSession {
                     );
                     assert!(
                         agent
-                            .answer_permission(&id, Permission::from(decision))
+                            .answer_permission(&id, &approval_id, Permission::from(decision))
                             .await
                     );
                 }

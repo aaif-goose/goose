@@ -41,7 +41,8 @@ fn resolve_gateway_max_turns(gateway_override: Option<u32>, global_max_turns: Op
 struct PendingConfirmation {
     services: Arc<StateMachineServices>,
     session_id: String,
-    request_ids: VecDeque<String>,
+    /// Tool call ID and approval ID of each request, oldest first.
+    requests: VecDeque<(String, Option<String>)>,
     cancel_token: CancellationToken,
 }
 
@@ -89,12 +90,17 @@ impl GatewayHandler {
             let PendingConfirmation {
                 services,
                 session_id,
-                request_ids,
+                requests,
                 cancel_token,
             } = pending;
-            for request_id in request_ids {
+            for (request_id, approval_id) in requests {
                 if let Err(error) = services
-                    .submit_tool_confirmation(&session_id, &request_id, Permission::DenyOnce)
+                    .submit_tool_confirmation(
+                        &session_id,
+                        &request_id,
+                        approval_id.as_deref(),
+                        Permission::DenyOnce,
+                    )
                     .await
                 {
                     tracing::error!(%error, %request_id, "failed to deny pending gateway confirmation");
@@ -253,15 +259,16 @@ impl GatewayHandler {
         let Some(pending) = pending_confirmations.get(&message.user) else {
             return Ok(());
         };
-        let Some(request_id) = pending.request_ids.front().cloned() else {
+        let Some(request) = pending.requests.front().cloned() else {
             return Ok(());
         };
         let services = pending.services.clone();
         let session_id = pending.session_id.clone();
         let cancel_token = pending.cancel_token.clone();
         drop(pending_confirmations);
+        let (request_id, approval_id) = &request;
         if let Err(error) = services
-            .submit_tool_confirmation(&session_id, &request_id, permission)
+            .submit_tool_confirmation(&session_id, request_id, approval_id.as_deref(), permission)
             .await
         {
             cancel_token.cancel();
@@ -276,10 +283,10 @@ impl GatewayHandler {
         let remove_pending = pending_confirmations
             .get_mut(&message.user)
             .is_some_and(|pending| {
-                if pending.request_ids.front() == Some(&request_id) {
-                    pending.request_ids.pop_front();
+                if pending.requests.front() == Some(&request) {
+                    pending.requests.pop_front();
                 }
-                pending.request_ids.is_empty()
+                pending.requests.is_empty()
             });
         if remove_pending {
             pending_confirmations.remove(&message.user);
@@ -626,6 +633,7 @@ impl GatewayHandler {
                                 MessageContent::ActionRequired(action_required) => {
                                     if let ActionRequiredData::ToolConfirmation {
                                         id,
+                                        approval_id,
                                         tool_name,
                                         arguments,
                                         prompt,
@@ -660,17 +668,18 @@ impl GatewayHandler {
                                              • deny always — always deny",
                                         );
 
+                                        let request = (id.clone(), approval_id.clone());
                                         self.pending_confirmations
                                             .lock()
                                             .await
                                             .entry(message.user.clone())
                                             .and_modify(|pending| {
-                                                pending.request_ids.push_back(id.clone());
+                                                pending.requests.push_back(request.clone());
                                             })
                                             .or_insert_with(|| PendingConfirmation {
                                                 services: services.clone(),
                                                 session_id: session_id.to_string(),
-                                                request_ids: VecDeque::from([id.clone()]),
+                                                requests: VecDeque::from([request.clone()]),
                                                 cancel_token: cancel.clone(),
                                             });
 
@@ -696,9 +705,9 @@ impl GatewayHandler {
                                                 .get_mut(&message.user)
                                                 .is_some_and(|pending| {
                                                     pending
-                                                        .request_ids
-                                                        .retain(|request_id| request_id != id);
-                                                    pending.request_ids.is_empty()
+                                                        .requests
+                                                        .retain(|pending| pending != &request);
+                                                    pending.requests.is_empty()
                                                 });
                                             if remove_pending {
                                                 pending.remove(&message.user);
@@ -708,6 +717,7 @@ impl GatewayHandler {
                                                 .submit_tool_confirmation(
                                                     session_id,
                                                     id,
+                                                    approval_id.as_deref(),
                                                     Permission::DenyOnce,
                                                 )
                                                 .await

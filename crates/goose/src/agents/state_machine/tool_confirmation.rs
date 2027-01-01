@@ -110,11 +110,13 @@ pub(crate) fn pending_tool_confirmations(
                 MessageContent::ActionRequired(action) => match &action.data {
                     ActionRequiredData::ToolConfirmation {
                         id,
+                        approval_id,
                         tool_name,
                         arguments,
                         prompt,
                     } => confirmation_requests.push(ToolConfirmationRequest {
                         id: id.clone(),
+                        approval_id: approval_id.clone(),
                         tool_name: tool_name.clone(),
                         arguments: arguments.clone(),
                         prompt: prompt.clone(),

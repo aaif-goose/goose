@@ -315,11 +315,28 @@ impl Harness {
 }
 
 impl Run {
-    async fn next(&mut self) -> String {
+    async fn next_message(&mut self) -> Message {
         match within(self.events.recv()).await {
-            Some(AgentEvent::Message(message)) => show(&message),
+            Some(AgentEvent::Message(message)) => message,
             other => panic!("expected a message, got {other:?}"),
         }
+    }
+
+    async fn next(&mut self) -> String {
+        show(&self.next_message().await)
+    }
+
+    /// The approval ID of the card for this tool call, which comes next.
+    async fn next_card(&mut self, call: &str) -> String {
+        let message = self.next_message().await;
+        assert_eq!(show(&message), format!("card for {call}"));
+        let [MessageContent::ActionRequired(card)] = &message.content[..] else {
+            panic!("expected a card, got {message:?}");
+        };
+        let ActionRequiredData::ToolConfirmation { approval_id, .. } = &card.data else {
+            panic!("unexpected card: {card:?}");
+        };
+        approval_id.clone().expect("the card has an approval ID")
     }
 
     /// What was emitted from here on, once the run is over.
@@ -786,24 +803,22 @@ async fn permission_requests_are_shown_once_and_answered_through_the_agent() {
 
     let mut run = harness.start(turn());
     let mut opened = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..2 {
         opened.push(run.next().await);
     }
-    assert_eq!(
-        opened,
-        [
-            "agent calls list",
-            "agent calls delete",
-            "card for list",
-            "card for delete"
-        ]
-    );
+    assert_eq!(opened, ["agent calls list", "agent calls delete"]);
+    let list = run.next_card("list").await;
+    let delete = run.next_card("delete").await;
     approves.store(true, Ordering::SeqCst);
     let agent = &harness.agent;
-    assert!(agent.answer_permission("list", Permission::AllowOnce).await);
     assert!(
         agent
-            .answer_permission("delete", Permission::DenyOnce)
+            .answer_permission("list", &list, Permission::AllowOnce)
+            .await
+    );
+    assert!(
+        agent
+            .answer_permission("delete", &delete, Permission::DenyOnce)
             .await
     );
     let emitted = run.finish().await.unwrap();

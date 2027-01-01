@@ -253,10 +253,14 @@ where
                             emit.message(message.with_inference_if_assistant(stamp.clone()));
                         self.output.lock().unwrap().push(message);
                     }
-                    TurnEvent::Permission { id, card } => {
+                    TurnEvent::Permission {
+                        id,
+                        approval_id,
+                        card,
+                    } => {
                         if (self.auto_approve)() {
                             self.agent
-                                .answer_permission(&id, Permission::AllowOnce)
+                                .answer_permission(&id, &approval_id, Permission::AllowOnce)
                                 .await;
                         } else {
                             // Not saved: a card in the conversation is published again
