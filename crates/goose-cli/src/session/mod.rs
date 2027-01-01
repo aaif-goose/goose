@@ -1437,6 +1437,11 @@ impl CliSession {
                                     // Non-interactive/headless mode: refuse to run in
                                     // Approve/SmartApprove modes since auto-allowing would
                                     // bypass the safety contract those modes are meant to enforce.
+                                    if goose::permission::is_shell_policy_confirmation(confirmation_request.prompt.as_deref()) {
+                                        cancel_token_clone.cancel();
+                                        drain_stopped_run(&mut stream, &mut self.messages, &mut last_usage).await;
+                                        return Err(anyhow::anyhow!("Shell policy requires approval; use an interactive terminal."));
+                                    }
                                     let config = Config::global();
                                     let goose_mode = config.get_goose_mode().unwrap_or(GooseMode::Auto);
                                     if goose_mode == GooseMode::Approve || goose_mode == GooseMode::SmartApprove {

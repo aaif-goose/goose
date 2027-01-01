@@ -118,7 +118,7 @@ impl ForegroundSubagentRunner {
         let session_config = prepare_subagent(&self.services, subagent).await?;
         let mut events = self
             .services
-            .run_subagent_turn(session_config, cancel)
+            .run_subagent_turn(parent_id, session_config, cancel)
             .await?;
         while let Some(event) = events.next().await {
             if let AgentEvent::Message(message) = event? {

@@ -1,6 +1,9 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::permission::shell_policy::ShellPolicy;
 
 use crate::config::GooseMode;
 use crate::conversation::message::{Message, ToolRequest};
@@ -56,12 +59,18 @@ pub trait ToolInspector: Send + Sync {
 /// Manages all tool inspectors and coordinates their results
 pub struct ToolInspectionManager {
     inspectors: Vec<Box<dyn ToolInspector>>,
+    shell_policies: Mutex<HashMap<String, Arc<ShellPolicy>>>,
+    #[cfg(test)]
+    shell_policy_path: std::sync::OnceLock<std::path::PathBuf>,
 }
 
 impl ToolInspectionManager {
     pub fn new() -> Self {
         Self {
             inspectors: Vec::new(),
+            shell_policies: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            shell_policy_path: std::sync::OnceLock::new(),
         }
     }
 
@@ -71,7 +80,50 @@ impl ToolInspectionManager {
         self.inspectors.push(inspector);
     }
 
-    /// Run all inspectors on the tool requests
+    #[cfg(test)]
+    pub(crate) fn set_shell_policy_path_for_test(&self, path: &std::path::Path) {
+        assert!(self.shell_policies.lock().unwrap().is_empty());
+        self.shell_policy_path.set(path.to_owned()).unwrap();
+    }
+
+    fn snapshot_shell_policy(&self) -> ShellPolicy {
+        #[cfg(test)]
+        if let Some(path) = self.shell_policy_path.get() {
+            return ShellPolicy::load(path);
+        }
+        ShellPolicy::snapshot()
+    }
+
+    pub(crate) fn shell_policy(&self, session_id: &str) -> Arc<ShellPolicy> {
+        self.shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable")
+            .entry(session_id.to_owned())
+            .or_insert_with(|| Arc::new(self.snapshot_shell_policy()))
+            .clone()
+    }
+
+    pub(crate) fn inherit_shell_policy(&self, parent_id: &str, child_id: &str) -> Result<()> {
+        let mut policies = self
+            .shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable");
+        let inherited = policies
+            .get(parent_id)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Parent shell policy snapshot is unavailable"))?;
+        policies.insert(child_id.to_owned(), inherited);
+        Ok(())
+    }
+
+    pub(crate) fn release_shell_policy(&self, session_id: &str) {
+        self.shell_policies
+            .lock()
+            .expect("shell policy snapshots unavailable")
+            .remove(session_id);
+    }
+
+    /// Run all inspectors on the tool requests.
     pub async fn inspect_tools(
         &self,
         session_id: &str,
@@ -79,7 +131,19 @@ impl ToolInspectionManager {
         messages: &[Message],
         goose_mode: GooseMode,
     ) -> Result<Vec<InspectionResult>> {
-        let mut all_results = Vec::new();
+        self.inspect_tools_with_shell_policy(session_id, tool_requests, messages, goose_mode, &[])
+            .await
+    }
+
+    pub(crate) async fn inspect_tools_with_shell_policy(
+        &self,
+        session_id: &str,
+        tool_requests: &[ToolRequest],
+        messages: &[Message],
+        goose_mode: GooseMode,
+        policy_results: &[InspectionResult],
+    ) -> Result<Vec<InspectionResult>> {
+        let mut all_results = policy_results.to_vec();
 
         for inspector in &self.inspectors {
             if !inspector.is_enabled() {
@@ -92,8 +156,23 @@ impl ToolInspectionManager {
                 "Running tool inspector"
             );
 
+            let remaining;
+            let requests = if inspector.name() == "permission" && !policy_results.is_empty() {
+                remaining = tool_requests
+                    .iter()
+                    .filter(|request| {
+                        !policy_results
+                            .iter()
+                            .any(|result| result.tool_request_id == request.id)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                &remaining
+            } else {
+                tool_requests
+            };
             match inspector
-                .inspect(session_id, tool_requests, messages, goose_mode)
+                .inspect(session_id, requests, messages, goose_mode)
                 .await
             {
                 Ok(results) => {
