@@ -464,7 +464,7 @@ export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true
 
 ### Langfuse Integration
 
-These variables configure the [Langfuse integration for observability](/docs/tutorials/langfuse).
+These variables configure the built-in Langfuse exporter, which sends traces to `/api/public/ingestion`. For Langfuse Cloud and v4, [use OTLP](/docs/tutorials/langfuse) instead.
 
 | Variable | Purpose | Values | Default |
 |----------|---------|---------|---------|
