@@ -16,6 +16,7 @@ pub(crate) struct ParsedRecipeTemplate {
     recipe: Recipe,
     template_variables: HashSet<String>,
     environment: Environment<'static>,
+    uses_template_inheritance: bool,
 }
 
 impl ParsedRecipeTemplate {
@@ -25,6 +26,10 @@ impl ParsedRecipeTemplate {
 
     pub(crate) fn template_variables(&self) -> &HashSet<String> {
         &self.template_variables
+    }
+
+    pub(crate) fn uses_template_inheritance(&self) -> bool {
+        self.uses_template_inheritance
     }
 
     pub(crate) fn into_recipe(self) -> Recipe {
@@ -246,7 +251,7 @@ pub fn parse_recipe_content(
 fn prepare_recipe_template_with_environment(
     content: &str,
     recipe_dir: Option<String>,
-) -> Result<(String, HashSet<String>, Environment<'static>)> {
+) -> Result<(String, HashSet<String>, Environment<'static>, bool)> {
     let preprocessed_content = preprocess_template_variables(content)?;
     let (env, template_variables) = get_env_with_template_variables(
         &preprocessed_content,
@@ -254,21 +259,27 @@ fn prepare_recipe_template_with_environment(
         UndefinedBehavior::Lenient,
     )?;
     let template = env.get_template(CURRENT_TEMPLATE_NAME).unwrap();
-    let recipe_content = if uses_template_inheritance(&preprocessed_content) {
+    let has_template_inheritance = uses_template_inheritance(&preprocessed_content);
+    let recipe_content = if has_template_inheritance {
         template
             .render(())
             .map_err(|e| anyhow::anyhow!("Failed to parse the recipe {}", e))?
     } else {
         preprocessed_content
     };
-    Ok((recipe_content, template_variables, env))
+    Ok((
+        recipe_content,
+        template_variables,
+        env,
+        has_template_inheritance,
+    ))
 }
 
 pub(crate) fn prepare_recipe_template(
     content: &str,
     recipe_dir: Option<String>,
 ) -> Result<(String, HashSet<String>)> {
-    let (recipe_content, template_variables, _) =
+    let (recipe_content, template_variables, _, _) =
         prepare_recipe_template_with_environment(content, recipe_dir)?;
     Ok((recipe_content, template_variables))
 }
@@ -277,13 +288,14 @@ pub(crate) fn parse_recipe_template(
     content: &str,
     recipe_dir: Option<String>,
 ) -> Result<ParsedRecipeTemplate> {
-    let (recipe_content, template_variables, environment) =
+    let (recipe_content, template_variables, environment, uses_template_inheritance) =
         prepare_recipe_template_with_environment(content, recipe_dir)?;
     let recipe = Recipe::from_content(&recipe_content)?;
     Ok(ParsedRecipeTemplate {
         recipe,
         template_variables,
         environment,
+        uses_template_inheritance,
     })
 }
 

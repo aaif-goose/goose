@@ -360,6 +360,47 @@ fn test_build_recipe_from_template_rejects_empty_rendered_instructions() {
 }
 
 #[test]
+fn test_build_recipe_with_include_and_if_elif_instructions() {
+    let temp_dir = TempDir::new().unwrap();
+    std::fs::write(
+        temp_dir.path().join("label.txt"),
+        "Prepare the maintenance guide for handoff.",
+    )
+    .unwrap();
+    let recipe_content = r#"
+title: Document handoff
+description: |
+  {% include 'label.txt' %}
+instructions: |
+  {% if edition == 'public' %}Publish the maintenance guide.{% elif edition == 'internal' %}Review the maintenance guide.{% endif %}
+parameters:
+  - key: edition
+    input_type: select
+    requirement: required
+    description: Choose the manual edition.
+    options: [public, internal]
+"#
+    .to_string();
+
+    for (edition, expected) in [
+        ("public", "Publish the maintenance guide."),
+        ("internal", "Review the maintenance guide."),
+    ] {
+        let recipe = build_recipe_from_template(
+            recipe_content.clone(),
+            temp_dir.path(),
+            vec![("edition".to_string(), edition.to_string())],
+            NO_USER_PROMPT,
+        )
+        .unwrap();
+        assert_eq!(
+            recipe.instructions.as_deref().map(str::trim),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn test_template_inheritance() {
     let parent_content = r#"
                 version: 1.0.0
