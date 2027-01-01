@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Ce fournisseur nécessite une clé API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Se connecter"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Échec de la connexion OAuth : {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Une fenêtre de navigateur s'ouvrira pour vous permettre de terminer la connexion."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Connexion en cours..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Échec de l'enregistrement du fournisseur. Veuillez vérifier votre configuration et réessayer."
   },

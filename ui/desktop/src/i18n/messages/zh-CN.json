@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "此提供商需要 API 密钥"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "登录"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth 登录失败：{error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "将打开浏览器窗口，请完成登录。"
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "登录中…"
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "保存提供商失败。请检查配置后重试。"
   },

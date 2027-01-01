@@ -1526,6 +1526,7 @@ mod tests {
             base_path: None,
             env_vars: None,
             auth: None,
+            oauth: None,
             dynamic_models: Some(false),
             skip_canonical_filtering: false,
             model_doc_link: None,

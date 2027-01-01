@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "このプロバイダーにはAPIキーが必要です"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "サインイン"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuthログインに失敗しました: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "ログインを完了するためにブラウザーウィンドウが開きます。"
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "サインイン中..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "プロバイダーの保存に失敗しました。設定を確認してもう一度お試しください。"
   },

@@ -108,17 +108,18 @@ fn build_ollama_api_client(
         .map_err(|e| anyhow::anyhow!("Invalid base URL '{}': {}", config.base_url, e))?;
     let host = url[..url::Position::BeforePath].to_string();
 
-    let api_key = crate::providers::openai_def::resolve_api_key(config, &|key| {
-        Config::global().get_secret(key)
-    })?;
-
     let timeout_secs = config
         .timeout_seconds
         .unwrap_or(crate::providers::base::DEFAULT_PROVIDER_TIMEOUT_SECS);
 
-    let auth = match api_key {
-        Some(key) if !key.is_empty() => AuthMethod::BearerToken(key),
-        _ => AuthMethod::NoAuth,
+    let auth = match &config.oauth {
+        Some(oauth) => crate::providers::oauth::oidc_auth(&config.name, oauth),
+        None => match crate::providers::openai_def::resolve_api_key(config, &|key| {
+            Config::global().get_secret(key)
+        })? {
+            Some(key) if !key.is_empty() => AuthMethod::BearerToken(key),
+            _ => AuthMethod::NoAuth,
+        },
     };
 
     let mut api_client = ApiClient::with_timeout_and_tls(
@@ -155,6 +156,16 @@ fn build_ollama_api_client(
 impl Provider for OllamaCloudProvider {
     fn get_name(&self) -> &str {
         self.inner.get_name()
+    }
+
+    /// Chat goes through `inner`, and model and context-limit discovery through the Ollama API
+    /// client, so both refresh.
+    async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+        self.inner.refresh_credentials().await?;
+        self.ollama_api_client
+            .refresh_credentials()
+            .await
+            .map_err(|error| ProviderError::Authentication(error.to_string()))
     }
 
     fn catalog_provider_id(&self) -> &str {
@@ -464,6 +475,7 @@ mod tests {
             base_path: None,
             env_vars: None,
             auth: None,
+            oauth: None,
             dynamic_models,
             skip_canonical_filtering: false,
             model_doc_link: None,

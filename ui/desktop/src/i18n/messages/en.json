@@ -797,6 +797,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "This provider requires an API key"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Sign in"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth login failed: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "A browser window will open for you to complete the login."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Signing in..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Failed to save provider. Please check your configuration and try again."
   },

@@ -1036,6 +1036,29 @@ pub fn declarative_inventory_identity(
             );
         }
     }
+    if let Some(oauth) = &config.oauth {
+        identity
+            .public_inputs
+            .insert("oauth_issuer".to_string(), oauth.issuer.clone());
+        identity
+            .public_inputs
+            .insert("oauth_client_id".to_string(), oauth.client_id.clone());
+        identity.public_inputs.insert(
+            "oauth_scopes".to_string(),
+            serde_json::to_string(&oauth.scopes)?,
+        );
+        // Each provider keeps its own sign-in, which can be an account with other models.
+        identity
+            .secret_inputs
+            .insert("oauth_tokens_of".to_string(), config.name.clone());
+        if let Some(sign_in_id) =
+            crate::providers::oauth::OidcSignIn::new(&config.name, oauth).sign_in_id()
+        {
+            identity
+                .secret_inputs
+                .insert("oauth_sign_in".to_string(), sign_in_id);
+        }
+    }
 
     Ok(identity)
 }

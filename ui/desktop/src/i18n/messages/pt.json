@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Este fornecedor requer uma chave de API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Iniciar sessão"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Falha no início de sessão OAuth: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Será aberta uma janela do navegador para concluir o início de sessão."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "A iniciar sessão..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Falha ao guardar o fornecedor. Verifique a sua configuração e tente novamente."
   },

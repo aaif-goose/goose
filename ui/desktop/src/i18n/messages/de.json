@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Dieser Anbieter erfordert einen API-Schlüssel"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Anmelden"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth-Anmeldung fehlgeschlagen: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Es öffnet sich ein Browserfenster, in dem Sie die Anmeldung abschließen können."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Anmeldung läuft..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Anbieter konnte nicht gespeichert werden. Bitte überprüfen Sie Ihre Konfiguration und versuchen Sie es erneut."
   },

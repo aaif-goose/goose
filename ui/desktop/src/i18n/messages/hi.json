@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "इस प्रदाता को API कुंजी की आवश्यकता है"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "साइन इन करें"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "OAuth लॉगिन विफल: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "लॉगिन पूरा करने के लिए आपके लिए एक ब्राउज़र विंडो खुलेगी।"
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "साइन इन किया जा रहा है..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "प्रदाता को सहेजने में विफल. कृपया अपना कॉन्फ़िगरेशन जांचें और पुनः प्रयास करें।"
   },

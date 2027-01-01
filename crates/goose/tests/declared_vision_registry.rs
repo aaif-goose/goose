@@ -60,6 +60,7 @@ async fn persisted_vision_declarations_control_registry_requests() {
                 toolshim: false,
                 preserves_thinking: None,
                 auth: None,
+                oauth: None,
             })
             .unwrap();
             refresh_custom_providers().await.unwrap();
@@ -135,6 +136,7 @@ async fn custom_provider_on_another_domain_gets_no_catalog_vision() {
             toolshim: false,
             preserves_thinking: None,
             auth: None,
+            oauth: None,
         })
         .unwrap();
         refresh_custom_providers().await.unwrap();

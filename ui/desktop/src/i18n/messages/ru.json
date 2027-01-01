@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Этот провайдер требует API-ключ"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Войти"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Вход OAuth не удался: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Откроется окно браузера для завершения входа."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Вход..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Не удалось сохранить провайдера. Проверьте конфигурацию и повторите попытку."
   },

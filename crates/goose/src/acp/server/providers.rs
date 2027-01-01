@@ -463,6 +463,38 @@ fn custom_provider_config_to_dto(
     }
 }
 
+/// Model discovery, like a chat request in the retry layer, is repeated once after refreshing
+/// rejected credentials.
+async fn retry_after_refreshing_credentials<T, Fut>(
+    provider: &dyn crate::providers::base::Provider,
+    fetch: impl Fn() -> Fut,
+) -> Result<T, oi_kit_providers::errors::ProviderError>
+where
+    Fut: std::future::Future<Output = Result<T, oi_kit_providers::errors::ProviderError>>,
+{
+    match fetch().await {
+        Err(oi_kit_providers::errors::ProviderError::Authentication(_))
+            if provider.refresh_credentials().await.is_ok() =>
+        {
+            fetch().await
+        }
+        result => result,
+    }
+}
+
+/// The provider's own sign-in comes first: a custom provider can take the `huggingface` name.
+fn native_sign_in(
+    entry: &crate::providers::provider_registry::ProviderEntry,
+    provider_id: &str,
+) -> Option<futures::future::BoxFuture<'static, anyhow::Result<()>>> {
+    entry.sign_in().or_else(|| {
+        (provider_id == crate::providers::huggingface_auth::HUGGINGFACE_PROVIDER_NAME).then(|| {
+            Box::pin(crate::providers::huggingface_auth::configure_oauth())
+                as futures::future::BoxFuture<'static, anyhow::Result<()>>
+        })
+    })
+}
+
 async fn fetch_refreshed_models(
     provider_factory: &AcpProviderFactory,
     provider_id: &str,
@@ -477,10 +509,18 @@ async fn fetch_refreshed_models(
         Err(_) => return Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     };
     ensure_refresh_identity_current(provider_id, identity).await?;
-    match AssertUnwindSafe(backend.recommended_models(toolshim))
-        .catch_unwind()
-        .await
-    {
+    let models = async {
+        match &backend {
+            Backend::Provider(provider) => {
+                Ok(retry_after_refreshing_credentials(provider.as_ref(), || {
+                    provider.fetch_recommended_models(toolshim)
+                })
+                .await?)
+            }
+            Backend::Agent(_) => backend.recommended_models(toolshim).await,
+        }
+    };
+    match AssertUnwindSafe(models).catch_unwind().await {
         Ok(result) => result,
         Err(_) => Err(anyhow::anyhow!("provider inventory refresh task panicked")),
     }
@@ -549,7 +589,10 @@ impl AcpConnection {
                 .models()
                 .internal_err_ctx("Failed to fetch provider supported models")?,
             Backend::Provider(provider) => match oi_kit_providers::base::with_catalog_fallback(
-                provider.fetch_supported_models().await,
+                retry_after_refreshing_credentials(provider.as_ref(), || {
+                    provider.fetch_supported_models()
+                })
+                .await,
                 || provider.fallback_model_names(),
             ) {
                 Ok(models) => models,
@@ -686,6 +729,7 @@ impl AcpConnection {
                 toolshim,
                 preserves_thinking: provider.preserves_thinking,
                 auth: None,
+                oauth: None,
             },
         )
         .internal_err_ctx("Failed to create custom provider")?;
@@ -731,7 +775,8 @@ impl AcpConnection {
         }
 
         let provider = normalize_custom_provider_upsert(req.provider, false)?;
-        if provider.requires_auth && provider.api_key.is_none() && loaded.config.auth.is_none() {
+        let has_other_credential = loaded.config.auth.is_some() || loaded.config.oauth.is_some();
+        if provider.requires_auth && provider.api_key.is_none() && !has_other_credential {
             let api_key_env = if loaded.config.api_key_env.is_empty() {
                 declarative_providers::generate_api_key_name(&req.provider_id)
             } else {
@@ -748,7 +793,7 @@ impl AcpConnection {
                 engine: provider.engine,
                 display_name: provider.display_name,
                 api_url: provider.api_url,
-                api_key: if loaded.config.auth.is_some() {
+                api_key: if has_other_credential {
                     None
                 } else {
                     provider.api_key
@@ -766,11 +811,16 @@ impl AcpConnection {
                 toolshim: req.toolshim,
                 preserves_thinking: provider.preserves_thinking,
                 // The desktop/ACP form doesn't yet support editing command-based
-                // auth, so carry the existing setting forward unchanged rather
-                // than silently clearing it — but only while auth stays enabled;
-                // disabling auth must actually stop the credential command.
+                // auth or OIDC sign-in, so carry the existing setting forward
+                // unchanged rather than silently clearing it — but only while auth
+                // stays enabled; disabling auth must actually stop using it.
                 auth: if provider.requires_auth {
                     loaded.config.auth.clone()
+                } else {
+                    None
+                },
+                oauth: if provider.requires_auth {
+                    loaded.config.oauth.clone()
                 } else {
                     None
                 },
@@ -1136,8 +1186,8 @@ impl AcpConnection {
             .await
             .invalid_params_err_ctx("Unknown provider")?;
 
-        if req.provider_id == crate::providers::huggingface_auth::HUGGINGFACE_PROVIDER_NAME {
-            crate::providers::huggingface_auth::configure_oauth()
+        if let Some(sign_in) = native_sign_in(&entry, &req.provider_id) {
+            sign_in
                 .await
                 .internal_err_ctx("Failed to authenticate provider")?;
         } else {
@@ -1293,6 +1343,117 @@ impl AcpConnection {
 #[cfg(test)]
 mod tests {
     use super::mask_secret_value;
+    use oi_kit_providers::errors::ProviderError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RejectsTheFirstModelList {
+        can_refresh: bool,
+        fetches: AtomicUsize,
+        refreshes: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::providers::base::Provider for RejectsTheFirstModelList {
+        fn get_name(&self) -> &str {
+            "rejects-the-first-model-list"
+        }
+
+        async fn stream(
+            &self,
+            _model_config: &oi_kit_providers::model::ModelConfig,
+            _system: &str,
+            _messages: &[crate::conversation::message::Message],
+            _tools: &[rmcp::model::Tool],
+        ) -> Result<crate::providers::base::MessageStream, ProviderError> {
+            unimplemented!("model discovery doesn't chat")
+        }
+
+        async fn fetch_recommended_models(
+            &self,
+            _toolshim: bool,
+        ) -> Result<Vec<String>, ProviderError> {
+            if self.fetches.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(ProviderError::Authentication("401".to_string()));
+            }
+            Ok(vec!["model-a".to_string()])
+        }
+
+        async fn refresh_credentials(&self) -> Result<(), ProviderError> {
+            self.refreshes.fetch_add(1, Ordering::SeqCst);
+            if self.can_refresh {
+                Ok(())
+            } else {
+                Err(ProviderError::NotImplemented("no refresh".to_string()))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn model_discovery_refreshes_rejected_credentials_once() {
+        for can_refresh in [true, false] {
+            let provider = RejectsTheFirstModelList {
+                can_refresh,
+                fetches: AtomicUsize::new(0),
+                refreshes: AtomicUsize::new(0),
+            };
+
+            let models = super::retry_after_refreshing_credentials(&provider, || {
+                crate::providers::base::Provider::fetch_recommended_models(&provider, false)
+            })
+            .await;
+
+            assert_eq!(
+                provider.refreshes.load(Ordering::SeqCst),
+                1,
+                "{can_refresh}"
+            );
+            if can_refresh {
+                assert_eq!(models, Ok(vec!["model-a".to_string()]));
+                assert_eq!(provider.fetches.load(Ordering::SeqCst), 2);
+            } else {
+                assert!(matches!(models, Err(ProviderError::Authentication(_))));
+                assert_eq!(provider.fetches.load(Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn custom_provider_named_huggingface_signs_in_with_its_own_issuer() {
+        use wiremock::{matchers::method, Mock, MockServer, ResponseTemplate};
+
+        let _root = crate::config::paths::IsolatedPathRoot::new();
+        let issuer = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&issuer)
+            .await;
+        let config = oi_kit_providers::declarative::deserialize_provider_config(
+            &serde_json::json!({
+                "name": "huggingface",
+                "engine": "openai",
+                "display_name": "Gateway",
+                "base_url": "https://gateway.example/v1",
+                "oauth": {"issuer": issuer.uri(), "client_id": "goose-gateway"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut registry = crate::providers::provider_registry::ProviderRegistry::new(None);
+        crate::config::declarative_providers::register_declarative_provider(
+            &mut registry,
+            config,
+            crate::providers::base::ProviderType::Custom,
+        );
+
+        let sign_in = super::native_sign_in(&registry.entries["huggingface"], "huggingface")
+            .expect("the provider signs in");
+        let result = sign_in.await;
+
+        assert!(result.is_err(), "the issuer has no OIDC configuration");
+        let requests = issuer.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].url.path(), "/.well-known/openid-configuration");
+    }
 
     #[test]
     fn mask_secret_value_hides_suffix_and_never_reveals_majority() {

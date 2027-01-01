@@ -797,6 +797,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Deze provider heeft een API-sleutel nodig"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Inloggen"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Inloggen via OAuth mislukt: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Er gaat een browservenster open waarin je kunt inloggen."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Bezig met inloggen..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Provider opslaan mislukt. Controleer je configuratie en probeer het opnieuw."
   },

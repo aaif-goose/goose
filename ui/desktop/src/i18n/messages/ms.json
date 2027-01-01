@@ -719,6 +719,18 @@
   "customProviderForm.requiresApiKey": {
     "defaultMessage": "Pembekal ini memerlukan kunci API"
   },
+  "customProviderForm.signIn": {
+    "defaultMessage": "Log masuk"
+  },
+  "customProviderForm.signInFailed": {
+    "defaultMessage": "Log masuk OAuth gagal: {error}"
+  },
+  "customProviderForm.signInHint": {
+    "defaultMessage": "Tetingkap pelayar akan dibuka untuk anda melengkapkan log masuk."
+  },
+  "customProviderForm.signingIn": {
+    "defaultMessage": "Sedang log masuk..."
+  },
   "customProviderForm.submitError": {
     "defaultMessage": "Gagal menyimpan pembekal. Sila semak konfigurasi anda dan cuba lagi."
   },

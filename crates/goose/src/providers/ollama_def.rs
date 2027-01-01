@@ -10,6 +10,7 @@ use crate::{
         base::ProviderDef,
         command_auth::{restrict_redirects_if_custom_header, CommandAuthProvider},
         custom_provider_config::ConfigKeyResolver,
+        oauth::oidc_auth,
     },
     session_context::{
         session_id_request_builder, session_id_request_builder_with_header_override,
@@ -104,6 +105,10 @@ pub fn from_custom_config(
     tls_config: Option<crate::providers::api_client::TlsConfig>,
 ) -> Result<OllamaProvider> {
     let auth_override = config.auth.clone();
+    let oauth = config
+        .oauth
+        .as_ref()
+        .map(|oauth| oidc_auth(&config.name, oauth));
     let request_builder = session_id_request_builder_with_header_override(
         config.session_id_header_override.as_deref(),
     )?;
@@ -119,7 +124,10 @@ pub fn from_custom_config(
                             ))),
                             &auth_config,
                         ),
-                        None => Ok(api_client),
+                        None => Ok(match oauth {
+                            Some(oauth) => api_client.with_auth(oauth),
+                            None => api_client,
+                        }),
                     }
                 })
                 .map(|builder| builder.options(options_from_config()).build())
