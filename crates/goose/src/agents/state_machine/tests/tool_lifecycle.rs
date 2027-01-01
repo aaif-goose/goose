@@ -462,6 +462,32 @@ async fn wrapper_recovers_calls_split_across_chunks_with_trailing_fragment() -> 
 }
 
 #[tokio::test]
+async fn wrapper_recovers_calls_with_backticks_in_json_arguments() -> Result<()> {
+    let (pipeline, api) = test_pipeline().await?;
+    let pipeline = pipeline.with_wrapper_deferral();
+    // Each call's JSON arguments contain a triple-backtick run. Without masking
+    // protocol frames before quote detection, the backticks pair across the two
+    // frames and the second marker is misclassified as quoted Markdown.
+    api.on("add with backticks in args").reply(format!(
+        "[TOOL_CALLS]{ADD}[ARGS]{{\"value\":1,\"note\":\"```\"}}[TOOL_CALLS]{ADD}[ARGS]{{\"value\":2,\"note\":\"```\"}}"
+    ));
+    api.on("result: 3").reply("three");
+
+    let result = pipeline.run(["add with backticks in args"]).await?;
+
+    assert_eq!(pipeline.calculator_total(), 3);
+    assert_eq!(api.call_count(), 2);
+    assert!(result
+        .conversation()
+        .messages()
+        .iter()
+        .all(|message| !message.as_concat_text().contains("[TOOL_CALLS]")));
+    result.assert_message(-2, ToolResponse, "result: 3");
+    result.assert_message(-1, Agent, "three");
+    Ok(())
+}
+
+#[tokio::test]
 async fn deferred_tools_follow_the_conversation_lifecycle() -> Result<()> {
     let (pipeline, api) = test_pipeline().await?;
     let pipeline = pipeline.with_deferred_tools();

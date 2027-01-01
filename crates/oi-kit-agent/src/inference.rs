@@ -725,7 +725,6 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
                 }
             }
 
-            let empty_output = self.output().accumulator.iter().all(is_empty_response);
             if !operations.is_empty() {
                 let mut amended: Result<Vec<Message>> = Ok(Vec::new());
                 {
@@ -782,6 +781,9 @@ impl<S: MachineSession, E: InferenceEffect> InferenceRunner<'_, S, E> {
                     }
                 }
             }
+            // Recompute after assembled-message amendments: a hook may have replaced
+            // a whitespace-only reply with a fallback tool request.
+            let empty_output = self.output().accumulator.iter().all(is_empty_response);
             if empty_output && !emit.cancel_token().is_cancelled() {
                 let mut message = Message::assistant();
                 attach_operation_logs(&mut message, &mut operation_logs);

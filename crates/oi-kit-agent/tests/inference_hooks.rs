@@ -391,3 +391,95 @@ async fn hook_error_leaves_no_output_for_the_next_attempt() {
         .collect();
     assert_eq!(texts, vec!["second".to_string()]);
 }
+
+struct WhitespaceProvider;
+
+#[async_trait]
+impl Provider for WhitespaceProvider {
+    fn get_name(&self) -> &str {
+        "whitespace"
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        Ok(Box::pin(futures::stream::iter([Ok((
+            Some(Message::assistant().with_text(" \n\t ")),
+            None,
+        ))])))
+    }
+}
+
+struct FallbackToolHook;
+
+#[async_trait]
+impl Operation<Session, Effect> for FallbackToolHook {
+    fn name(&self) -> &'static str {
+        "fallback_tool"
+    }
+
+    async fn amend_assembled_message(
+        &self,
+        _session: &Session,
+        _conversation: &Conversation,
+        _tools: &[Tool],
+        message: &mut Message,
+    ) -> Result<()> {
+        if message.as_concat_text().trim().is_empty() {
+            message.content.push(MessageContent::tool_request(
+                "fallback_call",
+                Ok(CallToolRequestParams::new("fallback_tool")),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn assembled_amendment_to_empty_reply_survives_empty_fallback() {
+    let runner = InferenceRunner::<Session, Effect>::new(
+        Arc::new(WhitespaceProvider),
+        ModelConfig::new("test"),
+    );
+    let session = Session(Conversation::new_unvalidated(vec![
+        Message::user().with_text("go")
+    ]));
+    let hook: Arc<dyn Operation<Session, Effect>> = Arc::new(FallbackToolHook);
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let emit = Emitter::new(tx, CancellationToken::new());
+
+    let result = runner
+        .infer_with_operations(
+            &session,
+            &session.0,
+            InferenceInput::default(),
+            &[hook],
+            &emit,
+        )
+        .await
+        .unwrap();
+
+    let OperationResult::Applied(result) = result else {
+        panic!("inference did not apply");
+    };
+    let assistant = result
+        .effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Message(message) => Some(message.as_ref()),
+            Effect::Usage => None,
+        })
+        .find(|message| message.role == Role::Assistant)
+        .expect("assistant message");
+    assert!(
+        assistant
+            .content
+            .iter()
+            .any(|content| content.as_tool_request().is_some()),
+        "fallback tool request was wiped by the empty-response fallback"
+    );
+}

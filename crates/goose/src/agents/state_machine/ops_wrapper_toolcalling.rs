@@ -647,6 +647,51 @@ fn inline_code_spans(text: &str, start: usize, end: usize, spans: &mut Vec<Range
     }
 }
 
+/// Replaces protocol frame regions (`[TOOL_CALLS]name[ARGS]{json}[/TOOL_CALLS]`) with
+/// spaces, preserving byte offsets and newlines. Markdown quote detection runs on the
+/// masked text so backticks inside JSON arguments cannot pair across frames and cause a
+/// later marker to be misclassified as quoted.
+fn mask_protocol_frames(text: &str) -> String {
+    const MARKER: &str = "[TOOL_CALLS]";
+    const ARGS: &str = "[ARGS]";
+    let mut masked: Vec<u8> = text.as_bytes().to_vec();
+    let mut cursor = 0usize;
+    while let Some(found) = text.get(cursor..).and_then(|rest| rest.find(MARKER)) {
+        let position = cursor + found;
+        let Some(after_marker) = text.get(position + MARKER.len()..) else {
+            break;
+        };
+        let Some(args_offset) = after_marker.find(ARGS) else {
+            break;
+        };
+        let json_start = position + MARKER.len() + args_offset + ARGS.len();
+        let Some(json_slice) = text.get(json_start..) else {
+            break;
+        };
+        let mut stream =
+            serde_json::Deserializer::from_str(json_slice).into_iter::<serde_json::Value>();
+        match stream.next() {
+            Some(Ok(_)) => {
+                let mut frame_end = json_start + stream.byte_offset();
+                if text
+                    .get(frame_end..)
+                    .is_some_and(|rest| rest.starts_with("[/TOOL_CALLS]"))
+                {
+                    frame_end += "[/TOOL_CALLS]".len();
+                }
+                for byte in &mut masked[position..frame_end] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
+                    }
+                }
+                cursor = frame_end;
+            }
+            _ => break,
+        }
+    }
+    String::from_utf8(masked).unwrap_or_else(|_| text.to_string())
+}
+
 /// Turns leaked `[TOOL_CALLS]name[ARGS]{json}` text into tool requests.
 fn parse_leaked_tool_calls(
     text: &str,
@@ -654,7 +699,8 @@ fn parse_leaked_tool_calls(
     available_tools: &[Tool],
 ) -> (String, Vec<MessageContentBlock>) {
     const MARKER: &str = "[TOOL_CALLS]";
-    let code = code_spans(text);
+    let masked = mask_protocol_frames(text);
+    let code = code_spans(&masked);
     let mut remainder = String::new();
     let mut calls = Vec::new();
     let mut cursor = 0usize;
@@ -664,11 +710,11 @@ fn parse_leaked_tool_calls(
             break;
         };
         let position = cursor + found;
-        let line_start = text
+        let line_start = masked
             .get(..position)
             .and_then(|before| before.rfind('\n'))
             .map_or(0, |index| index + 1);
-        let line_prefix = text.get(line_start..position).unwrap_or_default();
+        let line_prefix = masked.get(line_start..position).unwrap_or_default();
         let quoted = code.iter().any(|span| span.contains(&position))
             || line_prefix.trim_start().starts_with('>');
         if quoted {
