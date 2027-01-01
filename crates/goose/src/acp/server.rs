@@ -133,6 +133,7 @@ mod sources;
 mod tool_calls;
 mod tool_notifications;
 mod tools;
+mod workspace_usage;
 
 pub type AcpProviderFactory =
     Arc<dyn Fn(String) -> BoxFuture<'static, Result<Backend>> + Send + Sync>;

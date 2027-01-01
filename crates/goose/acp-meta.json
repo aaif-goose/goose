@@ -296,6 +296,11 @@
       "responseType": "ExportSessionResponse_unstable"
     },
     {
+      "method": "_goose/unstable/session/usage/list",
+      "requestType": "ListWorkspaceUsageRequest_unstable",
+      "responseType": "ListWorkspaceUsageResponse_unstable"
+    },
+    {
       "method": "_goose/unstable/session/import",
       "requestType": "ImportSessionRequest_unstable",
       "responseType": "ImportSessionResponse_unstable"

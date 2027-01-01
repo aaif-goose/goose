@@ -1265,6 +1265,55 @@ export const zExportSessionResponse_unstable = z.object({
 });
 
 /**
+ * Read usage ledger entries for a workspace without loading session messages.
+ */
+export const zListWorkspaceUsageRequest_unstable = z.object({
+    cwd: z.string(),
+    since: z.string().nullish(),
+    until: z.string().nullish(),
+    limit: z.int().gte(0).nullish(),
+    cursor: z.string().nullish()
+});
+
+export const zWorkspaceUsageAmounts = z.object({
+    inputTokens: z.int().nullish(),
+    outputTokens: z.int().nullish(),
+    totalTokens: z.int().nullish(),
+    cacheReadTokens: z.int().nullish(),
+    cacheWriteTokens: z.int().nullish(),
+    cost: z.number().nullish()
+});
+
+/**
+ * Wire mirror of the conversation `CostSource`.
+ */
+export const zCostSourceData = z.union([
+    z.literal('provider_reported'),
+    z.literal('estimated')
+]);
+
+export const zWorkspaceUsageEntry = z.object({
+    sessionId: z.string(),
+    timestamp: z.string(),
+    model: z.string().nullish(),
+    usage: zWorkspaceUsageAmounts,
+    costSource: zCostSourceData.nullish(),
+    isCompaction: z.boolean()
+});
+
+export const zWorkspaceUsageSession = z.object({
+    rootSessionId: z.string(),
+    tags: z.record(z.string(), z.string()),
+    requests: z.array(zWorkspaceUsageEntry),
+    carriedForward: zWorkspaceUsageAmounts.nullish()
+});
+
+export const zListWorkspaceUsageResponse_unstable = z.object({
+    sessions: z.array(zWorkspaceUsageSession),
+    nextCursor: z.string().nullish()
+});
+
+/**
  * Import a session from a serialized session JSON string.
  */
 export const zImportSessionRequest_unstable = z.object({
@@ -2289,14 +2338,6 @@ export const zStatusMessageUpdate = z.object({
 });
 
 /**
- * Wire mirror of the conversation `CostSource`.
- */
-export const zCostSourceData = z.union([
-    z.literal('provider_reported'),
-    z.literal('estimated')
-]);
-
-/**
  * Wire mirror of the conversation `MessageUsage` (this crate cannot depend on
  * oi-kit-provider-types); field names and serde casing MUST stay in parity.
  */
@@ -2445,6 +2486,7 @@ export const zExtRequest = z.object({
             zOnboardingImportScanRequest_unstable,
             zOnboardingImportApplyRequest_unstable,
             zExportSessionRequest_unstable,
+            zListWorkspaceUsageRequest_unstable,
             zImportSessionRequest_unstable,
             zEncodeRecipeRequest_unstable,
             zDecodeRecipeRequest_unstable,
@@ -2551,6 +2593,7 @@ export const zExtResponse = z.union([
                 zOnboardingImportScanResponse_unstable,
                 zOnboardingImportApplyResponse_unstable,
                 zExportSessionResponse_unstable,
+                zListWorkspaceUsageResponse_unstable,
                 zImportSessionResponse_unstable,
                 zEncodeRecipeResponse_unstable,
                 zDecodeRecipeResponse_unstable,

@@ -503,6 +503,14 @@ impl AcpConnection {
         self.on_export_session(req).await
     }
 
+    #[custom_method(ListWorkspaceUsageRequest)]
+    async fn dispatch_list_workspace_usage(
+        &self,
+        req: ListWorkspaceUsageRequest,
+    ) -> Result<ListWorkspaceUsageResponse, agent_client_protocol::Error> {
+        self.on_list_workspace_usage(req).await
+    }
+
     #[custom_method(ImportSessionRequest)]
     async fn dispatch_import_session(
         &self,
