@@ -18,6 +18,7 @@ import {
   type GooseAcpCallbacks,
   type GooseAcpClient,
 } from './gooseAcpClient';
+import { acpChatSessionActions } from './chatSessionStore';
 import { requestAcpPermission } from './permissionRequests';
 import { requestAcpRecipeParams } from './recipeParamRequests';
 
@@ -68,6 +69,9 @@ function setRecovering(nextRecovering: boolean): void {
   }
 
   recovering = nextRecovering;
+  if (recovering) {
+    acpChatSessionActions.clearActiveRunIds();
+  }
   for (const listener of recoveryListeners) {
     listener(recovering);
   }

@@ -86,6 +86,8 @@ Object.defineProperty(window, 'electron', {
     reloadApp: vi.fn(),
     showMessageBox: vi.fn(() => Promise.resolve({ response: 0 })),
     getIsFullScreen: vi.fn(() => Promise.resolve(false)),
+    startPowerSaveBlocker: vi.fn(() => Promise.resolve(true)),
+    stopPowerSaveBlocker: vi.fn(() => Promise.resolve(true)),
     logInfo: vi.fn(),
     logError: vi.fn(),
     on: vi.fn(() => () => {}),
