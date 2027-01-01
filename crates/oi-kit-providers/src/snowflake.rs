@@ -46,13 +46,13 @@ pub struct SnowflakeProvider {
 
 impl SnowflakeProvider {
     pub fn new(
-        mut host: String,
+        host: String,
         token: String,
         tls_config: Option<TlsConfig>,
         request_builder: Option<RequestBuilderDecorator>,
     ) -> Result<Self> {
-        // Convert host to lowercase
-        host = host.to_lowercase();
+        // Hosts are often pasted from a browser or env file with a trailing slash or newline
+        let mut host = host.trim().trim_end_matches('/').trim_end().to_lowercase();
 
         // Ensure host ends with snowflakecomputing.com
         if !host.ends_with("snowflakecomputing.com") {
@@ -370,5 +370,49 @@ mod tests {
             provider.api_client.host(),
             "https://account.snowflakecomputing.com"
         );
+    }
+
+    #[test]
+    fn trims_trailing_slash_from_host() {
+        let provider = create_provider("https://account.snowflakecomputing.com/").unwrap();
+
+        assert_eq!(
+            provider.api_client.host(),
+            "https://account.snowflakecomputing.com"
+        );
+    }
+
+    #[test]
+    fn trims_surrounding_whitespace_from_host() {
+        for host in [
+            "account.snowflakecomputing.com\n",
+            "  https://account.snowflakecomputing.com  ",
+            "\taccount\r\n",
+        ] {
+            let provider = create_provider(host).unwrap();
+
+            assert_eq!(
+                provider.api_client.host(),
+                "https://account.snowflakecomputing.com",
+                "host: {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn normalizes_mixed_case_host_with_trailing_slash_and_whitespace() {
+        for host in [
+            "HTTPS://ACCOUNT.SNOWFLAKECOMPUTING.COM/",
+            "ACCOUNT.snowflakecomputing.com/ \n",
+            "account.snowflakecomputing.com//",
+        ] {
+            let provider = create_provider(host).unwrap();
+
+            assert_eq!(
+                provider.api_client.host(),
+                "https://account.snowflakecomputing.com",
+                "host: {host:?}"
+            );
+        }
     }
 }
