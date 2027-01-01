@@ -378,6 +378,7 @@ jobs:
             for package in \
               "out/make/deb/${ELECTRON_ARCH}/"*.deb \
               "out/make/rpm/${ELECTRON_ARCH}/"*.rpm \
+              "out/make/zip/linux/${ELECTRON_ARCH}/"*.zip \
               "out/make/flatpak/${FLATPAK_ARCH}/"*.flatpak; do
               [ -e "${package}" ] || continue
               extension="${package##*.}"
@@ -394,7 +395,14 @@ jobs:
             fi
           done
 
-          find out/ -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.flatpak" \) -exec ls -lh {} \;
+          find out/ -type f \( -name "*.deb" -o -name "*.rpm" -o -name "*.flatpak" -o -name "*.zip" \) -exec ls -lh {} \;
+
+      - name: Upload .zip package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: Goose-linux-${{ matrix.electron_arch }}${{ matrix.variant_suffix }}-zip
+          path: ui/desktop/out/make/zip/linux/${{ matrix.electron_arch }}/*${{ matrix.variant_suffix }}.zip
+          if-no-files-found: error
 
       - name: Upload .deb package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
