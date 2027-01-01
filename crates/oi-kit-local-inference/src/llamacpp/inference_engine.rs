@@ -12,7 +12,7 @@ use oi_kit_provider_types::request_log::{LoggerHandleExt, RequestLogHandle};
 use std::num::NonZeroU32;
 
 use super::super::StreamSender;
-use super::LlamaCppBackend;
+use super::{should_extract_reasoning, LlamaCppBackend};
 
 pub(super) struct GenerationContext<'a> {
     pub loaded: &'a LoadedModel,
@@ -435,11 +435,8 @@ pub(super) fn prepare_generation<'model>(
             tool_choice: None,
             json_schema: None,
             grammar: None,
-            reasoning_format: if ctx.settings.enable_thinking {
-                Some("auto")
-            } else {
-                None
-            },
+            reasoning_format: should_extract_reasoning(ctx.template, ctx.settings.enable_thinking)
+                .then_some("auto"),
             chat_template_kwargs: None,
             add_generation_prompt: true,
             use_jinja: true,

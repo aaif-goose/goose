@@ -61,6 +61,16 @@ fn template_result_supports_native_tool_calling(result: &ChatTemplateResult) -> 
             .is_some_and(|parser| !parser.trim().is_empty())
 }
 
+fn should_extract_reasoning(template: &LlamaChatTemplate, enable_thinking: bool) -> bool {
+    // llama.cpp selects its GPT-OSS parser by this marker. Without extraction
+    // it includes the entire analysis channel in the visible answer, even when
+    // the template was asked to disable thinking.
+    enable_thinking
+        || template
+            .to_str()
+            .is_ok_and(|src| src.contains("<|channel|>"))
+}
+
 fn supports_native_tool_calling(
     loaded: &LoadedModel,
     settings: &ModelSettings,
@@ -81,11 +91,8 @@ fn supports_native_tool_calling(
         tool_choice: None,
         json_schema: None,
         grammar: None,
-        reasoning_format: if settings.enable_thinking {
-            Some("auto")
-        } else {
-            None
-        },
+        reasoning_format: should_extract_reasoning(template, settings.enable_thinking)
+            .then_some("auto"),
         chat_template_kwargs: None,
         add_generation_prompt: true,
         use_jinja: true,
@@ -685,6 +692,13 @@ mod tests {
             generation_prompt: String::new(),
             parse_tool_calls,
         }
+    }
+
+    #[test]
+    fn non_harmony_templates_respect_thinking_setting() {
+        let template = LlamaChatTemplate::new("chatml").unwrap();
+        assert!(!should_extract_reasoning(&template, false));
+        assert!(should_extract_reasoning(&template, true));
     }
 
     #[test]

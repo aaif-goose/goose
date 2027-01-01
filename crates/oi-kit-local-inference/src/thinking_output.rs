@@ -25,7 +25,7 @@ impl ThinkingOutputFilter {
     }
 
     pub(crate) fn push_structured_reasoning(&mut self, reasoning: &str) -> Option<String> {
-        if reasoning.is_empty() {
+        if !self.enabled || reasoning.is_empty() {
             return None;
         }
 
