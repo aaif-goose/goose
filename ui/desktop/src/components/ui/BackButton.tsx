@@ -81,7 +81,7 @@ const BackButton: React.FC<BackButtonProps> = ({
       )}
       {...props}
     >
-      <ArrowLeft />
+      <ArrowLeft className="rtl:rotate-180" />
       {showText && intl.formatMessage(i18n.back)}
     </Button>
   );

@@ -240,7 +240,7 @@ function ApiKeyForm({
           >
             <ChevronRight
               size={14}
-              className={`transition-transform duration-200 ${showSetupHelp ? 'rotate-90' : ''}`}
+              className={`transition-transform duration-200 ${showSetupHelp ? 'rotate-90' : 'rtl:rotate-180'}`}
             />
             {intl.formatMessage(i18n.noApiKey)}
           </button>

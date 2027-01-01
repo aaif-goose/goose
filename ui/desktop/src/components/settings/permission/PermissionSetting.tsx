@@ -42,7 +42,7 @@ function RuleItem({ title, description }: { title: string; description: string }
           <h3 className="font-semibold text-text-primary">{title}</h3>
           <p className="text-xs text-text-secondary mt-1">{description}</p>
         </div>
-        <ChevronRight className="w-4 h-4 text-iconStandard" />
+        <ChevronRight className="w-4 h-4 text-iconStandard rtl:rotate-180" />
         {/* Modal for updating tool permission */}
       </Button>
       {isModalOpen && <PermissionModal onClose={handleModalClose} extensionName={title} />}
@@ -120,7 +120,9 @@ export default function PermissionSettingsView({ onClose }: { onClose: () => voi
                 <circle cx="7.5" cy="15.5" r="5.5" />
               </svg>
             </div>
-            <h1 className="text-3xl font-medium text-text-primary mt-4">{intl.formatMessage(i18n.permissionRules)}</h1>
+            <h1 className="text-3xl font-medium text-text-primary mt-4">
+              {intl.formatMessage(i18n.permissionRules)}
+            </h1>
             <p className="text-text-secondary">
               {intl.formatMessage(i18n.permissionRulesDescription)}
             </p>

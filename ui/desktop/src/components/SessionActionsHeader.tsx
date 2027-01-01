@@ -296,7 +296,7 @@ function JsonTreeNode({
           isOpen ? (
             <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-text-secondary" />
           ) : (
-            <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-text-secondary" />
+            <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-text-secondary rtl:rotate-180" />
           )
         ) : (
           <span className="size-3.5 shrink-0" />
