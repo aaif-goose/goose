@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { ATTACHMENT_META, createUserMessage, pathToFileUri } from './message';
+import {
+  ATTACHMENT_META,
+  attachmentsFromMessage,
+  createUserMessage,
+  fileUriToPath,
+  pathToFileUri,
+} from './message';
 
 describe('pathToFileUri', () => {
   it('encodes POSIX, Windows and UNC paths', () => {
@@ -11,6 +17,27 @@ describe('pathToFileUri', () => {
 
   it('keeps literal POSIX backslashes inside a file name', () => {
     expect(pathToFileUri('/tmp/a\\b.txt')).toBe('file:///tmp/a%5Cb.txt');
+  });
+});
+
+describe('fileUriToPath', () => {
+  it('round-trips POSIX and Windows paths', () => {
+    expect(fileUriToPath('file:///workspace/my%20notes.txt')).toBe('/workspace/my notes.txt');
+    expect(fileUriToPath('file:///C:/Users/me/my%20notes.txt')).toBe('C:/Users/me/my notes.txt');
+  });
+});
+
+describe('attachmentsFromMessage', () => {
+  it('recovers attachment path, name and mime type from a message', () => {
+    const message = createUserMessage(
+      'read this',
+      [],
+      [{ path: '/workspace/report.pdf', name: 'report.pdf', mimeType: 'application/pdf' }]
+    );
+
+    expect(attachmentsFromMessage(message)).toEqual([
+      { path: '/workspace/report.pdf', name: 'report.pdf', mimeType: 'application/pdf' },
+    ]);
   });
 });
 

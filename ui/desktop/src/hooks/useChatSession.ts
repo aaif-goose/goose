@@ -9,6 +9,7 @@ import type { Session } from '../types/session';
 
 import {
   createUserMessage,
+  type AttachmentData,
   type ImageData,
   type Message,
   type NotificationEvent,
@@ -308,7 +309,8 @@ export function useChatSession({
       messageId: string,
       newContent: string,
       editType: 'fork' | 'edit',
-      retainedImages: ImageData[]
+      retainedImages: ImageData[],
+      attachments: AttachmentData[] = []
     ) => {
       try {
         await acpChatSessionController.updateMessage(
@@ -317,6 +319,7 @@ export function useChatSession({
           newContent,
           editType,
           retainedImages,
+          attachments,
           {
             getCurrentSnapshot,
             onFinish,

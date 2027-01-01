@@ -366,6 +366,27 @@ export function generateMessageId(): string {
   return Math.random().toString(36).substring(2, 10);
 }
 
+export function fileUriToPath(uri: string): string {
+  const decoded = (uri.startsWith('file://') ? uri.slice('file://'.length) : uri)
+    .split('/')
+    .map((segment) => decodeURIComponent(segment))
+    .join('/');
+  const drive = decoded.match(/^\/([A-Za-z]:\/.*)$/);
+  return drive ? drive[1] : decoded;
+}
+
+export function attachmentsFromMessage(message: Message): AttachmentData[] {
+  return message.content
+    .filter(
+      (c): c is Extract<MessageContent, { type: 'resource_link' }> => c.type === 'resource_link'
+    )
+    .map((c) => ({
+      path: fileUriToPath(c.uri),
+      name: c.name,
+      ...(c.mimeType ? { mimeType: c.mimeType } : {}),
+    }));
+}
+
 export function attachmentNamesFromMessage(message: Message): string[] {
   return message.content
     .filter(

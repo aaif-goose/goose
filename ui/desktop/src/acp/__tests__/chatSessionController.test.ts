@@ -373,6 +373,7 @@ describe('acpChatSessionController.updateMessage', () => {
         'Updated',
         'edit',
         [],
+        [],
         {
           getCurrentSnapshot: () => currentSnapshot,
           onFinish: vi.fn(),
@@ -405,6 +406,7 @@ describe('acpChatSessionController.updateMessage', () => {
         existingMessage.id,
         'Updated',
         'edit',
+        [],
         [],
         {
           getCurrentSnapshot: () => currentSnapshot,
@@ -452,6 +454,7 @@ describe('acpChatSessionController.updateMessage', () => {
       existingMessage.id,
       'Updated',
       'edit',
+      [],
       [],
       {
         getCurrentSnapshot: () => activeSnapshot,

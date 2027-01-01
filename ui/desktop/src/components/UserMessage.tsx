@@ -3,8 +3,10 @@ import ImagePreview from './ImagePreview';
 import MarkdownContent from './MarkdownContent';
 import {
   attachmentNamesFromMessage,
+  attachmentsFromMessage,
   getTextAndImageContent,
   imageDataFromMessage,
+  type AttachmentData,
   type ImageData,
   type Message,
 } from '../types/message';
@@ -94,7 +96,8 @@ interface UserMessageProps {
     messageId: string,
     newContent: string,
     editType: 'fork' | 'edit',
-    retainedImages: ImageData[]
+    retainedImages: ImageData[],
+    attachments: AttachmentData[]
   ) => void;
 }
 
@@ -169,8 +172,13 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
   const handleSave = useCallback(
     (editType: 'fork' | 'edit') => {
       const retainedImages = messageImages.filter((_, index) => !removedImageIndices.has(index));
+      const attachments = attachmentsFromMessage(message);
 
-      if (editContent.trim().length === 0 && retainedImages.length === 0) {
+      if (
+        editContent.trim().length === 0 &&
+        retainedImages.length === 0 &&
+        attachments.length === 0
+      ) {
         setError(intl.formatMessage(i18n.emptyError));
         return;
       }
@@ -186,18 +194,10 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
       }
 
       if (onMessageUpdate && message.id) {
-        onMessageUpdate(message.id, editContent, editType, retainedImages);
+        onMessageUpdate(message.id, editContent, editType, retainedImages, attachments);
       }
     },
-    [
-      editContent,
-      textContent,
-      onMessageUpdate,
-      message.id,
-      intl,
-      messageImages,
-      removedImageIndices,
-    ]
+    [editContent, textContent, onMessageUpdate, message, intl, messageImages, removedImageIndices]
   );
 
   const handleCancel = useCallback(() => {
