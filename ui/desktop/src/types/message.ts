@@ -305,7 +305,8 @@ export interface UserInput {
 export const ATTACHMENT_META = { goose: { attachment: true } } as const;
 
 export function pathToFileUri(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
+  const isWindowsPath = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
+  const normalized = isWindowsPath ? path.replace(/\\/g, '/') : path;
   if (normalized.startsWith('//')) {
     const [, , host, ...rest] = normalized.split('/');
     return `file://${encodeURIComponent(host)}/${rest.map(encodeURIComponent).join('/')}`;
@@ -363,6 +364,14 @@ export function createUserMessage(
 
 export function generateMessageId(): string {
   return Math.random().toString(36).substring(2, 10);
+}
+
+export function attachmentNamesFromMessage(message: Message): string[] {
+  return message.content
+    .filter(
+      (c): c is Extract<MessageContent, { type: 'resource_link' }> => c.type === 'resource_link'
+    )
+    .map((c) => c.name || c.uri);
 }
 
 export function getTextAndImageContent(message: Message): {

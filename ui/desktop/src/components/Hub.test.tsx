@@ -10,6 +10,7 @@ import { createSession } from '../sessions';
 import { UserInput } from '../types/message';
 import { acpGetLiveVoiceAvailability } from '../acp/liveVoice';
 import { subscribeToAcpRecovery } from '../acp/acpConnection';
+import { AppEvents } from '../constants/events';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 
 type ChatInputCapture = {
@@ -256,5 +257,29 @@ describe('Hub', () => {
     await act(async () => session.failed?.());
 
     expect(draftRef.current).toBe('');
+  });
+
+  it('forwards attachments from the composer into the new session', async () => {
+    vi.mocked(createSession).mockResolvedValue({ id: 'session-1' } as Session);
+    const setView = vi.fn();
+    const created: CustomEvent[] = [];
+    const listener = (event: Event) => created.push(event as CustomEvent);
+    window.addEventListener(AppEvents.ADD_ACTIVE_SESSION, listener);
+    renderHub({ current: '' }, setView);
+
+    const attachments = [{ path: '/workspace/report.pdf', name: 'report.pdf' }];
+    await act(async () => {
+      captured.chatInput?.handleSubmit({ msg: '', images: [], attachments });
+    });
+    window.removeEventListener(AppEvents.ADD_ACTIVE_SESSION, listener);
+
+    expect(setView).toHaveBeenCalledWith('pair', {
+      disableAnimation: true,
+      resumeSessionId: 'session-1',
+      initialMessage: { msg: '', images: [], attachments },
+    });
+    expect(created.some((event) => event.detail?.initialMessage?.attachments?.length === 1)).toBe(
+      true
+    );
   });
 });

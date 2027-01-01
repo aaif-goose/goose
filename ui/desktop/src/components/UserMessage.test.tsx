@@ -26,4 +26,22 @@ describe('UserMessage', () => {
 
     expect(screen.queryByRole('button', { name: /Edit message/ })).not.toBeInTheDocument();
   });
+
+  it('shows the attached file name for an attachment-only message', () => {
+    const attachmentMessage: Message = {
+      ...message,
+      content: [
+        {
+          type: 'resource_link',
+          uri: 'file:///workspace/report.pdf',
+          name: 'report.pdf',
+          _meta: { goose: { attachment: true } },
+        },
+      ],
+    };
+
+    render(<UserMessage message={attachmentMessage} />, { wrapper: IntlTestWrapper });
+
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+  });
 });

@@ -27,6 +27,9 @@ use tree::{TreeParams, TreeTool};
 
 pub static EXTENSION_NAME: &str = "developer";
 
+/// Space reserved for the paging or empty-file footer appended to a read_attachment response.
+const ATTACHMENT_FOOTER_RESERVE: usize = 200;
+
 fn visible_text(text: impl Into<String>) -> ContentBlock {
     ContentBlock::Text(
         TextContent::new(text).with_annotations(Annotations::default().with_priority(0.0)),
@@ -231,10 +234,22 @@ fn read_attachment(ctx: &ToolCallContext, params: AttachmentReadParams) -> CallT
             "Error: unknown attachment_id for this session. Only files attached in this session can be read with read_attachment.",
         )]);
     };
+    // Budget for the header and paging footer so the whole response stays under the
+    // tool response limit and is not spilled to a temporary file by the large-response handler.
+    let header = format!(
+        "# Attachment {:?} ({})\nPath: {}\n\n",
+        grant.name,
+        grant.id,
+        grant.path.display()
+    );
+    let budget = crate::agents::max_tool_response_size()
+        .saturating_sub(header.chars().count() + ATTACHMENT_FOOTER_RESERVE)
+        .max(1);
     let limit = params
         .limit
         .filter(|limit| *limit > 0)
-        .unwrap_or_else(crate::agents::max_tool_response_size);
+        .map(|limit| limit.min(budget))
+        .unwrap_or(budget);
     let offset = params.offset.unwrap_or(0);
     let read = match attachments.read(&ctx.session_id, &params.attachment_id, offset, limit) {
         Ok(read) => read,
@@ -254,13 +269,7 @@ fn read_attachment(ctx: &ToolCallContext, params: AttachmentReadParams) -> CallT
         }
     };
 
-    let mut text = format!(
-        "# Attachment {:?} ({})\nPath: {}\n\n{}",
-        read.name,
-        grant.id,
-        read.path.display(),
-        read.text
-    );
+    let mut text = format!("{header}{}", read.text);
     if read.total_chars == 0 {
         text.push_str("\n\n[The attached file is empty.]");
     } else if read.text.is_empty() && read.offset >= read.total_chars {
@@ -483,6 +492,38 @@ mod tests {
         assert_eq!(result.is_error, Some(true));
         assert!(first_text(&result).contains("changed since it was attached"));
         assert!(!first_text(&result).contains("replaced secret"));
+    }
+
+    #[tokio::test]
+    async fn read_attachment_default_page_fits_the_tool_response_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        let limit = crate::agents::max_tool_response_size();
+        fs::write(&path, "a".repeat(limit + 1_000)).unwrap();
+        let services = crate::agents::StateMachineServices::for_tool_tests(
+            tempfile::tempdir().unwrap().keep(),
+        );
+        let grant = services
+            .attachments
+            .attach("session-a", "notes.txt", &path)
+            .unwrap();
+        let client = DeveloperClient::new().unwrap();
+        let ctx = ToolCallContext::new("session-a".to_owned(), None, None).with_services(services);
+
+        let result = client
+            .call_tool(
+                &ctx,
+                READ_ATTACHMENT_TOOL_NAME,
+                Some(attachment_arguments(&grant.id)),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+
+        let text = first_text(&result);
+        assert_eq!(result.is_error, Some(false));
+        assert!(text.chars().count() <= limit);
+        assert!(text.contains("Call read_attachment with offset="));
     }
 
     #[test]

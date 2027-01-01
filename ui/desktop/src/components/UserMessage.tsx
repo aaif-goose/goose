@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ImagePreview from './ImagePreview';
 import MarkdownContent from './MarkdownContent';
 import {
+  attachmentNamesFromMessage,
   getTextAndImageContent,
   imageDataFromMessage,
   type ImageData,
@@ -106,6 +107,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const { textContent, imagePaths } = getTextAndImageContent(message);
+  const attachmentNames = attachmentNamesFromMessage(message);
   const timestamp = formatMessageTimestamp(message.created);
   const messageDir = getTextDirection(textContent) ?? undefined;
   const editDir = getTextDirection(editContent) ?? undefined;
@@ -344,6 +346,19 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
                   <div className="flex flex-wrap gap-2 mt-2">
                     {imagePaths.map((imagePath, index) => (
                       <ImagePreview key={index} src={imagePath} />
+                    ))}
+                  </div>
+                )}
+
+                {attachmentNames.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {attachmentNames.map((name, index) => (
+                      <span
+                        key={index}
+                        className="inline-flex items-center rounded-md border border-border-primary bg-background-secondary px-2 py-1 text-xs text-text-primary"
+                      >
+                        {name}
+                      </span>
                     ))}
                   </div>
                 )}

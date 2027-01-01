@@ -8,6 +8,10 @@ describe('pathToFileUri', () => {
     expect(pathToFileUri('C:\\Users\\me\\my notes.txt')).toBe('file:///C:/Users/me/my%20notes.txt');
     expect(pathToFileUri('\\\\server\\share\\a b.txt')).toBe('file://server/share/a%20b.txt');
   });
+
+  it('keeps literal POSIX backslashes inside a file name', () => {
+    expect(pathToFileUri('/tmp/a\\b.txt')).toBe('file:///tmp/a%5Cb.txt');
+  });
 });
 
 describe('createUserMessage', () => {
