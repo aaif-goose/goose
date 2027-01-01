@@ -1432,6 +1432,7 @@ config_value!(CODEX_SKIP_GIT_CHECK, String, "false");
 config_value!(CHATGPT_CODEX_REASONING_EFFORT, String, "medium");
 
 config_value!(GOOSE_SEARCH_PATHS, Vec<String>);
+config_value!(GOOSE_SKILLS_PATH, String);
 config_value!(GOOSE_MODE, GooseMode);
 impl Config {
     pub(crate) fn resolve_goose_mode(&self) -> Result<GooseMode, ConfigError> {
