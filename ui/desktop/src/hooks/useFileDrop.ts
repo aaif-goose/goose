@@ -23,7 +23,9 @@ export interface DroppedFile {
 
 export const useFileDrop = (filesRef?: RefObject<DroppedFile[]>) => {
   const intl = useIntl();
-  const [droppedFiles, setDroppedFiles] = useState<DroppedFile[]>(() => filesRef?.current ?? []);
+  const [droppedFiles, setDroppedFiles] = useState<DroppedFile[]>(() =>
+    (filesRef?.current ?? []).filter((file) => !file.isLoading)
+  );
   const activeReadersRef = useRef<Set<FileReader>>(new Set());
 
   // Keep the caller's ref in step so attachments outlive an unmount, the way the draft text does.

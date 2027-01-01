@@ -185,6 +185,7 @@ export default function Hub({
       : { msg: userMessage, images };
 
     const draftAtSubmit = draftRef.current;
+    const submittedFileIds = filesRef?.current?.map((file) => file.id) ?? [];
     const session = await createHubSession();
     if (!session) return;
 
@@ -198,6 +199,12 @@ export default function Hub({
     // Preserve edits made while the session was being created.
     if (draftRef.current === draftAtSubmit) {
       draftRef.current = '';
+    }
+    // The submitted files now belong to that session; keep only ones added meanwhile.
+    if (filesRef && submittedFileIds.length > 0) {
+      filesRef.current = (filesRef.current ?? []).filter(
+        (file) => !submittedFileIds.includes(file.id)
+      );
     }
 
     setView('pair', {

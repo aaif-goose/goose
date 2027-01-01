@@ -73,6 +73,33 @@ describe('useFileDrop', () => {
     expect(second.result.current.droppedFiles.map((f) => f.name)).toEqual(['report.pdf']);
   });
 
+  it('drops an image that was still loading when the draft was restored', () => {
+    setExternalBackend(false);
+    const filesRef: { current: DroppedFile[] } = {
+      current: [
+        {
+          id: 'dropped-1',
+          path: '/client/chart.png',
+          name: 'chart.png',
+          type: 'image/png',
+          isImage: true,
+          isLoading: true,
+        },
+        {
+          id: 'dropped-2',
+          path: '/client/report.pdf',
+          name: 'report.pdf',
+          type: 'application/pdf',
+          isImage: false,
+        },
+      ],
+    };
+
+    const { result } = renderHook(() => useFileDrop(filesRef), { wrapper: IntlTestWrapper });
+
+    expect(result.current.droppedFiles.map((file) => file.name)).toEqual(['report.pdf']);
+  });
+
   it('filters picked files the same way', () => {
     setExternalBackend(true);
     const { result } = renderHook(() => useFileDrop(), { wrapper: IntlTestWrapper });

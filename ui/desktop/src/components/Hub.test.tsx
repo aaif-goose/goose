@@ -11,6 +11,7 @@ import { UserInput } from '../types/message';
 import { acpGetLiveVoiceAvailability } from '../acp/liveVoice';
 import { subscribeToAcpRecovery } from '../acp/acpConnection';
 import { AppEvents } from '../constants/events';
+import type { DroppedFile } from '../hooks/useFileDrop';
 import type { LiveVoiceController } from '../liveVoice/useLiveVoice';
 
 type ChatInputCapture = {
@@ -89,11 +90,16 @@ function pendingSession() {
   return settle;
 }
 
-function renderHub(draftRef: { current: string }, setView = vi.fn(), initialWorkingDir?: string) {
+function renderHub(
+  draftRef: { current: string },
+  setView = vi.fn(),
+  initialWorkingDir?: string,
+  filesRef?: { current: DroppedFile[] }
+) {
   return render(
     <IntlTestWrapper>
       <MemoryRouter initialEntries={[{ pathname: '/', state: { workingDir: initialWorkingDir } }]}>
-        <Hub setView={setView} draftRef={draftRef} liveVoice={liveVoice} />
+        <Hub setView={setView} draftRef={draftRef} filesRef={filesRef} liveVoice={liveVoice} />
       </MemoryRouter>
     </IntlTestWrapper>
   );
@@ -281,5 +287,37 @@ describe('Hub', () => {
     expect(created.some((event) => event.detail?.initialMessage?.attachments?.length === 1)).toBe(
       true
     );
+  });
+
+  it('clears submitted files from the shared ref but keeps ones added meanwhile', async () => {
+    const settle = pendingSession();
+    const submitted: DroppedFile = {
+      id: 'picked-1',
+      path: '/workspace/report.pdf',
+      name: 'report.pdf',
+      type: 'application/pdf',
+      isImage: false,
+    };
+    const addedMeanwhile: DroppedFile = {
+      id: 'picked-2',
+      path: '/workspace/other.pdf',
+      name: 'other.pdf',
+      type: 'application/pdf',
+      isImage: false,
+    };
+    const filesRef = { current: [submitted] };
+    renderHub({ current: '' }, vi.fn(), undefined, filesRef);
+
+    await act(async () => {
+      captured.chatInput?.handleSubmit({
+        msg: '',
+        images: [],
+        attachments: [{ path: submitted.path, name: submitted.name }],
+      });
+    });
+    filesRef.current = [submitted, addedMeanwhile];
+    await act(async () => settle.started?.());
+
+    expect(filesRef.current.map((file) => file.id)).toEqual(['picked-2']);
   });
 });
