@@ -207,7 +207,7 @@ impl SessionAttachments {
 }
 
 fn digest_file(path: &Path) -> Result<(Vec<u8>, u64), AttachmentError> {
-    let mut file = fs::File::open(path)?;
+    let mut file = open_for_read(path)?;
     if !file.metadata()?.is_file() {
         return Err(AttachmentError::NotRegularFile);
     }
@@ -429,6 +429,19 @@ mod tests {
         let error = attachments
             .attach("session-a", "dir", dir.path())
             .unwrap_err();
+        assert!(matches!(error, AttachmentError::NotRegularFile));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attaching_a_fifo_does_not_block() {
+        let attachments = SessionAttachments::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pipe");
+        let c_path = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let error = attachments.attach("session-a", "pipe", &path).unwrap_err();
         assert!(matches!(error, AttachmentError::NotRegularFile));
     }
 }

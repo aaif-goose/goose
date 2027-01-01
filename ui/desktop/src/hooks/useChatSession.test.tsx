@@ -4,6 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   snapshot: undefined as unknown,
   submitMessage: vi.fn(),
+  steerSession: vi.fn(),
+}));
+
+vi.mock('../acp/prompt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../acp/prompt')>()),
+  acpSteerSession: mocks.steerSession,
 }));
 
 vi.mock('../acp/chatSessionController', () => ({
@@ -17,7 +23,10 @@ vi.mock('../acp/chatSessionController', () => ({
 vi.mock('../acp/chatSessionStore', () => ({
   useAcpChatSessionSnapshot: () => mocks.snapshot,
   acpChatSessionStore: { getSnapshot: () => mocks.snapshot },
-  acpChatSessionActions: { setMessages: vi.fn() },
+  acpChatSessionActions: {
+    setMessages: vi.fn(),
+    addPendingLocalSteerMessage: vi.fn(),
+  },
 }));
 
 vi.mock('../acp/acpConnection', () => ({
@@ -76,5 +85,58 @@ describe('useChatSession handleSubmit', () => {
 
     expect(mocks.submitMessage).toHaveBeenCalledTimes(1);
     expect(mocks.submitMessage).toHaveBeenCalledWith('sess-1', question, expect.anything());
+  });
+});
+
+describe('useChatSession onSteerQueuedMessage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.steerSession.mockResolvedValue({ messageId: 'steer-1' });
+  });
+
+  function renderSteerable() {
+    mocks.snapshot = {
+      session: { id: 'sess-1' },
+      messages: [assistantMessage('Answer')],
+      chatState: ChatState.Streaming,
+      pendingCancelPromptAttemptId: null,
+      activeRunId: 'run-1',
+    };
+    return renderHook(() => useChatSession({ sessionId: 'sess-1', onStreamFinish: vi.fn() }), {
+      wrapper: IntlTestWrapper,
+    });
+  }
+
+  it('steers an attachment-only queued message without cancelling the run', async () => {
+    const { result } = renderSteerable();
+    let steered = false;
+
+    await act(async () => {
+      steered =
+        (await result.current.onSteerQueuedMessage?.({
+          msg: '',
+          images: [],
+          attachments: [{ path: '/workspace/report.pdf', name: 'report.pdf' }],
+        })) ?? false;
+    });
+
+    expect(steered).toBe(true);
+    expect(mocks.steerSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not steer an image-only queued message', async () => {
+    const { result } = renderSteerable();
+    let steered = true;
+
+    await act(async () => {
+      steered =
+        (await result.current.onSteerQueuedMessage?.({
+          msg: '',
+          images: [{ data: 'cG5n', mimeType: 'image/png' }],
+        })) ?? true;
+    });
+
+    expect(steered).toBe(false);
+    expect(mocks.steerSession).not.toHaveBeenCalled();
   });
 });

@@ -8,7 +8,7 @@ vi.mock('../toasts', () => ({
 
 import { toastError } from '../toasts';
 import { IntlTestWrapper } from '../i18n/test-utils';
-import { useFileDrop } from './useFileDrop';
+import { useFileDrop, type DroppedFile } from './useFileDrop';
 
 const setExternalBackend = (external: boolean) => {
   (window as unknown as { appConfig: unknown }).appConfig = {
@@ -56,6 +56,21 @@ describe('useFileDrop', () => {
     expect(result.current.droppedFiles.map((f) => f.name)).toEqual(['chart.png']);
     expect(toastError).toHaveBeenCalledTimes(1);
     expect(vi.mocked(toastError).mock.calls[0][0].msg).toContain('report.pdf');
+  });
+
+  it('restores and records attachments through the shared ref', async () => {
+    setExternalBackend(false);
+    const filesRef: { current: DroppedFile[] } = { current: [] };
+    const first = renderHook(() => useFileDrop(filesRef), { wrapper: IntlTestWrapper });
+
+    await act(() => first.result.current.handleDrop(dropEvent([pdf])));
+
+    expect(filesRef.current.map((f) => f.name)).toEqual(['report.pdf']);
+    first.unmount();
+
+    const second = renderHook(() => useFileDrop(filesRef), { wrapper: IntlTestWrapper });
+
+    expect(second.result.current.droppedFiles.map((f) => f.name)).toEqual(['report.pdf']);
   });
 
   it('filters picked files the same way', () => {

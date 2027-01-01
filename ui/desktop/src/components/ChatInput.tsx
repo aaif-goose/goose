@@ -190,6 +190,11 @@ interface ChatInputProps {
    * `ChatSessionsContainer` and keeps its text in local state.
    */
   draftRef?: React.RefObject<string>;
+  /**
+   * Attachments held above the route outlet with the draft so New Chat keeps them
+   * across navigation. Unlike `droppedFiles`, the hook owns the list.
+   */
+  filesRef?: React.RefObject<DroppedFile[]>;
   droppedFiles?: DroppedFile[];
   onFilesProcessed?: () => void;
   setView: (view: View) => void;
@@ -230,6 +235,7 @@ export default function ChatInput({
   commandHistory = [],
   initialValue = '',
   draftRef,
+  filesRef,
   droppedFiles = [],
   onFilesProcessed,
   setView,
@@ -595,7 +601,7 @@ export default function ChatInput({
     handleDrop: handleLocalDrop,
     handleDragOver: handleLocalDragOver,
     rejectUnsupportedFiles,
-  } = useFileDrop();
+  } = useFileDrop(filesRef);
 
   // Merge local dropped files with parent dropped files
   const allDroppedFiles = useMemo(

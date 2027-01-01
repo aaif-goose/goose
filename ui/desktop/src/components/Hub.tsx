@@ -21,6 +21,7 @@ import { getEffectiveWorkingDir, getInitialWorkingDir } from '../utils/workingDi
 import { createSession } from '../sessions';
 import LoadingGoose from './LoadingGoose';
 import { UserInput } from '../types/message';
+import type { DroppedFile } from '../hooks/useFileDrop';
 import {
   createNextChatExtensionDraft,
   selectNextChatExtensions,
@@ -53,11 +54,14 @@ function useClock() {
 export default function Hub({
   setView,
   draftRef,
+  filesRef,
   liveVoice,
 }: {
   setView: (view: View, viewOptions?: ViewOptions) => void;
   /** Unsent input of this screen, kept above the route outlet across the unmount. */
   draftRef: RefObject<string>;
+  /** Attachments of this screen, kept above the route outlet with the draft. */
+  filesRef?: RefObject<DroppedFile[]>;
   liveVoice: LiveVoiceController;
 }) {
   const intl = useIntl();
@@ -243,6 +247,7 @@ export default function Hub({
           <ChatInput
             sessionId={null}
             draftRef={draftRef}
+            filesRef={filesRef}
             handleSubmit={handleSubmit}
             chatState={isCreatingSession ? ChatState.LoadingConversation : ChatState.Idle}
             hasActiveRun={false}

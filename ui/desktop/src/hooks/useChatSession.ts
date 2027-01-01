@@ -234,7 +234,8 @@ export function useChatSession({
       }
 
       // ACP confirms picked-up steers with user text chunks; image-only steers cannot confirm pickup.
-      if (!hasTextContent) {
+      // Attached documents arrive as textual attachment references on the server, so they can steer.
+      if (!hasTextContent && attachments.length === 0) {
         return false;
       }
 
