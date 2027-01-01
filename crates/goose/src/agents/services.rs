@@ -48,6 +48,8 @@ use crate::security::adversary_inspector::AdversaryInspector;
 use crate::security::egress_inspector::EgressInspector;
 use crate::security::security_inspector::SecurityInspector;
 use crate::session::{Session, SessionManager};
+use crate::slash_commands::slash_command::resolve_commands;
+use crate::slash_commands::types::SlashCommandEntry;
 use crate::tool_inspection::ToolInspectionManager;
 use crate::tool_monitor::RepetitionInspector;
 use oi_kit_providers::api_client::{ApiClient, AuthMethod};
@@ -827,11 +829,90 @@ impl StateMachineServices {
     ) -> Result<oi_kit_providers::model::ModelConfig> {
         let model_config = self.model_config_for_session(session_id).await?;
         let backend = self.backend(session_id).await?;
-        match crate::providers::get_from_registry(backend.name()).await {
-            Ok(entry) => Ok(entry
+        Ok(Self::normalize_model_config(backend.name(), model_config).await)
+    }
+
+    async fn normalize_model_config(
+        provider_name: &str,
+        model_config: oi_kit_providers::model::ModelConfig,
+    ) -> oi_kit_providers::model::ModelConfig {
+        match crate::providers::get_from_registry(provider_name).await {
+            Ok(entry) => entry
                 .normalize_model_config(model_config.clone())
-                .unwrap_or(model_config)),
-            Err(_) => Ok(model_config),
+                .unwrap_or(model_config),
+            Err(_) => model_config,
+        }
+    }
+
+    pub(crate) async fn commands_for_session(
+        self: &Arc<Self>,
+        session: &Session,
+        resolved: Option<(Backend, usize)>,
+    ) -> Result<Vec<SlashCommandEntry>> {
+        if !super::execute_commands::slash_commands_enabled() {
+            return Ok(Vec::new());
+        }
+
+        let (backend, context_limit) = match resolved {
+            Some((backend, limit)) => (backend, Some(limit)),
+            None => (
+                self.providers
+                    .backend_for(session, &self.session_manager)
+                    .await?,
+                None,
+            ),
+        };
+        let model_config = crate::agents::provider_manager::model_config_for(session)?;
+        let model_config = Self::normalize_model_config(backend.name(), model_config).await;
+        let context_limit = match context_limit {
+            Some(limit) => limit,
+            None => backend.context_limit(&model_config.model_name).await?,
+        };
+        let manages_own_context = backend.manages_own_context();
+        let machine = match backend {
+            Backend::Provider(provider) => {
+                self.create_state_machine_with_lease(
+                    provider,
+                    model_config,
+                    context_limit,
+                    SessionConfig {
+                        id: session.id.clone(),
+                        schedule_id: session.schedule_id.clone(),
+                        max_turns: None,
+                    },
+                    CancellationToken::new(),
+                    SteerQueue::default(),
+                    Arc::default(),
+                )
+                .await?
+            }
+            Backend::Agent(agent) => build_agent_state_machine(
+                agent,
+                model_config,
+                context_limit,
+                None,
+                Arc::clone(self),
+                SteerQueue::default(),
+                self.stop_hook_block_cap(),
+                CancellationToken::new(),
+            ),
+        };
+        let commands = machine.commands(session).await?;
+        Ok(resolve_commands(commands, manages_own_context)
+            .into_iter()
+            .map(|command| SlashCommandEntry {
+                name: command.name,
+                description: command.description,
+                input_hint: command.input_hint,
+                meta: command.meta,
+            })
+            .collect())
+    }
+
+    fn stop_hook_block_cap(&self) -> u32 {
+        match &self.turn_settings {
+            Some(settings) => settings.stop_hook_block_cap,
+            None => stop_hook_block_cap_from_config(Config::global()),
         }
     }
 
@@ -1397,10 +1478,6 @@ impl StateMachineServices {
                     )
                     .await?
                 };
-                let stop_hook_block_cap = match &self.turn_settings {
-                    Some(settings) => settings.stop_hook_block_cap,
-                    None => stop_hook_block_cap_from_config(Config::global()),
-                };
                 build_agent_state_machine(
                     agent,
                     model_config,
@@ -1408,7 +1485,7 @@ impl StateMachineServices {
                     handoff_memo,
                     Arc::clone(self),
                     steer_queue,
-                    stop_hook_block_cap,
+                    self.stop_hook_block_cap(),
                     cancel.clone(),
                 )
             }

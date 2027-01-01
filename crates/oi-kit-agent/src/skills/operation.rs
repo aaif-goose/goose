@@ -269,16 +269,16 @@ where
 
     async fn commands(&self, session: &S) -> Result<Vec<Command<'_, S, E>>> {
         let skills = self.sorted_skills(session).await?;
-        let mut commands = vec![Command::new(
-            "skills",
-            "List installed skills",
-            move |call| {
-                Box::pin(async move {
-                    let skills = self.sorted_skills(call.session).await?;
-                    command_response(call.conversation, self.installed_skills(&skills), call.emit)
-                })
-            },
-        )];
+        let mut list_skills = Command::new("skills", "List installed skills", move |call| {
+            Box::pin(async move {
+                let skills = self.sorted_skills(call.session).await?;
+                command_response(call.conversation, self.installed_skills(&skills), call.emit)
+            })
+        });
+        list_skills
+            .meta
+            .insert("commandType".into(), "Builtin".into());
+        let mut commands = vec![list_skills];
         for skill in skills {
             let name = skill.name.to_lowercase();
             let description = skill.description.clone();
@@ -294,6 +294,7 @@ where
                 Box::pin(async move { result })
             });
             command.input_hint = input_hint;
+            command.meta.insert("commandType".into(), "Skill".into());
             commands.push(command);
         }
         Ok(commands)

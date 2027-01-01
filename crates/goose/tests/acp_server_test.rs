@@ -3,12 +3,12 @@
 #[path = "acp_common_tests/mod.rs"]
 mod common_tests;
 use agent_client_protocol::schema::v1::{
-    ContentBlock, ContentChunk, HttpHeader, InitializeRequest, ListSessionsRequest,
-    ListSessionsResponse, LoadSessionRequest, McpServer, McpServerHttp, NewSessionRequest,
-    PromptRequest, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionConfigSelectOption, SessionConfigSelectOptions, SessionId,
-    SessionInfo, SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
-    TextContent, ToolCallStatus, UsageUpdate,
+    AvailableCommandInput, ContentBlock, ContentChunk, HttpHeader, InitializeRequest,
+    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, McpServer, McpServerHttp,
+    NewSessionRequest, PromptRequest, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelectOption,
+    SessionConfigSelectOptions, SessionId, SessionInfo, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus, UsageUpdate,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, ByteStreams, Client, ConnectionTo, ErrorCode};
@@ -37,15 +37,17 @@ use goose::agents::provider_manager::Backend;
 use goose::config::GooseMode;
 use goose::conversation::message::{Message, MessageMetadata};
 use goose::custom_requests::{
-    GetSessionInfoRequest, GetSessionInfoResponse, UpdateSessionProjectRequest,
+    GetSessionInfoRequest, GetSessionInfoResponse, ListSlashCommandsRequest,
+    UpdateSessionProjectRequest,
 };
+use goose::providers::base::{MessageStream, Provider};
 use goose::recipe::{Recipe, Settings};
 use goose::recipe_deeplink;
 use goose::session::{SessionManager, SessionType};
 use goose_test_support::{McpFixture, FAKE_CODE, TEST_MODEL};
 use oi_kit_acp::client::testing::{MockAgent, Step};
 use oi_kit_acp::client::AcpAgent;
-use oi_kit_providers::model::ModelConfig;
+use oi_kit_providers::{errors::ProviderError, model::ModelConfig};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1230,6 +1232,43 @@ fn test_session_on_an_acp_agent_is_served_by_the_agent() {
                         "an approval card saved on an agent session has no turn to resume"
                     );
 
+                    let advertised = tokio::time::timeout(Duration::from_secs(5), async {
+                        while let Some(update) = updates.recv().await {
+                            if let SessionUpdate::AvailableCommandsUpdate(commands) = update {
+                                return commands.available_commands;
+                            }
+                        }
+                        panic!("ACP connection closed before advertising commands");
+                    })
+                    .await
+                    .expect("timed out waiting for agent commands");
+                    let listed = cx
+                        .send_request(ListSlashCommandsRequest {
+                            cwd: None,
+                            session_id: Some(session.0.to_string()),
+                        })
+                        .block_task()
+                        .await?
+                        .available_commands;
+                    assert_eq!(listed, advertised);
+                    for command in ["doctor", "status"] {
+                        assert!(listed.iter().any(|entry| entry.name == command));
+                    }
+                    for command in ["compact", "clear", "skills"] {
+                        assert!(!listed.iter().any(|entry| entry.name == command));
+                    }
+                    assert!(mock.received("session/prompt").is_empty());
+
+                    let status = cx
+                        .send_request(PromptRequest::new(
+                            session.clone(),
+                            vec![ContentBlock::Text(TextContent::new("/status"))],
+                        ))
+                        .block_task()
+                        .await?;
+                    assert_eq!(status.stop_reason, StopReason::EndTurn);
+                    assert!(mock.received("session/prompt").is_empty());
+
                     let response = cx
                         .send_request(PromptRequest::new(
                             session.clone(),
@@ -1338,6 +1377,302 @@ fn test_new_session_response_precedes_available_commands() {
             }),
         )
         .await;
+    });
+}
+
+struct SlashCommandTestProvider(String);
+
+#[async_trait::async_trait]
+impl Provider for SlashCommandTestProvider {
+    fn get_name(&self) -> &str {
+        &self.0
+    }
+
+    fn manages_own_context(&self) -> bool {
+        self.0 == "anthropic"
+    }
+
+    async fn stream(
+        &self,
+        _model_config: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[rmcp::model::Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        let reply = Message::assistant().with_text(format!("Reply from {}", self.0));
+        Ok(Box::pin(futures::stream::iter([Ok((Some(reply), None))])))
+    }
+}
+
+#[test]
+fn test_slash_commands_match_session_dispatch() {
+    run_test(async {
+        let work_dir = tempfile::tempdir().unwrap();
+        let data_root = tempfile::tempdir().unwrap();
+        for name in ["status", "review", "check-code", "compact"] {
+            let skill_dir = work_dir.path().join(".agents/skills").join(name);
+            std::fs::create_dir_all(&skill_dir).unwrap();
+            std::fs::write(
+                skill_dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Check code\nmetadata:\n  argument-hint: '[file]'\n---\nRead the code."),
+            )
+            .unwrap();
+        }
+        let recipe_path = work_dir.path().join("review.yaml");
+        std::fs::write(
+            &recipe_path,
+            "version: 1.0.0\ntitle: Review\ndescription: Review code\ninstructions: Review {{ target }}.\nparameters:\n  - key: target\n    input_type: string\n    requirement: required\n    description: What to review\n",
+        )
+        .unwrap();
+        let mut mappings: Vec<_> = ["/STATUS", "/SUMMARIZE", "review"]
+            .into_iter()
+            .map(|name| serde_json::json!({"command": name, "recipe_path": recipe_path}))
+            .collect();
+        mappings.push(serde_json::json!({
+            "command": "check-code",
+            "recipe_path": work_dir.path().join("missing.yaml"),
+        }));
+        let config = serde_json::json!({
+            "GOOSE_PROVIDER": "openai",
+            "GOOSE_MODEL": goose_test_support::TEST_MODEL,
+            "GOOSE_SLASH_COMMANDS_ENABLED": true,
+            "slash_commands": mappings,
+        });
+        std::fs::write(
+            data_root.path().join(goose::config::base::CONFIG_YAML_NAME),
+            serde_yaml::to_string(&config).unwrap(),
+        )
+        .unwrap();
+
+        let openai =
+            Arc::new(OpenAiFixture::new(vec![], AcpServerConnection::expected_session_id()).await);
+        let server = start_test_acp_server(
+            openai.uri(),
+            &[],
+            data_root.path(),
+            GooseMode::default(),
+            None,
+            goose_test_support::TEST_MODEL,
+            true,
+        )
+        .await;
+        let conn = AcpServerConnection::on_server_with(
+            TestConnectionConfig::default(),
+            &openai,
+            &server,
+            data_root.path().into(),
+            None,
+        )
+        .await;
+        let cwd_only = conn
+            .cx()
+            .send_request(ListSlashCommandsRequest {
+                cwd: Some(work_dir.path().display().to_string()),
+                session_id: None,
+            })
+            .block_task()
+            .await
+            .unwrap();
+        assert!(cwd_only.available_commands.is_empty());
+        let missing_session = conn
+            .cx()
+            .send_request(ListSlashCommandsRequest {
+                cwd: Some(work_dir.path().display().to_string()),
+                session_id: Some("missing-session".into()),
+            })
+            .block_task()
+            .await
+            .unwrap_err();
+        assert_eq!(missing_session.code, ErrorCode::ResourceNotFound);
+
+        for (provider, model, manages_context) in [
+            ("openai", goose_test_support::TEST_MODEL, false),
+            ("anthropic", "claude-sonnet-4-5", true),
+        ] {
+            let manager = &server.services.session_manager;
+            let session = manager
+                .create_session(
+                    work_dir.path().into(),
+                    provider.to_string(),
+                    SessionType::Acp,
+                    GooseMode::default(),
+                )
+                .await
+                .unwrap();
+            let session_id = session.id;
+            server
+                .services
+                .update_provider(
+                    Arc::new(SlashCommandTestProvider(provider.into())),
+                    ModelConfig::new(model),
+                    &session_id,
+                )
+                .await
+                .unwrap();
+            let acp_id = agent_client_protocol::schema::v1::SessionId::new(session_id.clone());
+            conn.cx()
+                .send_request(LoadSessionRequest::new(acp_id.clone(), work_dir.path()))
+                .block_task()
+                .await
+                .unwrap();
+            let advertised = conn.initial_commands(&session_id).await;
+            let listed = conn
+                .cx()
+                .send_request(ListSlashCommandsRequest {
+                    cwd: Some(data_root.path().display().to_string()),
+                    session_id: Some(session_id.clone()),
+                })
+                .block_task()
+                .await
+                .unwrap()
+                .available_commands;
+            assert_eq!(listed, advertised);
+            assert_eq!(
+                manager
+                    .get_session(&session_id, false)
+                    .await
+                    .unwrap()
+                    .message_count,
+                0
+            );
+
+            let statuses: Vec<_> = listed.iter().filter(|c| c.name == "status").collect();
+            assert_eq!(statuses.len(), 1);
+            assert_eq!(statuses[0].meta.as_ref().unwrap()["commandType"], "Builtin");
+            assert!(!listed.iter().any(|c| c.name == "summarize"));
+            for name in ["compact", "clear"] {
+                assert_eq!(listed.iter().any(|c| c.name == name), !manages_context);
+            }
+            let [recipe] = listed
+                .iter()
+                .filter(|c| c.name == "review")
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("expected one review command");
+            };
+            assert_eq!(recipe.meta.as_ref().unwrap()["commandType"], "Recipe");
+            assert_eq!(
+                recipe.meta.as_ref().unwrap()["sourcePath"],
+                recipe_path.to_string_lossy().as_ref()
+            );
+            assert!(
+                matches!(&recipe.input, Some(AvailableCommandInput::Unstructured(input)) if input.hint == "<target>")
+            );
+            let skill = listed.iter().find(|c| c.name == "check-code").unwrap();
+            assert_eq!(skill.meta.as_ref().unwrap()["commandType"], "Skill");
+            assert!(
+                matches!(&skill.input, Some(AvailableCommandInput::Unstructured(input)) if input.hint == "[file]")
+            );
+
+            let prompt = |text: &'static str| {
+                conn.cx()
+                    .send_request(PromptRequest::new(
+                        acp_id.clone(),
+                        vec![ContentBlock::Text(TextContent::new(text))],
+                    ))
+                    .block_task()
+            };
+            assert_eq!(
+                prompt("/STATUS").await.unwrap().stop_reason,
+                StopReason::EndTurn
+            );
+            let session = manager.get_session(&session_id, true).await.unwrap();
+            assert!(session
+                .conversation
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_concat_text()
+                .contains("Session status"));
+
+            assert_eq!(
+                prompt("/review parser").await.unwrap().stop_reason,
+                StopReason::EndTurn
+            );
+            let reviewed = manager.get_session(&session_id, true).await.unwrap();
+            assert_eq!(reviewed.recipe.as_ref().unwrap().title, "Review");
+            assert!(reviewed
+                .conversation
+                .unwrap()
+                .messages()
+                .iter()
+                .any(|message| {
+                    message.is_agent_visible()
+                        && message.as_concat_text().contains("Review parser.")
+                }));
+
+            for compact_command in ["/compact", "/SUMMARIZE"] {
+                assert_eq!(
+                    prompt("seed context").await.unwrap().stop_reason,
+                    StopReason::EndTurn
+                );
+                assert_eq!(
+                    prompt(compact_command).await.unwrap().stop_reason,
+                    StopReason::EndTurn
+                );
+                let session = manager.get_session(&session_id, true).await.unwrap();
+                let conversation = session.conversation.unwrap();
+                let invocation = conversation
+                    .messages()
+                    .iter()
+                    .find(|message| message.as_concat_text() == compact_command)
+                    .unwrap();
+                assert_eq!(invocation.is_agent_visible(), manages_context);
+            }
+        }
+
+        goose::config::Config::global()
+            .set_param("GOOSE_SLASH_COMMANDS_ENABLED", false)
+            .unwrap();
+        let disabled = new_session_with_meta(&conn, work_dir.path(), Default::default())
+            .await
+            .unwrap();
+        assert!(conn.initial_commands(&disabled).await.is_empty());
+        assert!(conn
+            .cx()
+            .send_request(ListSlashCommandsRequest {
+                cwd: None,
+                session_id: Some(disabled.clone()),
+            })
+            .block_task()
+            .await
+            .unwrap()
+            .available_commands
+            .is_empty());
+        server
+            .services
+            .update_provider(
+                Arc::new(SlashCommandTestProvider("openai".into())),
+                ModelConfig::new(goose_test_support::TEST_MODEL),
+                &disabled,
+            )
+            .await
+            .unwrap();
+        let response = conn
+            .cx()
+            .send_request(PromptRequest::new(
+                agent_client_protocol::schema::v1::SessionId::new(disabled.clone()),
+                vec![ContentBlock::Text(TextContent::new("/STATUS"))],
+            ))
+            .block_task()
+            .await
+            .unwrap();
+        assert_eq!(response.stop_reason, StopReason::EndTurn);
+        let disabled_session = server
+            .services
+            .session_manager
+            .get_session(&disabled, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            disabled_session
+                .conversation
+                .unwrap()
+                .last()
+                .unwrap()
+                .as_concat_text(),
+            "Reply from openai"
+        );
     });
 }
 

@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { listSlashCommandItems } from '../acp/autocomplete';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import MentionPopover from './MentionPopover';
 
@@ -18,6 +19,18 @@ const props = {
   onSelectedIndexChange: vi.fn(),
   workingDir: '/workspace',
 };
+
+it('only requests slash commands after a chat has a session', async () => {
+  const { rerender } = render(<MentionPopover {...props} isOpen isSlashCommand />, {
+    wrapper: IntlTestWrapper,
+  });
+  expect(listSlashCommandItems).not.toHaveBeenCalled();
+
+  rerender(<MentionPopover {...props} isOpen isSlashCommand sessionId="current-chat" />);
+  await waitFor(() =>
+    expect(listSlashCommandItems).toHaveBeenCalledExactlyOnceWith('current-chat')
+  );
+});
 
 describe('MentionPopover scan resource limits', () => {
   it('caps filesystem operations across a high-fanout tree', async () => {

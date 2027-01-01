@@ -156,6 +156,7 @@ impl Operation<Session, GooseEffect> for RecipeOperation {
                     Some(metadata) => (metadata.description, metadata.input_hint),
                     None => (String::new(), None),
                 };
+                let source_path = recipe_path.to_string_lossy().into_owned();
                 let mut command = Command::new(name.clone(), description, move |call| {
                     Box::pin(self.run_recipe(
                         name.clone(),
@@ -167,6 +168,8 @@ impl Operation<Session, GooseEffect> for RecipeOperation {
                     ))
                 });
                 command.input_hint = input_hint;
+                command.meta.insert("commandType".into(), "Recipe".into());
+                command.meta.insert("sourcePath".into(), source_path.into());
                 command
             })
             .collect())
