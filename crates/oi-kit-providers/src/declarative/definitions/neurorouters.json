@@ -1,0 +1,16 @@
+{
+  "name": "neurorouters",
+  "engine": "openai",
+  "display_name": "NeuroRouters",
+  "description": "Unified OpenAI-compatible AI gateway providing access to models from Anthropic, OpenAI, Google, DeepSeek, Meta, Qwen, Moonshot and more through one API and balance.",
+  "api_key_env": "NEUROROUTERS_API_KEY",
+  "base_url": "https://neurorouters.com/api/v1",
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "model_doc_link": "https://neurorouters.com/models",
+  "setup_steps": [
+    "Create an account at https://neurorouters.com/register",
+    "Open https://neurorouters.com/billing?activeTab=api_keys and create an API key (starts with nr_)",
+    "Paste the key above as NEUROROUTERS_API_KEY"
+  ]
+}
