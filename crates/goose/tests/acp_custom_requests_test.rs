@@ -2655,6 +2655,386 @@ fn test_app_tool_call_dispatched_in_auto_mode() {
 
 #[test]
 #[serial]
+fn canonical_model_info_uses_unpriced_custom_context_with_an_output_override() {
+    use goose::config::declarative_providers::custom_providers_dir;
+    use serde_json::json;
+
+    let _env = env_lock::lock_env([(
+        "GOOSE_MODEL_OVERRIDES",
+        Some(r#"{"custom_unpriced_gateway":{"private-model":{"max_output_tokens":512}}}"#),
+    )]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let openai = OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await;
+        let conn = AcpServerConnection::new(TestConnectionConfig::default(), openai).await;
+        let dir = custom_providers_dir();
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider_file =
+            tempfile::TempPath::try_from_path(dir.join("custom_unpriced_gateway.json")).unwrap();
+        std::fs::write(
+            &provider_file,
+            json!({
+                "name": "custom_unpriced_gateway",
+                "engine": "openai",
+                "display_name": "Unpriced Gateway",
+                "api_key_env": "",
+                "base_url": "https://example.invalid/v1",
+                "models": [{ "name": "private-model", "context_limit": 8192 }],
+                "requires_auth": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let response = send_custom(
+            conn.cx(),
+            "_goose/unstable/providers/canonical-model-info",
+            json!({ "provider": "custom_unpriced_gateway", "model": "private-model" }),
+        )
+        .await
+        .unwrap();
+        let info = &response["modelInfo"];
+        assert_eq!(info["contextLimit"], 8192, "{response}");
+        assert_eq!(info["maxOutputTokens"], 512);
+        assert!(info.get("inputTokenCost").is_none());
+        assert!(info.get("outputTokenCost").is_none());
+    });
+}
+
+#[test]
+#[serial]
+fn model_switch_during_tool_turn_keeps_request_pricing() {
+    use axum::{routing::post, Json, Router};
+    use goose::config::Config;
+    use goose::session::SessionManager;
+    use serde_json::Value;
+    use std::sync::Mutex;
+    use tokio::sync::Notify;
+
+    const ORIGINAL_MODEL: &str = "gpt-4o";
+    const NEXT_MODEL: &str = "gpt-4o-mini";
+    const TOOL_CALL: &str = concat!(
+        r#"data: {"id":"first","model":"provider-reported-model-id","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"get-code","type":"function","function":{"name":"mcp-fixture__get_code","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}"#,
+        "\n\ndata: [DONE]\n\n"
+    );
+    const ANSWER: &str = concat!(
+        r#"data: {"id":"answer","model":"provider-reported-model-id","choices":[{"index":0,"delta":{"content":"Done"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}"#,
+        "\n\ndata: [DONE]\n\n"
+    );
+
+    let _env = env_lock::lock_env([
+        ("OPENAI_API_KEY", Some("test-key")),
+        ("OPENAI_HOST", None),
+        (
+            "GOOSE_MODEL_OVERRIDES",
+            Some(
+                r#"{"openai":{"gpt-4o":{"pricing":{"input_token_cost":0.125,"output_token_cost":0.25}},"gpt-4o-mini":{"pricing":{"input_token_cost":0,"output_token_cost":0}}}}"#,
+            ),
+        ),
+    ]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(Notify::new());
+        let resume = Arc::new(Notify::new());
+        let router = Router::new().route(
+            "/v1/chat/completions",
+            post({
+                let (requests, started, resume) =
+                    (requests.clone(), started.clone(), resume.clone());
+                move |Json(body): Json<Value>| async move {
+                    let request = {
+                        let mut requests = requests.lock().unwrap();
+                        requests.push(body["model"].as_str().unwrap().to_owned());
+                        requests.len()
+                    };
+                    let response = if request == 1 {
+                        started.notify_one();
+                        resume.notified().await;
+                        TOOL_CALL
+                    } else {
+                        if request == 2 {
+                            assert!(body["messages"].to_string().contains(FAKE_CODE));
+                        }
+                        ANSWER
+                    };
+                    ([("content-type", "text/event-stream")], response)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+        let mcp = McpFixture::new().await;
+        let mut conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                current_model: ORIGINAL_MODEL.into(),
+                mcp_servers: vec![McpServer::Http(McpServerHttp::new("mcp-fixture", &mcp.url))],
+                goose_mode: goose::config::GooseMode::Auto,
+                ..Default::default()
+            },
+            OpenAiFixture::new(vec![], Arc::new(IgnoreSessionId)).await,
+        )
+        .await;
+        Config::global().set_param("OPENAI_HOST", &host).unwrap();
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        let id = session.session_id().0.clone();
+        let prompt = session.prompt("Use the get_code tool", PermissionDecision::Cancel);
+        let switch = async {
+            started.notified().await;
+            conn.set_model(&id, NEXT_MODEL).await.unwrap();
+            resume.notify_one();
+        };
+        let (reply, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(prompt, switch)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply.unwrap().text, "Done");
+        assert_eq!(*requests.lock().unwrap(), [ORIGINAL_MODEL; 2]);
+
+        let sessions = SessionManager::new(conn.data_root());
+        let totals = sessions.get_session_usage_totals(&id).await.unwrap();
+        assert_eq!(totals.accumulated_cost, Some(4.0));
+
+        let reply = session
+            .prompt("Continue with the new model", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert_eq!(reply.text, "Done");
+        assert_eq!(
+            *requests.lock().unwrap(),
+            [ORIGINAL_MODEL, ORIGINAL_MODEL, NEXT_MODEL]
+        );
+        let totals = sessions.get_session_usage_totals(&id).await.unwrap();
+        assert_eq!(totals.accumulated_cost, Some(4.0));
+        server.abort();
+    });
+}
+
+#[test]
+#[serial]
+fn model_overrides_follow_the_selection_and_are_reloaded_on_resume() {
+    use goose::config::Config;
+    use goose::session::SessionManager;
+    use serde_json::json;
+    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let _env = env_lock::lock_env([
+        ("GOOSE_CONTEXT_LIMIT", None::<&str>),
+        ("GOOSE_MAX_TOKENS", None),
+        ("GOOSE_MODEL_OVERRIDES", None),
+        ("OPENAI_API_KEY", Some("test-key")),
+        ("OPENROUTER_API_KEY", Some("test-key")),
+        ("OPENROUTER_HOST", None),
+    ]);
+    write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
+    run_test(async move {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join(goose::config::base::CONFIG_YAML_NAME),
+            DEFAULT_ACP_TEST_CONFIG,
+        )
+        .unwrap();
+        let response = include_str!("acp_test_data/openai_steer_first.txt");
+        let openai = OpenAiFixture::new(
+            vec![
+                (r#""max_tokens":123"#.to_string(), response),
+                (r#""max_tokens":456"#.to_string(), response),
+                (r#""max_tokens":321"#.to_string(), response),
+                (r#""max_tokens":222"#.to_string(), response),
+            ],
+            Arc::new(IgnoreSessionId),
+        )
+        .await;
+        let mut conn = AcpServerConnection::new(
+            TestConnectionConfig {
+                data_root: dir.path().to_path_buf(),
+                current_model: "gpt-4o".to_string(),
+                ..Default::default()
+            },
+            openai,
+        )
+        .await;
+        let config = Config::global();
+        let openrouter = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{ "id": "gpt-4o", "context_length": 128000, "supported_parameters": ["tools"] }]
+            })))
+            .mount(&openrouter)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/chat/completions"))
+            .and(body_partial_json(
+                json!({ "max_tokens": 789, "model": "gpt-4o" }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(response),
+            )
+            .expect(1)
+            .mount(&openrouter)
+            .await;
+        config
+            .set_param("OPENROUTER_HOST", openrouter.uri())
+            .unwrap();
+        config
+            .set_param(
+                "providers",
+                json!({
+                    "openai": { "enabled": true, "configured": true, "model": "gpt-4o" },
+                    "openrouter": { "enabled": true, "configured": true, "model": "gpt-4o" }
+                }),
+            )
+            .unwrap();
+        config.set_param("GOOSE_CONTEXT_LIMIT", 50_000).unwrap();
+        config.set_param("GOOSE_MAX_TOKENS", 456).unwrap();
+        let mut overrides = json!({
+            "openai": {
+                "gpt-4o": {
+                    "context_limit": 64000, "max_output_tokens": 123,
+                    "pricing": { "input_token_cost": 0.00001, "output_token_cost": 0.00002 }
+                },
+                "test-uncatalogued-model": {
+                    "max_output_tokens": 321,
+                    "pricing": { "input_token_cost": 0, "output_token_cost": 0 }
+                }
+            },
+            "openrouter": { "gpt-4o": {
+                "context_limit": 32000, "max_output_tokens": 789,
+                "pricing": { "input_token_cost": 0, "output_token_cost": 0 }
+            } }
+        });
+        config
+            .set_param("GOOSE_MODEL_OVERRIDES", &overrides)
+            .unwrap();
+        let SessionData { mut session, .. } = conn.new_session().await.unwrap();
+        let id = session.session_id().0.clone();
+        let sessions = SessionManager::new(conn.data_root());
+        let context_limit = async |conn: &AcpServerConnection| {
+            let report = send_custom(
+                conn.cx(),
+                "_goose/unstable/context/report",
+                json!({ "sessionId": id }),
+            )
+            .await
+            .unwrap();
+            report["model"]["contextLimit"].as_u64().unwrap()
+        };
+        assert_eq!(
+            sessions
+                .get_session(&id, false)
+                .await
+                .unwrap()
+                .model_config
+                .unwrap()
+                .max_tokens,
+            None
+        );
+        assert_eq!(context_limit(&conn).await, 64_000);
+        let first = session
+            .prompt("Use the known model", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert!(first.text.contains("first response"), "{first:?}");
+        let cost = sessions
+            .get_session_usage_totals(&id)
+            .await
+            .unwrap()
+            .accumulated_cost
+            .unwrap();
+        assert!((cost - 0.0012).abs() < 1e-10, "cost was {cost}");
+
+        conn.set_config_option(&id, "provider", "openrouter")
+            .await
+            .unwrap();
+        assert_eq!(context_limit(&conn).await, 32_000);
+        let same_model = session
+            .prompt("Use the other provider", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert!(same_model.text.contains("first response"), "{same_model:?}");
+        assert_eq!(
+            sessions
+                .get_session_usage_totals(&id)
+                .await
+                .unwrap()
+                .accumulated_cost,
+            Some(cost)
+        );
+        conn.set_config_option(&id, "provider", "openai")
+            .await
+            .unwrap();
+
+        overrides["openai"]["gpt-4o"] = json!({ "context_limit": 64000 });
+        config
+            .set_param("GOOSE_MODEL_OVERRIDES", &overrides)
+            .unwrap();
+        conn.close_session(&id).await.unwrap();
+        let SessionData { mut session, .. } = conn.load_session(&id, vec![]).await.unwrap();
+        let resumed = session
+            .prompt("Use the inherited cap", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert!(resumed.text.contains("first response"), "{resumed:?}");
+        let resumed_cost = sessions
+            .get_session_usage_totals(&id)
+            .await
+            .unwrap()
+            .accumulated_cost
+            .unwrap();
+        assert!(
+            resumed_cost > cost && resumed_cost < cost * 2.0,
+            "cost was {resumed_cost}"
+        );
+
+        conn.set_model(&id, "test-uncatalogued-model")
+            .await
+            .unwrap();
+        assert_eq!(context_limit(&conn).await, 50_000);
+        let switched = session
+            .prompt("Use the new model", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert!(switched.text.contains("first response"), "{switched:?}");
+        assert_eq!(
+            sessions
+                .get_session_usage_totals(&id)
+                .await
+                .unwrap()
+                .accumulated_cost,
+            Some(resumed_cost)
+        );
+
+        let saved = sessions
+            .get_session(&id, false)
+            .await
+            .unwrap()
+            .model_config
+            .unwrap();
+        assert_eq!(saved.max_tokens, None);
+        sessions
+            .update(&id)
+            .model_config(saved.with_max_tokens(Some(222)))
+            .apply()
+            .await
+            .unwrap();
+        conn.close_session(&id).await.unwrap();
+        let SessionData { mut session, .. } = conn.load_session(&id, vec![]).await.unwrap();
+        let explicit = session
+            .prompt("Use the saved cap", PermissionDecision::Cancel)
+            .await
+            .unwrap();
+        assert!(explicit.text.contains("first response"), "{explicit:?}");
+    });
+}
+
+#[test]
+#[serial]
 fn test_custom_context_report() {
     write_acp_global_config(DEFAULT_ACP_TEST_CONFIG);
     run_test(async move {

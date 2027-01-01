@@ -72,6 +72,11 @@ impl<S: MaybeSync> InferenceRequestPreparer<S> for IdentityInferenceRequestPrepa
 
 pub trait InferenceEffect: From<Message> + MaybeSend + 'static {
     fn record_usage(usage: ProviderUsage) -> Self;
+
+    /// The requested model may differ from the model in the provider's response.
+    fn record_request_usage(usage: ProviderUsage, _provider: &str, _model: &str) -> Self {
+        Self::record_usage(usage)
+    }
 }
 
 fn is_thinking(content: &MessageContent) -> bool {
@@ -419,7 +424,13 @@ impl<'a, S: MaybeSync, E: InferenceEffect> InferenceRunner<'a, S, E> {
             .into_iter()
             .map(E::from)
             .collect();
-        effects.extend(output.usage.into_iter().map(E::record_usage));
+        effects.extend(output.usage.into_iter().map(|usage| {
+            E::record_request_usage(
+                usage,
+                self.provider.get_name(),
+                &self.model_config.model_name,
+            )
+        }));
         effects.extend(output.accumulator.into_iter().map(E::from));
         effects
     }

@@ -234,7 +234,13 @@ impl PlatformExtensionContext {
     ) -> Result<oi_kit_providers::model::ModelConfig, String> {
         if let Ok(session) = self.session_manager.get_session(session_id, false).await {
             if let Some(model_config) = session.model_config {
-                return Ok(model_config);
+                let provider_name = session.provider_name.as_deref().unwrap_or_default();
+                return crate::model_config::resolve_output_limit(
+                    provider_name,
+                    &crate::providers::catalog_provider_id(provider_name),
+                    model_config,
+                )
+                .map_err(|error| error.to_string());
             }
         }
 

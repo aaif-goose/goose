@@ -1353,11 +1353,10 @@ impl SummonClient {
         }) {
             parent.unwrap().clone()
         } else {
-            let mut cfg = crate::model_config::model_config_from_user_config_with_session_settings(
+            let mut cfg = crate::model_config::session_model_config_with_inherited_settings(
                 provider_name,
                 &model,
                 parent,
-                None,
                 None,
             )?;
             if let Some(parent) = parent {
@@ -2631,7 +2630,7 @@ You review code."#;
 
     #[tokio::test]
     #[serial]
-    async fn test_resolve_model_config_applies_canonical_limits_to_overridden_model() {
+    async fn overridden_subagent_model_inherits_its_own_output_limit_at_runtime() {
         let _env = env_lock::lock_env([
             ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ("GOOSE_MAX_TOKENS", None::<&str>),
@@ -2646,8 +2645,11 @@ You review code."#;
         let resolved = resolve_with_override(Some(OVERRIDE_MODEL), parent);
 
         assert_eq!(resolved.model_name, OVERRIDE_MODEL);
-        assert_eq!(resolved.max_tokens, overridden.max_tokens);
+        assert_eq!(resolved.max_tokens, None);
         assert_eq!(resolved.reasoning, overridden.reasoning);
+        let effective =
+            crate::model_config::resolve_output_limit(PROVIDER, PROVIDER, resolved).unwrap();
+        assert_eq!(effective.max_tokens, overridden.max_tokens);
     }
 
     #[tokio::test]

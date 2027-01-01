@@ -28,7 +28,7 @@ impl Backend {
         }
     }
 
-    pub async fn context_limit(&self, model: &str) -> Result<usize> {
+    pub async fn context_limit(&self, model: &ModelConfig) -> Result<usize> {
         match self {
             Backend::Provider(provider) => {
                 crate::context_limit::get_context_limit(provider.as_ref(), model).await
@@ -249,6 +249,6 @@ pub fn model_config_for(session: &Session) -> Result<ModelConfig> {
     let model_name = config
         .get_goose_model()
         .map_err(|_| anyhow!("Could not resolve model config: missing model"))?;
-    crate::model_config::model_config_from_user_config(&provider_name, &model_name)
+    crate::model_config::session_model_config_from_user_config(&provider_name, &model_name)
         .map_err(|e| anyhow!("Could not resolve model config: {e}"))
 }

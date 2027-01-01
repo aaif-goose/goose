@@ -1038,6 +1038,7 @@ impl CliSession {
         if provider_unchanged
             && new_model_config.model_name == current_model_config.model_name
             && new_effort == current_effort
+            && new_model_config.max_tokens == current_model_config.max_tokens
         {
             output::goose_mode_message(&format!(
                 "Session already using model '{}' for provider '{}'",
@@ -1046,9 +1047,7 @@ impl CliSession {
             return Ok(());
         }
 
-        let current_context_limit = backend
-            .context_limit(&current_model_config.model_name)
-            .await?;
+        let current_context_limit = backend.context_limit(&current_model_config).await?;
 
         let new_backend = match session_backend(
             &self.services,
@@ -1077,9 +1076,7 @@ impl CliSession {
             return Ok(());
         }
 
-        let new_context_limit = new_backend
-            .context_limit(&new_model_config.model_name)
-            .await?;
+        let new_context_limit = new_backend.context_limit(&new_model_config).await?;
         if new_context_limit < current_context_limit {
             eprintln!(
                 "{}",
@@ -1970,7 +1967,7 @@ impl CliSession {
             .services
             .backend(&self.session_id)
             .await?
-            .context_limit(&model_config.model_name)
+            .context_limit(&model_config)
             .await?;
 
         let config = Config::global();
@@ -2861,7 +2858,7 @@ fn build_switched_model_config(
     model_name: &str,
     current_model_config: &oi_kit_providers::model::ModelConfig,
 ) -> Result<oi_kit_providers::model::ModelConfig> {
-    goose::model_config::model_config_from_user_config(provider_name, model_name)
+    goose::model_config::session_model_config_from_user_config(provider_name, model_name)
         .map(|config| {
             config
                 .with_temperature(current_model_config.temperature)
@@ -3157,8 +3154,11 @@ mod tests {
 
     #[test]
     fn test_build_switched_model_config_rebuilds_target_model_settings() {
+        let root = tempfile::tempdir().unwrap();
         let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", root.path().to_str()),
             ("GOOSE_MAX_TOKENS", None::<&str>),
+            ("GOOSE_MODEL_OVERRIDES", None),
             ("GOOSE_TEMPERATURE", None::<&str>),
             ("GOOSE_CONTEXT_LIMIT", None::<&str>),
             ("GOOSE_TOOLSHIM", None::<&str>),
@@ -3191,12 +3191,14 @@ mod tests {
 
         assert_eq!(switched.model_name, expected.model_name);
         assert_eq!(switched.context_limit, expected.context_limit);
-        assert_eq!(switched.max_tokens, expected.max_tokens);
+        assert_eq!(switched.max_tokens, None);
         assert_eq!(switched.request_params, expected.request_params);
         assert_eq!(switched.reasoning, expected.reasoning);
         assert_eq!(switched.temperature, Some(0.25));
         assert!(switched.toolshim);
         assert_eq!(switched.toolshim_model.as_deref(), Some("qwen2.5-coder"));
+        let effective = goose::model_config::materialize_model_config("openai", switched).unwrap();
+        assert_eq!(effective.max_tokens, expected.max_tokens);
     }
 
     #[test]
@@ -3378,12 +3380,12 @@ mod tests {
         );
     }
 
-    struct StubProvider;
+    struct StubProvider(&'static str);
 
     #[async_trait::async_trait]
     impl Provider for StubProvider {
         fn get_name(&self) -> &str {
-            "stub"
+            self.0
         }
 
         async fn stream(
@@ -3461,13 +3463,49 @@ mod tests {
         let (services, session_id) = services_with_session().await;
         services
             .update_provider(
-                Arc::new(StubProvider),
+                Arc::new(StubProvider("stub")),
                 oi_kit_providers::model::ModelConfig::new("stub-model"),
                 &session_id,
             )
             .await
             .unwrap();
         cli_session(services, session_id, extension_loading, refresh_completions).await
+    }
+
+    #[tokio::test]
+    async fn reselecting_the_current_model_clears_its_saved_output_cap() -> Result<()> {
+        use oi_kit_providers::model::ModelConfig;
+
+        let root = tempfile::tempdir()?;
+        let _guard = env_lock::lock_env([
+            ("GOOSE_PATH_ROOT", root.path().to_str()),
+            ("GOOSE_DISABLE_KEYRING", Some("1")),
+            (
+                "GOOSE_MODEL_OVERRIDES",
+                Some(r#"{"openai":{"gpt-4o":{"max_output_tokens":512}}}"#),
+            ),
+        ]);
+        let (services, session_id) = services_with_session().await;
+        services
+            .update_provider(
+                Arc::new(StubProvider("openai")),
+                ModelConfig::new("gpt-4o").with_max_tokens(Some(128)),
+                &session_id,
+            )
+            .await?;
+        let mut session = cli_session(services.clone(), session_id.clone(), None, false).await;
+        session
+            .handle_model(input::ModelCommandOptions {
+                provider: None,
+                model: Some("gpt-4o".into()),
+            })
+            .await?;
+
+        let saved = services.model_config_for_session(&session_id).await?;
+        assert_eq!(saved.max_tokens, None);
+        let effective = goose::model_config::materialize_model_config("openai", saved)?;
+        assert_eq!(effective.max_tokens, Some(512));
+        Ok(())
     }
 
     #[tokio::test]

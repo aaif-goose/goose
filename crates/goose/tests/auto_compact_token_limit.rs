@@ -71,6 +71,7 @@ async fn effective_trigger_and_agent_execution_follow_the_current_model() -> Res
         ("GOOSE_AUTO_COMPACT_THRESHOLD", None),
         ("GOOSE_AUTO_COMPACT_TOKEN_LIMIT", None),
         ("GOOSE_CONTEXT_LIMIT", None),
+        ("GOOSE_MODEL_OVERRIDES", None),
         ("GOOSE_TOOL_PAIR_SUMMARIZATION", Some("false")),
         ("GOOSE_DISABLE_SESSION_NAMING", Some("true")),
     ]);
@@ -89,6 +90,16 @@ async fn effective_trigger_and_agent_execution_follow_the_current_model() -> Res
             GooseMode::default(),
         )
         .await?;
+
+    config.set_param("GOOSE_CONTEXT_LIMIT", 1_000_000)?;
+    config.set_param(
+        "GOOSE_MODEL_OVERRIDES",
+        serde_json::json!({ "compaction-test": { "1000000": { "context_limit": 200_000 } } }),
+    )?;
+    verify_reply(&services, &session.id, 1_000_000, 160_001, true).await?;
+    config.delete("GOOSE_MODEL_OVERRIDES")?;
+    verify_reply(&services, &session.id, 1_000_000, 160_001, false).await?;
+    config.delete("GOOSE_CONTEXT_LIMIT")?;
 
     for (percentage, cap, context, trigger) in [
         (0.8_f64, 225_000, 1_000_000, 225_000),

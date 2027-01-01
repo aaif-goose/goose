@@ -67,7 +67,9 @@ impl EffectHandler<Session, GooseEffect> for SessionManager {
             effect.ensure_message_ids();
         }
         let compaction = usage::is_compaction(session, effects);
-        usage::enrich(session, effects, compaction);
+        if !compaction {
+            usage::attach_to_last_assistant(effects);
+        }
 
         for effect in effects.iter_mut() {
             match effect {

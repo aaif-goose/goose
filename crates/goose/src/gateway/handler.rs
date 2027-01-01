@@ -333,7 +333,7 @@ impl GatewayHandler {
         }
         if let (Some(ref provider), Ok(model_name)) = (&provider, config.get_goose_model()) {
             if let Ok(model_config) =
-                crate::model_config::model_config_from_user_config(provider, &model_name)
+                crate::model_config::session_model_config_from_user_config(provider, &model_name)
             {
                 update = update.model_config(model_config);
             }
@@ -423,7 +423,7 @@ impl GatewayHandler {
         if let (Some(ref provider), Some(ref model_name)) = (&current_provider, &current_model_name)
         {
             if let Ok(model_config) =
-                crate::model_config::model_config_from_user_config(provider, model_name)
+                crate::model_config::session_model_config_from_user_config(provider, model_name)
             {
                 update = update.model_config(model_config);
             }

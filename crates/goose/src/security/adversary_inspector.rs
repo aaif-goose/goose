@@ -300,6 +300,11 @@ impl AdversaryInspector {
         let conversation = Conversation::new_unvalidated(check_messages);
 
         let model_config = crate::agents::provider_manager::model_config_for(&session)?;
+        let model_config = crate::model_config::resolve_output_limit(
+            provider.get_name(),
+            provider.catalog_provider_id(),
+            model_config,
+        )?;
         let (response, _usage) = crate::session_context::with_session_id(
             Some(session_id.to_string()),
             provider.complete(&model_config, system_prompt, conversation.messages(), &[]),

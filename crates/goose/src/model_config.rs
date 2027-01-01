@@ -19,6 +19,24 @@ pub fn model_config_from_user_config(
     materialize_model_config(provider_name, model)
 }
 
+pub fn session_model_config_from_user_config(
+    provider_name: &str,
+    model_name: impl AsRef<str>,
+) -> Result<ModelConfig> {
+    let model = base_model_config_from_user_config(provider_name, model_name.as_ref())?;
+    materialize_session_model_config(provider_name, model)
+}
+
+pub(crate) fn materialize_session_model_config(
+    provider_name: &str,
+    model: ModelConfig,
+) -> Result<ModelConfig> {
+    // An absent cap is inherited. Keep it absent in the saved selection so
+    // resume can use the current provider/model settings.
+    let explicit_cap = model.max_tokens;
+    Ok(materialize_model_config(provider_name, model)?.with_max_tokens(explicit_cap))
+}
+
 pub async fn resolve_provider_and_model_config(
     config: &Config,
     requested_provider: Option<String>,
@@ -46,19 +64,18 @@ pub async fn resolve_provider_and_model_config(
                 anyhow!("No model selected for {provider}. Select a model to start chatting.")
             }
         })?;
-    let mut model_config = model_config_from_user_config(&provider, &model)?;
+    let mut model_config = session_model_config_from_user_config(&provider, &model)?;
     if let Some(temperature) = recipe_settings.and_then(|s| s.temperature) {
         model_config = model_config.with_temperature(Some(temperature));
     }
     Ok((provider, model_config))
 }
 
-pub fn model_config_from_user_config_with_session_settings(
+pub(crate) fn session_model_config_with_inherited_settings(
     provider_name: &str,
     model_name: impl AsRef<str>,
     previous: Option<&ModelConfig>,
     request_params: Option<HashMap<String, Value>>,
-    _context_limit: Option<usize>,
 ) -> Result<ModelConfig> {
     let config = Config::global();
     let model = base_model_config_from_user_config(provider_name, model_name.as_ref())?;
@@ -66,11 +83,13 @@ pub fn model_config_from_user_config_with_session_settings(
         .with_inherited_session_settings_from(previous, request_params)
         .with_default_thinking_effort(config.get_goose_thinking_effort());
 
-    Ok(apply_canonical_limits(
+    // The destination's inherited limits are resolved when it is used.
+    Ok(resolve_output_limit(
         provider_name,
         &crate::providers::catalog_provider_id(provider_name),
         model,
-    ))
+    )?
+    .with_max_tokens(None))
 }
 
 pub fn materialize_model_config(provider_name: &str, model: ModelConfig) -> Result<ModelConfig> {
@@ -87,11 +106,7 @@ pub(crate) fn materialize_catalog_model_config(
     model: ModelConfig,
 ) -> Result<ModelConfig> {
     let model = materialize_model_config_inner(model, provider_name, true)?;
-    Ok(apply_canonical_limits(
-        provider_name,
-        catalog_provider_id,
-        model,
-    ))
+    resolve_output_limit(provider_name, catalog_provider_id, model)
 }
 
 fn apply_canonical_limits(
@@ -104,6 +119,28 @@ fn apply_canonical_limits(
     } else {
         model.with_canonical_limits(catalog_provider_id)
     }
+}
+
+pub(crate) fn resolve_output_limit(
+    provider_name: &str,
+    catalog_provider_id: &str,
+    mut model: ModelConfig,
+) -> Result<ModelConfig> {
+    if model.max_tokens.is_none() {
+        let config = Config::global();
+        let overrides =
+            crate::config::model_overrides::for_model(config, provider_name, &model.model_name)?;
+        let cap = match overrides.max_output_tokens {
+            Some(cap) => Some(cap),
+            None => config.get_goose_max_tokens()?,
+        };
+        model = model.with_max_tokens(cap);
+    }
+    Ok(apply_canonical_limits(
+        provider_name,
+        catalog_provider_id,
+        model,
+    ))
 }
 
 fn materialize_model_config_inner(
@@ -120,8 +157,6 @@ fn materialize_model_config_inner(
     if model.toolshim && model.toolshim_model.is_none() {
         model = model.with_toolshim_model(get_goose_toolshim_model(config)?);
     }
-
-    model = model.with_default_max_tokens(config.get_goose_max_tokens()?);
 
     if include_default_thinking_effort {
         model = model.with_default_thinking_effort(config.get_goose_thinking_effort());
@@ -157,7 +192,13 @@ pub async fn complete_one_shot(
     messages: &[Message],
     tools: &[Tool],
 ) -> Result<(Message, ProviderUsage), ProviderError> {
-    let one_shot_model_config = one_shot_model_config(model_config.clone());
+    let model_config = resolve_output_limit(
+        provider.get_name(),
+        provider.catalog_provider_id(),
+        model_config.clone(),
+    )
+    .map_err(|error| ProviderError::InvalidValue(error.to_string()))?;
+    let one_shot_model_config = one_shot_model_config(model_config);
 
     crate::session_context::with_session_id(
         Some(session_id.to_string()),
@@ -589,11 +630,10 @@ mod daybreak_tests {
             ),
             ("gpt-4o", None),
         ] {
-            let child = model_config_from_user_config_with_session_settings(
+            let child = session_model_config_with_inherited_settings(
                 OPENAI,
                 model_name,
                 Some(&parent),
-                None,
                 None,
             )
             .unwrap();
