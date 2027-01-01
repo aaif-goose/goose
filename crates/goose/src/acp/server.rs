@@ -18,8 +18,8 @@ use crate::agents::state_machine::{
     has_unapplied_tool_confirmation_response, pending_tool_confirmations,
 };
 use crate::agents::{
-    Attachment, ExtensionConfig, ExtensionLoadResult, GoosePlatform, SessionConfig,
-    StateMachineServices, StateMachineServicesConfig,
+    Attachment, ExtensionConfig, ExtensionLoadResult, GoosePlatform, SessionAttachments,
+    SessionConfig, StateMachineServices, StateMachineServicesConfig,
 };
 use crate::config::base::CONFIG_YAML_NAME;
 use crate::config::extensions::{configured_enabled_state, get_enabled_extensions_with_config};
@@ -707,6 +707,101 @@ fn resolve_default_provider_model_config(
     Ok((resolved_provider, resolved_model_config))
 }
 
+const ATTACHMENT_META_KEY: &str = "attachment";
+const GOOSE_META_KEY: &str = "goose";
+
+#[derive(Debug, Clone)]
+pub(crate) enum PromptAttachment {
+    Attached {
+        id: String,
+        name: String,
+        path: PathBuf,
+    },
+    Unavailable {
+        name: String,
+        reason: String,
+    },
+}
+
+fn is_attachment_resource_link(link: &ResourceLink) -> bool {
+    link.meta
+        .as_ref()
+        .and_then(|meta| meta.get(GOOSE_META_KEY))
+        .and_then(|goose| goose.get(ATTACHMENT_META_KEY))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+pub(crate) fn register_prompt_attachments(
+    attachments: &SessionAttachments,
+    session_id: &str,
+    prompt: &[ContentBlock],
+    cancel: Option<&CancellationToken>,
+) -> Vec<Option<PromptAttachment>> {
+    prompt
+        .iter()
+        .map(|block| match block {
+            ContentBlock::ResourceLink(link) if is_attachment_resource_link(link) => Some(
+                register_prompt_attachment(attachments, session_id, link, cancel),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+fn register_prompt_attachment(
+    attachments: &SessionAttachments,
+    session_id: &str,
+    link: &ResourceLink,
+    cancel: Option<&CancellationToken>,
+) -> PromptAttachment {
+    let path = Url::parse(&link.uri)
+        .ok()
+        .filter(|url| url.scheme() == "file")
+        .and_then(|url| url.to_file_path().ok());
+    let Some(path) = path else {
+        return PromptAttachment::Unavailable {
+            name: link.name.clone(),
+            reason: "only local file:// attachments are supported".to_string(),
+        };
+    };
+    let attached = match cancel {
+        Some(token) => {
+            attachments.attach_cancellable(session_id, &link.name, &path, &|| token.is_cancelled())
+        }
+        None => attachments.attach(session_id, &link.name, &path),
+    };
+    match attached {
+        Ok(grant) => PromptAttachment::Attached {
+            id: grant.id.clone(),
+            name: grant.name.clone(),
+            path: grant.path.clone(),
+        },
+        Err(error) => PromptAttachment::Unavailable {
+            name: link.name.clone(),
+            reason: error.to_string(),
+        },
+    }
+}
+
+fn quoted(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn render_prompt_attachment(attachment: &PromptAttachment) -> String {
+    match attachment {
+        PromptAttachment::Attached { id, name, path } => format!(
+            "\n\n[Attached file {} (attachment_id: {id}, path: {}). Use the read_attachment tool with this attachment_id to read it.]\n\n",
+            quoted(name),
+            quoted(&path.to_string_lossy())
+        ),
+        PromptAttachment::Unavailable { name, reason } => format!(
+            "\n\n[Attached file {} could not be attached: {reason}.]\n\n",
+            quoted(name)
+        ),
+    }
+}
+
 fn render_resource_link(link: &ResourceLink) -> String {
     let inlined_file = Url::parse(&link.uri)
         .ok()
@@ -1333,9 +1428,17 @@ impl AcpConnection {
     }
 
     /// Convert ACP prompt content blocks into a user message.
+    #[cfg(test)]
     pub(crate) fn convert_acp_prompt_to_message(prompt: &[ContentBlock]) -> Message {
+        Self::convert_acp_prompt_to_message_with_attachments(prompt, &[])
+    }
+
+    pub(crate) fn convert_acp_prompt_to_message_with_attachments(
+        prompt: &[ContentBlock],
+        attachments: &[Option<PromptAttachment>],
+    ) -> Message {
         let mut message = Message::user();
-        for block in prompt {
+        for (index, block) in prompt.iter().enumerate() {
             match block {
                 ContentBlock::Text(text) => {
                     let annotated = annotated_prompt_text(&text.text, text.annotations.as_ref());
@@ -1361,7 +1464,10 @@ impl AcpConnection {
                     }
                 }
                 ContentBlock::ResourceLink(link) => {
-                    let text = render_resource_link(link);
+                    let text = match attachments.get(index).and_then(Option::as_ref) {
+                        Some(attachment) => render_prompt_attachment(attachment),
+                        None => render_resource_link(link),
+                    };
                     message = message.with_content(MessageContent::Text(annotated_prompt_text(
                         &text,
                         link.annotations.as_ref(),
@@ -2300,6 +2406,25 @@ impl AcpConnection {
         self.handle_load_session(cx, args).await
     }
 
+    /// Hash and register prompt attachments off the async executor so a large file
+    /// or slow mount does not hold a worker, and let the run's cancel token stop the scan.
+    async fn scan_prompt_attachments(
+        attachments: Arc<SessionAttachments>,
+        session_id: String,
+        prompt: Vec<ContentBlock>,
+        cancel_token: CancellationToken,
+    ) -> Vec<Option<PromptAttachment>> {
+        let blocks = prompt.len();
+        tokio::task::spawn_blocking(move || {
+            register_prompt_attachments(&attachments, &session_id, &prompt, Some(&cancel_token))
+        })
+        .await
+        .unwrap_or_else(|error| {
+            warn!(%error, "attachment scan failed");
+            vec![None; blocks]
+        })
+    }
+
     async fn on_prompt(
         &self,
         cx: &ConnectionTo<Client>,
@@ -2348,7 +2473,20 @@ impl AcpConnection {
             return Err(error);
         }
 
-        let user_message = Self::convert_acp_prompt_to_message(&args.prompt);
+        let prompt_attachments = Self::scan_prompt_attachments(
+            Arc::clone(&self.services.attachments),
+            session_id.clone(),
+            args.prompt.clone(),
+            cancel_token.clone(),
+        )
+        .await;
+        if cancel_token.is_cancelled() {
+            self.clear_active_run(&session_id, &run_id).await;
+            Self::send_active_run_update(cx, &args.session_id, None)?;
+            return Ok(PromptResponse::new(StopReason::Cancelled));
+        }
+        let user_message =
+            Self::convert_acp_prompt_to_message_with_attachments(&args.prompt, &prompt_attachments);
         // Without a valid client traceparent, start a new trace instead of adopting the
         // ambient span, which every prompt on the connection shares. The client's trace
         // context must stay attached while the turn's spans and tool calls are polled.
@@ -2412,7 +2550,15 @@ impl AcpConnection {
             .require_active_run(&req.session_id, &req.expected_run_id)
             .await?;
 
-        let message = Self::convert_acp_prompt_to_message(&req.prompt);
+        let prompt_attachments = Self::scan_prompt_attachments(
+            Arc::clone(&self.services.attachments),
+            req.session_id.clone(),
+            req.prompt.clone(),
+            CancellationToken::new(),
+        )
+        .await;
+        let message =
+            Self::convert_acp_prompt_to_message_with_attachments(&req.prompt, &prompt_attachments);
         if message.content.is_empty() {
             return Err(agent_client_protocol::Error::invalid_params()
                 .data("prompt must contain steerable content"));
@@ -3381,6 +3527,120 @@ print(\"hello, world\")
         assert!(content.contains("Tell me what is inside"));
         assert!(content.contains("\"name\":\"logs\""));
         assert!(content.contains(&serde_json::to_string(&uri).unwrap()));
+    }
+
+    fn marked_attachment_link(name: &str, path: &Path) -> ResourceLink {
+        let uri = Url::from_file_path(path).unwrap().to_string();
+        let meta = serde_json::json!({ "goose": { "attachment": true } })
+            .as_object()
+            .unwrap()
+            .clone();
+        ResourceLink::new(name, uri).meta(Some(meta))
+    }
+
+    #[test]
+    fn convert_acp_prompt_registers_marked_attachment_without_inlining() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "attached secret contents").unwrap();
+        let attachments = SessionAttachments::new();
+        let prompt = vec![
+            ContentBlock::Text(TextContent::new("Read this")),
+            ContentBlock::ResourceLink(marked_attachment_link("notes.txt", &path)),
+        ];
+
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
+        let message =
+            AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+        let content = message.agent_visible_content().as_concat_text();
+
+        let Some(Some(PromptAttachment::Attached { id, .. })) = registered.get(1) else {
+            panic!("expected an issued attachment");
+        };
+        assert!(attachments.contains("session-a", id));
+        assert!(content.contains(id));
+        assert!(content.contains("notes.txt"));
+        assert!(content.contains("read_attachment"));
+        assert!(!content.contains("attached secret contents"));
+    }
+
+    #[test]
+    fn unmarked_resource_link_keeps_existing_rendering_and_grants_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "plain linked contents").unwrap();
+        let uri = Url::from_file_path(&path).unwrap().to_string();
+        let attachments = SessionAttachments::new();
+        let prompt = vec![
+            ContentBlock::Text(TextContent::new("look")),
+            ContentBlock::ResourceLink(ResourceLink::new("notes.txt", uri)),
+        ];
+
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
+        let message =
+            AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+
+        assert!(registered.iter().all(Option::is_none));
+        assert!(message
+            .agent_visible_content()
+            .as_concat_text()
+            .contains("plain linked contents"));
+    }
+
+    #[test]
+    fn typed_path_in_prompt_text_is_not_an_attachment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "typed path contents").unwrap();
+        let attachments = SessionAttachments::new();
+        let prompt = vec![ContentBlock::Text(TextContent::new(format!(
+            "Read {}",
+            path.display()
+        )))];
+
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
+        let message =
+            AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+
+        assert!(registered.iter().all(Option::is_none));
+        assert!(message
+            .agent_visible_content()
+            .as_concat_text()
+            .contains(&path.display().to_string()));
+    }
+
+    #[test]
+    fn marked_attachment_for_missing_or_non_file_uri_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.txt");
+        let attachments = SessionAttachments::new();
+        let prompt = vec![
+            ContentBlock::ResourceLink(marked_attachment_link("missing.txt", &missing)),
+            ContentBlock::ResourceLink(
+                ResourceLink::new("docs", "https://example.invalid/docs").meta(Some(
+                    serde_json::json!({ "goose": { "attachment": true } })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                )),
+            ),
+        ];
+
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
+        let message =
+            AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+        let content = message.agent_visible_content().as_concat_text();
+
+        assert!(matches!(
+            registered[0],
+            Some(PromptAttachment::Unavailable { .. })
+        ));
+        assert!(matches!(
+            registered[1],
+            Some(PromptAttachment::Unavailable { .. })
+        ));
+        assert!(content.contains("could not be attached"));
+        assert!(!content.contains("att_"));
     }
 
     #[test]

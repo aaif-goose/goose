@@ -57,6 +57,18 @@ export function messageToAcpPromptContent(message: Message): ContentBlock[] {
           ...(content.annotations ? { annotations: content.annotations } : {}),
         });
         break;
+      case 'resource_link':
+        prompt.push({
+          type: 'resource_link',
+          uri: content.uri,
+          name: content.name,
+          ...(content.description ? { description: content.description } : {}),
+          ...(content.mimeType ? { mimeType: content.mimeType } : {}),
+          ...(content.size !== undefined ? { size: content.size } : {}),
+          ...(content.title ? { title: content.title } : {}),
+          ...(content._meta ? { _meta: content._meta } : {}),
+        });
+        break;
     }
   }
 

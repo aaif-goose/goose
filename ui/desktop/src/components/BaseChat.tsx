@@ -25,6 +25,7 @@ import type { Recipe } from '../recipe';
 import RecipeActivities from './recipes/RecipeActivities';
 import {
   getTextAndImageContent,
+  type AttachmentData,
   type ImageData,
   type Message,
   type UserInput,
@@ -379,9 +380,11 @@ export default function BaseChat({
         shouldStartAgent: boolean;
         editedMessage: string;
         editedImages: ImageData[];
+        editedAttachments?: AttachmentData[];
       }>;
       window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
-      const { newSessionId, shouldStartAgent, editedMessage, editedImages } = customEvent.detail;
+      const { newSessionId, shouldStartAgent, editedMessage, editedImages, editedAttachments } =
+        customEvent.detail;
 
       const params = new URLSearchParams();
       params.set('resumeSessionId', newSessionId);
@@ -392,7 +395,11 @@ export default function BaseChat({
       navigate(`/pair?${params.toString()}`, {
         state: {
           disableAnimation: true,
-          initialMessage: { msg: editedMessage, images: editedImages },
+          initialMessage: {
+            msg: editedMessage,
+            images: editedImages,
+            ...(editedAttachments?.length ? { attachments: editedAttachments } : {}),
+          },
         },
       });
     };

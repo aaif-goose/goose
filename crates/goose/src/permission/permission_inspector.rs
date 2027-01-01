@@ -1,5 +1,6 @@
 use crate::agents::platform_extensions::MANAGE_EXTENSIONS_TOOL_NAME_COMPLETE;
 use crate::agents::provider_manager::ProviderManager;
+use crate::agents::{SessionAttachments, ATTACHMENT_ID_PARAM, READ_ATTACHMENT_TOOL_NAME};
 use crate::config::permission::PermissionLevel;
 use crate::config::{GooseMode, PermissionManager};
 use crate::conversation::message::{Message, ToolRequest};
@@ -16,7 +17,27 @@ pub struct PermissionInspector {
     pub permission_manager: Arc<PermissionManager>,
     providers: Arc<ProviderManager>,
     session_manager: Arc<crate::session::SessionManager>,
+    attachments: Arc<SessionAttachments>,
     readonly_tools: RwLock<HashSet<String>>,
+}
+
+fn is_session_attachment_read(
+    attachments: &SessionAttachments,
+    session_id: &str,
+    tool_call: &rmcp::model::CallToolRequestParams,
+) -> bool {
+    if tool_call.name.as_ref() != READ_ATTACHMENT_TOOL_NAME {
+        return false;
+    }
+    let Some(attachment_id) = tool_call
+        .arguments
+        .as_ref()
+        .and_then(|arguments| arguments.get(ATTACHMENT_ID_PARAM))
+        .and_then(serde_json::Value::as_str)
+    else {
+        return false;
+    };
+    attachments.contains(session_id, attachment_id)
 }
 
 fn cache_non_readonly_decision(
@@ -38,11 +59,13 @@ impl PermissionInspector {
         permission_manager: Arc<PermissionManager>,
         providers: Arc<ProviderManager>,
         session_manager: Arc<crate::session::SessionManager>,
+        attachments: Arc<SessionAttachments>,
     ) -> Self {
         Self {
             permission_manager,
             providers,
             session_manager,
+            attachments,
             readonly_tools: RwLock::new(HashSet::new()),
         }
     }
@@ -155,6 +178,8 @@ impl ToolInspector for PermissionInspector {
         for request in tool_requests {
             if let Ok(tool_call) = &request.tool_call {
                 let tool_name = &tool_call.name;
+                let attachment_read =
+                    is_session_attachment_read(&self.attachments, session_id, tool_call);
 
                 let action = match goose_mode {
                     GooseMode::Auto => InspectionAction::Allow,
@@ -168,9 +193,11 @@ impl ToolInspector for PermissionInspector {
                                     InspectionAction::RequireApproval(None)
                                 }
                             }
-                        // 2. Check for a read-only annotation in SmartApprove mode
-                        } else if goose_mode == GooseMode::SmartApprove
-                            && self.is_readonly_annotated_tool(tool_name)
+                        // 2. Reading a file the user attached in this session needs no second consent;
+                        // read-only annotated tools are allowed in SmartApprove mode.
+                        } else if attachment_read
+                            || (goose_mode == GooseMode::SmartApprove
+                                && self.is_readonly_annotated_tool(tool_name))
                         {
                             InspectionAction::Allow
                         // 3. Special case for extension management
@@ -198,6 +225,8 @@ impl ToolInspector for PermissionInspector {
                     InspectionAction::Allow => {
                         if goose_mode == GooseMode::Auto {
                             "Auto mode - all tools approved".to_string()
+                        } else if attachment_read {
+                            "User attached this file in this session".to_string()
                         } else if self.is_readonly_annotated_tool(tool_name) {
                             "Tool annotated as read-only".to_string()
                         } else {
@@ -296,8 +325,12 @@ mod tests {
         let session_manager = Arc::new(crate::session::SessionManager::new(
             tempfile::tempdir().unwrap().keep(),
         ));
-        let inspector =
-            PermissionInspector::new(Arc::clone(&pm), Default::default(), session_manager);
+        let inspector = PermissionInspector::new(
+            Arc::clone(&pm),
+            Default::default(),
+            session_manager,
+            Arc::new(SessionAttachments::new()),
+        );
         if smart_approved {
             *inspector.readonly_tools.write().unwrap() = ["tool".to_string()].into_iter().collect();
         }
@@ -393,5 +426,238 @@ mod tests {
             pm.get_smart_approve_permission("multipurpose"),
             Some(PermissionLevel::AskBefore)
         );
+    }
+
+    fn attach_file(
+        attachments: &SessionAttachments,
+        session_id: &str,
+        content: &str,
+    ) -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("attached.txt");
+        std::fs::write(&path, content).unwrap();
+        let grant = attachments
+            .attach(session_id, "attached.txt", &path)
+            .unwrap();
+        (dir, grant.id.clone())
+    }
+
+    async fn inspect_request(
+        mode: GooseMode,
+        session_id: &str,
+        attachments: Arc<SessionAttachments>,
+        tool_name: &str,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    ) -> InspectionResult {
+        let pm = Arc::new(PermissionManager::new(tempfile::tempdir().unwrap().keep()));
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            tempfile::tempdir().unwrap().keep(),
+        ));
+        let inspector =
+            PermissionInspector::new(pm, Default::default(), session_manager, attachments);
+        let req = ToolRequest {
+            id: "req".into(),
+            tool_call: Ok(
+                CallToolRequestParams::new(tool_name.to_string()).with_arguments(arguments)
+            ),
+            metadata: None,
+            tool_meta: None,
+        };
+        let mut results = inspector
+            .inspect(session_id, &[req], &[], mode)
+            .await
+            .unwrap();
+        results.remove(0)
+    }
+
+    fn read_attachment_arguments(
+        attachment_id: &str,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut arguments = serde_json::Map::new();
+        arguments.insert(
+            ATTACHMENT_ID_PARAM.to_string(),
+            serde_json::Value::String(attachment_id.to_string()),
+        );
+        arguments
+    }
+
+    #[tokio::test]
+    async fn approve_mode_allows_reading_an_attached_file_in_its_session() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (_dir, id) = attach_file(&attachments, "session-a", "attached contents");
+
+        let result = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            read_attachment_arguments(&id),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::Allow);
+        assert_eq!(result.reason, "User attached this file in this session");
+    }
+
+    #[tokio::test]
+    async fn smart_approve_allows_reading_an_attached_file_without_approval() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (_dir, id) = attach_file(&attachments, "session-a", "attached contents");
+
+        let result = inspect_request(
+            GooseMode::SmartApprove,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            read_attachment_arguments(&id),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::Allow);
+        assert_eq!(result.reason, "User attached this file in this session");
+    }
+
+    #[tokio::test]
+    async fn approve_mode_requires_approval_for_an_unknown_attachment_id() {
+        let attachments = Arc::new(SessionAttachments::new());
+
+        let result = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            read_attachment_arguments("att_unknown"),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::RequireApproval(None));
+    }
+
+    #[tokio::test]
+    async fn approve_mode_requires_approval_for_a_missing_attachment_id() {
+        let attachments = Arc::new(SessionAttachments::new());
+
+        let result = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            object!({}),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::RequireApproval(None));
+    }
+
+    #[tokio::test]
+    async fn attachment_id_from_another_session_is_not_allowed() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (_dir, id) = attach_file(&attachments, "session-a", "session a contents");
+
+        let result = inspect_request(
+            GooseMode::Approve,
+            "session-b",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            read_attachment_arguments(&id),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::RequireApproval(None));
+    }
+
+    #[tokio::test]
+    async fn cleared_session_attachment_requires_approval_again() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (_dir, id) = attach_file(&attachments, "session-a", "attached contents");
+        attachments.clear_session("session-a");
+
+        let result = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            read_attachment_arguments(&id),
+        )
+        .await;
+
+        assert_eq!(result.action, InspectionAction::RequireApproval(None));
+    }
+
+    #[tokio::test]
+    async fn attachment_grant_does_not_widen_to_shell_or_write() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (dir, _id) = attach_file(&attachments, "session-a", "attached contents");
+        let path = dir.path().join("attached.txt");
+
+        let shell = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            "shell",
+            serde_json::json!({ "command": format!("cat {}", path.display()) })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .await;
+        let write = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            "write",
+            serde_json::json!({ "path": path.display().to_string(), "content": "changed" })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .await;
+        let mut path_arguments = serde_json::Map::new();
+        path_arguments.insert(
+            ATTACHMENT_ID_PARAM.to_string(),
+            serde_json::Value::String(path.display().to_string()),
+        );
+        let reader_with_path = inspect_request(
+            GooseMode::Approve,
+            "session-a",
+            Arc::clone(&attachments),
+            READ_ATTACHMENT_TOOL_NAME,
+            path_arguments,
+        )
+        .await;
+
+        assert_eq!(shell.action, InspectionAction::RequireApproval(None));
+        assert_eq!(write.action, InspectionAction::RequireApproval(None));
+        assert_eq!(
+            reader_with_path.action,
+            InspectionAction::RequireApproval(None)
+        );
+    }
+
+    #[tokio::test]
+    async fn user_permission_still_overrides_attachment_allow() {
+        let attachments = Arc::new(SessionAttachments::new());
+        let (_dir, id) = attach_file(&attachments, "session-a", "attached contents");
+        let pm = Arc::new(PermissionManager::new(tempfile::tempdir().unwrap().keep()));
+        pm.update_user_permission(READ_ATTACHMENT_TOOL_NAME, PermissionLevel::NeverAllow);
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            tempfile::tempdir().unwrap().keep(),
+        ));
+        let inspector =
+            PermissionInspector::new(pm, Default::default(), session_manager, attachments);
+        let req = ToolRequest {
+            id: "req".into(),
+            tool_call: Ok(CallToolRequestParams::new(READ_ATTACHMENT_TOOL_NAME)
+                .with_arguments(read_attachment_arguments(&id))),
+            metadata: None,
+            tool_meta: None,
+        };
+
+        let mut results = inspector
+            .inspect("session-a", &[req], &[], GooseMode::Approve)
+            .await
+            .unwrap();
+
+        assert_eq!(results.remove(0).action, InspectionAction::Deny);
     }
 }

@@ -1695,3 +1695,118 @@ async fn a_finished_turn_gives_its_place_to_the_session_opened_meanwhile() -> Re
     assert!(!services.runtime.is_attached(&session_id, 1));
     Ok(())
 }
+
+fn marked_attachment_prompt(path: &std::path::Path, name: &str) -> Vec<AcpContentBlock> {
+    let uri = url::Url::from_file_path(path).unwrap().to_string();
+    let meta = serde_json::json!({ "goose": { "attachment": true } })
+        .as_object()
+        .unwrap()
+        .clone();
+    vec![
+        AcpContentBlock::Text(AcpTextContent::new("Please read the attached file")),
+        AcpContentBlock::ResourceLink(ResourceLink::new(name, uri).meta(Some(meta))),
+    ]
+}
+
+fn attachment_id(registered: &[Option<crate::acp::server::PromptAttachment>]) -> String {
+    match registered.get(1).and_then(Option::as_ref) {
+        Some(crate::acp::server::PromptAttachment::Attached { id, .. }) => id.clone(),
+        other => panic!("expected an issued attachment, got {other:?}"),
+    }
+}
+
+fn tool_result_texts(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(|content| match content {
+            MessageContent::ToolResponse(response) => {
+                response.tool_result.as_ref().ok().map(|result| {
+                    result
+                        .content
+                        .iter()
+                        .filter_map(|block| block.as_text().map(|text| text.text.clone()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn attached_file_is_read_without_approval_in_approve_mode() -> Result<()> {
+    let (services, api, session_id, temp_dir) = agent_with_dummy_api().await?;
+    enable_developer(&services, &session_id).await?;
+    services
+        .update_goose_mode(GooseMode::Approve, &session_id)
+        .await?;
+    let path = temp_dir.path().join("attached.txt");
+    std::fs::write(&path, "attached contents")?;
+    let prompt = marked_attachment_prompt(&path, "attached.txt");
+    let registered = crate::acp::server::register_prompt_attachments(
+        &services.attachments,
+        &session_id,
+        &prompt,
+        None,
+    );
+    let id = attachment_id(&registered);
+    let message =
+        AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+
+    api.on("Please read the attached file")
+        .call("read_attachment", json!({ "attachment_id": id }));
+    api.on("attached contents")
+        .reply("I read the attached file");
+    let messages = reply_messages(&services, session_id.clone(), message).await?;
+
+    assert!(
+        confirmation_ids(&messages).is_empty(),
+        "attached file should not ask for approval: {messages:?}"
+    );
+    let results = tool_result_texts(&messages);
+    assert!(
+        results
+            .iter()
+            .any(|text| text.contains("attached contents")),
+        "expected attachment contents in tool results: {results:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replaced_attached_file_is_refused_without_silently_granting_new_contents() -> Result<()> {
+    let (services, api, session_id, temp_dir) = agent_with_dummy_api().await?;
+    enable_developer(&services, &session_id).await?;
+    services
+        .update_goose_mode(GooseMode::Approve, &session_id)
+        .await?;
+    let path = temp_dir.path().join("attached.txt");
+    std::fs::write(&path, "original contents")?;
+    let prompt = marked_attachment_prompt(&path, "attached.txt");
+    let registered = crate::acp::server::register_prompt_attachments(
+        &services.attachments,
+        &session_id,
+        &prompt,
+        None,
+    );
+    let id = attachment_id(&registered);
+    let message =
+        AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
+    std::fs::write(&path, "replaced secret")?;
+
+    api.on("Please read the attached file")
+        .call("read_attachment", json!({ "attachment_id": id }));
+    api.on("changed since it was attached")
+        .reply("the file changed");
+    let messages = reply_messages(&services, session_id.clone(), message).await?;
+
+    assert!(confirmation_ids(&messages).is_empty());
+    let results = tool_result_texts(&messages);
+    assert!(results
+        .iter()
+        .any(|text| text.contains("changed since it was attached")));
+    assert!(!results.iter().any(|text| text.contains("replaced secret")));
+    Ok(())
+}

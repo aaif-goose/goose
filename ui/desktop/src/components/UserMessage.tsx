@@ -2,8 +2,11 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import ImagePreview from './ImagePreview';
 import MarkdownContent from './MarkdownContent';
 import {
+  attachmentNamesFromMessage,
+  attachmentsFromMessage,
   getTextAndImageContent,
   imageDataFromMessage,
+  type AttachmentData,
   type ImageData,
   type Message,
 } from '../types/message';
@@ -93,7 +96,8 @@ interface UserMessageProps {
     messageId: string,
     newContent: string,
     editType: 'fork' | 'edit',
-    retainedImages: ImageData[]
+    retainedImages: ImageData[],
+    attachments: AttachmentData[]
   ) => void;
 }
 
@@ -106,6 +110,7 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
   const [error, setError] = useState<string | null>(null);
 
   const { textContent, imagePaths } = getTextAndImageContent(message);
+  const attachmentNames = attachmentNamesFromMessage(message);
   const timestamp = formatMessageTimestamp(message.created);
   const messageDir = getTextDirection(textContent) ?? undefined;
   const editDir = getTextDirection(editContent) ?? undefined;
@@ -167,8 +172,13 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
   const handleSave = useCallback(
     (editType: 'fork' | 'edit') => {
       const retainedImages = messageImages.filter((_, index) => !removedImageIndices.has(index));
+      const attachments = attachmentsFromMessage(message);
 
-      if (editContent.trim().length === 0 && retainedImages.length === 0) {
+      if (
+        editContent.trim().length === 0 &&
+        retainedImages.length === 0 &&
+        attachments.length === 0
+      ) {
         setError(intl.formatMessage(i18n.emptyError));
         return;
       }
@@ -184,18 +194,10 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
       }
 
       if (onMessageUpdate && message.id) {
-        onMessageUpdate(message.id, editContent, editType, retainedImages);
+        onMessageUpdate(message.id, editContent, editType, retainedImages, attachments);
       }
     },
-    [
-      editContent,
-      textContent,
-      onMessageUpdate,
-      message.id,
-      intl,
-      messageImages,
-      removedImageIndices,
-    ]
+    [editContent, textContent, onMessageUpdate, message, intl, messageImages, removedImageIndices]
   );
 
   const handleCancel = useCallback(() => {
@@ -344,6 +346,19 @@ function UserMessage({ message, onMessageUpdate }: UserMessageProps) {
                   <div className="flex flex-wrap gap-2 mt-2">
                     {imagePaths.map((imagePath, index) => (
                       <ImagePreview key={index} src={imagePath} />
+                    ))}
+                  </div>
+                )}
+
+                {attachmentNames.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {attachmentNames.map((name, index) => (
+                      <span
+                        key={index}
+                        className="inline-flex items-center rounded-md border border-border-primary bg-background-secondary px-2 py-1 text-xs text-text-primary"
+                      >
+                        {name}
+                      </span>
                     ))}
                   </div>
                 )}

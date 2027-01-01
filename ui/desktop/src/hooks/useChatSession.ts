@@ -9,6 +9,7 @@ import type { Session } from '../types/session';
 
 import {
   createUserMessage,
+  type AttachmentData,
   type ImageData,
   type Message,
   type NotificationEvent,
@@ -170,7 +171,7 @@ export function useChatSession({
         return;
       }
 
-      const { msg: userMessage, images } = input;
+      const { msg: userMessage, images, attachments = [] } = input;
       const currentSnapshot = getCurrentSnapshot();
 
       if (
@@ -186,7 +187,8 @@ export function useChatSession({
 
       const currentMessages = currentSnapshot.messages;
       const hasExistingMessages = currentMessages.length > 0;
-      const hasNewMessage = userMessage.trim().length > 0 || images.length > 0;
+      const hasNewMessage =
+        userMessage.trim().length > 0 || images.length > 0 || attachments.length > 0;
       const clearsConversation = hasNewMessage && isClearCommand(userMessage);
 
       if (!hasNewMessage && !hasExistingMessages) {
@@ -205,7 +207,9 @@ export function useChatSession({
         return;
       }
 
-      const newMessage = hasNewMessage ? createUserMessage(userMessage, images) : lastMessage;
+      const newMessage = hasNewMessage
+        ? createUserMessage(userMessage, images, attachments)
+        : lastMessage;
       const messagesForStore = clearsConversation
         ? []
         : hasNewMessage
@@ -223,15 +227,16 @@ export function useChatSession({
 
   const onSteerQueuedMessage = useCallback(
     async (input: UserInput): Promise<boolean> => {
-      const { msg: userMessage, images } = input;
+      const { msg: userMessage, images, attachments = [] } = input;
       const hasTextContent = userMessage.trim().length > 0;
-      const hasNewMessage = hasTextContent || images.length > 0;
+      const hasNewMessage = hasTextContent || images.length > 0 || attachments.length > 0;
       if (!hasNewMessage) {
         return false;
       }
 
       // ACP confirms picked-up steers with user text chunks; image-only steers cannot confirm pickup.
-      if (!hasTextContent) {
+      // Attached documents arrive as textual attachment references on the server, so they can steer.
+      if (!hasTextContent && attachments.length === 0) {
         return false;
       }
 
@@ -247,7 +252,7 @@ export function useChatSession({
       }
 
       try {
-        const steeredMessage = createUserMessage(userMessage, images);
+        const steeredMessage = createUserMessage(userMessage, images, attachments);
         const response = await acpSteerSession(sessionId, steeredMessage, activeRunId);
         const localSteerMessage: Message = {
           ...steeredMessage,
@@ -304,7 +309,8 @@ export function useChatSession({
       messageId: string,
       newContent: string,
       editType: 'fork' | 'edit',
-      retainedImages: ImageData[]
+      retainedImages: ImageData[],
+      attachments: AttachmentData[] = []
     ) => {
       try {
         await acpChatSessionController.updateMessage(
@@ -313,6 +319,7 @@ export function useChatSession({
           newContent,
           editType,
           retainedImages,
+          attachments,
           {
             getCurrentSnapshot,
             onFinish,

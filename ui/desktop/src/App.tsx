@@ -21,6 +21,7 @@ import { acpChatSessionStore } from './acp/chatSessionStore';
 import { ChatType } from './types/chat';
 import Hub from './components/Hub';
 import { UserInput } from './types/message';
+import type { DroppedFile } from './hooks/useFileDrop';
 
 interface PairRouteState {
   resumeSessionId?: string;
@@ -67,13 +68,15 @@ function PageViewTracker() {
 // Route Components
 const HubRouteWrapper = ({
   draftRef,
+  filesRef,
   liveVoice,
 }: {
   draftRef: RefObject<string>;
+  filesRef: RefObject<DroppedFile[]>;
   liveVoice: LiveVoiceController;
 }) => {
   const setView = useNavigation();
-  return <Hub setView={setView} draftRef={draftRef} liveVoice={liveVoice} />;
+  return <Hub setView={setView} draftRef={draftRef} filesRef={filesRef} liveVoice={liveVoice} />;
 };
 
 export function resolveSessionInitialMessage(
@@ -359,6 +362,7 @@ export function AppInner() {
   // here so it outlives that unmount, and in a ref rather than state because nothing
   // above the outlet has to render on a keystroke.
   const hubDraftRef = useRef('');
+  const hubFilesRef = useRef<DroppedFile[]>([]);
 
   const MAX_ACTIVE_SESSIONS = 10;
 
@@ -665,7 +669,13 @@ export function AppInner() {
             >
               <Route
                 index
-                element={<HubRouteWrapper draftRef={hubDraftRef} liveVoice={liveVoice} />}
+                element={
+                  <HubRouteWrapper
+                    draftRef={hubDraftRef}
+                    filesRef={hubFilesRef}
+                    liveVoice={liveVoice}
+                  />
+                }
               />
               <Route
                 path="pair"

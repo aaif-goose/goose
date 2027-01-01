@@ -69,6 +69,10 @@ impl ToolCallContext {
         self.tool_snapshot.as_ref()
     }
 
+    pub(crate) fn session_attachments(&self) -> Option<&Arc<crate::agents::SessionAttachments>> {
+        self.services.as_ref().map(|services| &services.attachments)
+    }
+
     #[cfg(feature = "code-mode")]
     pub(crate) fn tools(&self) -> &dyn ToolAccess {
         self

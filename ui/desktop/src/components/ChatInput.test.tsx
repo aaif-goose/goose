@@ -80,9 +80,11 @@ describe('ChatInput attachment picker', () => {
     expect(picker.multiple).toBe(true);
     await user.upload(picker, [report, image('chart.png'), notes, image('diagram.png')]);
 
-    const expectedText = 'Compare these files /workspace/report.pdf /workspace/notes.txt';
+    const expectedText = 'Compare these files';
     expect(screen.getByRole('textbox')).toHaveValue(expectedText);
     expect(draftRef.current).toBe(expectedText);
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getAllByRole('img', { name: /^Pasted image/ })).toHaveLength(2);
     });
@@ -93,6 +95,10 @@ describe('ChatInput attachment picker', () => {
       images: [
         { mimeType: 'image/png', data: window.btoa('chart.png') },
         { mimeType: 'image/png', data: window.btoa('diagram.png') },
+      ],
+      attachments: [
+        { path: '/workspace/report.pdf', name: 'report.pdf', mimeType: 'application/pdf' },
+        { path: '/workspace/notes.txt', name: 'notes.txt', mimeType: 'text/plain' },
       ],
     });
   });
@@ -114,7 +120,7 @@ describe('ChatInput attachment picker', () => {
       await user.click(input);
       await user.keyboard('{Enter}');
 
-      const msg = 'Compare these files /workspace/report.pdf';
+      const msg = 'Compare these files';
       expect(handleSubmit).not.toHaveBeenCalled();
       expect(input).toHaveValue(msg);
 
@@ -129,6 +135,9 @@ describe('ChatInput attachment picker', () => {
         expect(handleSubmit).toHaveBeenCalledWith({
           msg,
           images: [{ mimeType: 'image/png', data: window.btoa('chart.png') }],
+          attachments: [
+            { path: '/workspace/report.pdf', name: 'report.pdf', mimeType: 'application/pdf' },
+          ],
         })
       );
       expect(handleSubmit).toHaveBeenCalledOnce();
@@ -148,7 +157,8 @@ describe('ChatInput attachment picker', () => {
       image('last.png'),
     ]);
 
-    expect(screen.getByRole('textbox')).toHaveValue('Compare these files /workspace/report.pdf');
+    expect(screen.getByRole('textbox')).toHaveValue('Compare these files');
+    expect(screen.getByText('report.pdf')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getAllByRole('img', { name: /^Pasted image/ })).toHaveLength(10);
     });
@@ -166,6 +176,7 @@ describe('ChatInput attachment picker', () => {
     await user.upload(picker, [report, image('chart.png'), notes]);
 
     expect(screen.getByRole('textbox')).toHaveValue('Compare these files');
+    expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
     expect(await screen.findByRole('img', { name: /^Pasted image/ })).toBeInTheDocument();
     expect(window.electron.getPathForFile).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledOnce();
@@ -182,7 +193,9 @@ describe('ChatInput attachment picker', () => {
 
     await user.upload(picker, [report, image('broken.png'), notes]);
 
-    expect(screen.getByRole('textbox')).toHaveValue('Compare these files /workspace/notes.txt');
+    expect(screen.getByRole('textbox')).toHaveValue('Compare these files');
+    expect(screen.queryByText('report.pdf')).not.toBeInTheDocument();
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
     expect(toastError).toHaveBeenCalledWith({
       title: 'Could not get the local path for these files',
@@ -194,7 +207,38 @@ describe('ChatInput attachment picker', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(handleSubmit).toHaveBeenCalledWith({
-      msg: 'Compare these files /workspace/notes.txt',
+      msg: 'Compare these files',
+      images: [],
+      attachments: [{ path: '/workspace/notes.txt', name: 'notes.txt', mimeType: 'text/plain' }],
+    });
+  });
+
+  it('sends a document attachment even with an empty prompt', async () => {
+    const { user, picker, handleSubmit } = renderComposer();
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.upload(picker, [notes]);
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(handleSubmit).toHaveBeenCalledWith({
+      msg: '',
+      images: [],
+      attachments: [{ path: '/workspace/notes.txt', name: 'notes.txt', mimeType: 'text/plain' }],
+    });
+  });
+
+  it('keeps typed paths as plain text and does not attach them', async () => {
+    const { user, handleSubmit } = renderComposer();
+    const input = screen.getByRole('textbox');
+    await user.clear(input);
+    await user.type(input, '/workspace/secret.txt');
+
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(handleSubmit).toHaveBeenCalledWith({
+      msg: '/workspace/secret.txt',
       images: [],
     });
   });

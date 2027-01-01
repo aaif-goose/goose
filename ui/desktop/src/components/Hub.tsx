@@ -21,6 +21,7 @@ import { getEffectiveWorkingDir, getInitialWorkingDir } from '../utils/workingDi
 import { createSession } from '../sessions';
 import LoadingGoose from './LoadingGoose';
 import { UserInput } from '../types/message';
+import type { DroppedFile } from '../hooks/useFileDrop';
 import {
   createNextChatExtensionDraft,
   selectNextChatExtensions,
@@ -53,11 +54,14 @@ function useClock() {
 export default function Hub({
   setView,
   draftRef,
+  filesRef,
   liveVoice,
 }: {
   setView: (view: View, viewOptions?: ViewOptions) => void;
   /** Unsent input of this screen, kept above the route outlet across the unmount. */
   draftRef: RefObject<string>;
+  /** Attachments of this screen, kept above the route outlet with the draft. */
+  filesRef?: RefObject<DroppedFile[]>;
   liveVoice: LiveVoiceController;
 }) {
   const intl = useIntl();
@@ -173,17 +177,22 @@ export default function Hub({
   };
 
   const handleSubmit = async (input: UserInput) => {
-    const { msg: userMessage, images } = input;
-    if (!(images.length > 0 || userMessage.trim())) return;
+    const { msg: userMessage, images, attachments } = input;
+    const hasAttachments = (attachments?.length ?? 0) > 0;
+    if (!(images.length > 0 || userMessage.trim() || hasAttachments)) return;
+    const initialMessage: UserInput = hasAttachments
+      ? { msg: userMessage, images, attachments }
+      : { msg: userMessage, images };
 
     const draftAtSubmit = draftRef.current;
+    const submittedFileIds = filesRef?.current?.map((file) => file.id) ?? [];
     const session = await createHubSession();
     if (!session) return;
 
     window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
     window.dispatchEvent(
       new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
-        detail: { sessionId: session.id, initialMessage: { msg: userMessage, images } },
+        detail: { sessionId: session.id, initialMessage },
       })
     );
 
@@ -191,11 +200,17 @@ export default function Hub({
     if (draftRef.current === draftAtSubmit) {
       draftRef.current = '';
     }
+    // The submitted files now belong to that session; keep only ones added meanwhile.
+    if (filesRef && submittedFileIds.length > 0) {
+      filesRef.current = (filesRef.current ?? []).filter(
+        (file) => !submittedFileIds.includes(file.id)
+      );
+    }
 
     setView('pair', {
       disableAnimation: true,
       resumeSessionId: session.id,
-      initialMessage: { msg: userMessage, images },
+      initialMessage,
     });
   };
 
@@ -239,6 +254,7 @@ export default function Hub({
           <ChatInput
             sessionId={null}
             draftRef={draftRef}
+            filesRef={filesRef}
             handleSubmit={handleSubmit}
             chatState={isCreatingSession ? ChatState.LoadingConversation : ChatState.Idle}
             hasActiveRun={false}

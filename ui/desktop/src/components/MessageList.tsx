@@ -12,6 +12,7 @@ import {
   getCreditsExhaustedNotification,
 } from './context_management/CreditsExhaustedNotification';
 import type {
+  AttachmentData,
   ImageData,
   Message,
   NotificationEvent,
@@ -77,7 +78,8 @@ interface MessageRowProps {
     messageId: string,
     newContent: string,
     editType: 'fork' | 'edit',
-    retainedImages: ImageData[]
+    retainedImages: ImageData[],
+    attachments: AttachmentData[]
   ) => void;
   rowContext: MessageRowContext;
   sessionId: string;
@@ -165,7 +167,8 @@ interface MessageListProps {
     messageId: string,
     newContent: string,
     editType: 'fork' | 'edit',
-    retainedImages: ImageData[]
+    retainedImages: ImageData[],
+    attachments: AttachmentData[]
   ) => void;
   onRenderingComplete?: () => void;
   submitElicitationResponse?: (

@@ -1,4 +1,4 @@
-import { useCallback, useState, useRef, useEffect } from 'react';
+import { useCallback, useState, useRef, useEffect, type RefObject } from 'react';
 import { compressImageDataUrl, errorMessage } from '../utils/conversionUtils';
 import { defineMessages, useIntl } from '../i18n';
 import { toastError } from '../toasts';
@@ -21,10 +21,19 @@ export interface DroppedFile {
   error?: string;
 }
 
-export const useFileDrop = () => {
+export const useFileDrop = (filesRef?: RefObject<DroppedFile[]>) => {
   const intl = useIntl();
-  const [droppedFiles, setDroppedFiles] = useState<DroppedFile[]>([]);
+  const [droppedFiles, setDroppedFiles] = useState<DroppedFile[]>(() =>
+    (filesRef?.current ?? []).filter((file) => !file.isLoading)
+  );
   const activeReadersRef = useRef<Set<FileReader>>(new Set());
+
+  // Keep the caller's ref in step so attachments outlive an unmount, the way the draft text does.
+  useEffect(() => {
+    if (filesRef) {
+      filesRef.current = droppedFiles;
+    }
+  }, [droppedFiles, filesRef]);
 
   // Cleanup effect to prevent memory leaks
   useEffect(() => {

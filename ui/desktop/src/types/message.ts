@@ -196,6 +196,7 @@ export type MessageMetadata = {
 export type MessageContent =
   | (TextContent & { type: 'text' })
   | (ImageContent & { type: 'image' })
+  | ({ type: 'resource_link' } & RawResource)
   | (ToolRequest & { type: 'toolRequest' })
   | (ToolResponse & { type: 'toolResponse' })
   | (ToolConfirmationRequest & { type: 'toolConfirmationRequest' })
@@ -289,12 +290,39 @@ export function imageDataFromMessage(message: Message): ImageData[] {
     }));
 }
 
+export interface AttachmentData {
+  path: string;
+  name: string;
+  mimeType?: string;
+}
+
 export interface UserInput {
   msg: string;
   images: ImageData[];
+  attachments?: AttachmentData[];
 }
 
-export function createUserMessage(text: string, images?: ImageData[]): Message {
+export const ATTACHMENT_META = { goose: { attachment: true } } as const;
+
+export function pathToFileUri(path: string): string {
+  const isWindowsPath = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
+  const normalized = isWindowsPath ? path.replace(/\\/g, '/') : path;
+  if (normalized.startsWith('//')) {
+    const [, , host, ...rest] = normalized.split('/');
+    return `file://${encodeURIComponent(host)}/${rest.map(encodeURIComponent).join('/')}`;
+  }
+  const encoded = normalized
+    .split('/')
+    .map((segment) => (/^[A-Za-z]:$/.test(segment) ? segment : encodeURIComponent(segment)))
+    .join('/');
+  return normalized.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
+}
+
+export function createUserMessage(
+  text: string,
+  images?: ImageData[],
+  attachments?: AttachmentData[]
+): Message {
   const content: Message['content'] = [];
 
   if (text.trim()) {
@@ -313,6 +341,18 @@ export function createUserMessage(text: string, images?: ImageData[]): Message {
     });
   }
 
+  if (attachments && attachments.length > 0) {
+    attachments.forEach((attachment) => {
+      content.push({
+        type: 'resource_link',
+        uri: pathToFileUri(attachment.path),
+        name: attachment.name,
+        ...(attachment.mimeType ? { mimeType: attachment.mimeType } : {}),
+        _meta: { ...ATTACHMENT_META },
+      });
+    });
+  }
+
   return {
     id: generateMessageId(),
     role: 'user',
@@ -324,6 +364,39 @@ export function createUserMessage(text: string, images?: ImageData[]): Message {
 
 export function generateMessageId(): string {
   return Math.random().toString(36).substring(2, 10);
+}
+
+export function fileUriToPath(uri: string): string {
+  const withoutScheme = uri.startsWith('file://') ? uri.slice('file://'.length) : uri;
+  const decoded = withoutScheme
+    .split('/')
+    .map((segment) => decodeURIComponent(segment))
+    .join('/');
+  if (!withoutScheme.startsWith('/')) {
+    return `//${decoded}`;
+  }
+  const drive = decoded.match(/^\/([A-Za-z]:\/.*)$/);
+  return drive ? drive[1] : decoded;
+}
+
+export function attachmentsFromMessage(message: Message): AttachmentData[] {
+  return message.content
+    .filter(
+      (c): c is Extract<MessageContent, { type: 'resource_link' }> => c.type === 'resource_link'
+    )
+    .map((c) => ({
+      path: fileUriToPath(c.uri),
+      name: c.name,
+      ...(c.mimeType ? { mimeType: c.mimeType } : {}),
+    }));
+}
+
+export function attachmentNamesFromMessage(message: Message): string[] {
+  return message.content
+    .filter(
+      (c): c is Extract<MessageContent, { type: 'resource_link' }> => c.type === 'resource_link'
+    )
+    .map((c) => c.name || c.uri);
 }
 
 export function getTextAndImageContent(message: Message): {

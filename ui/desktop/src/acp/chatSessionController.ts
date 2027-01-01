@@ -7,6 +7,7 @@ import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
 import {
   createUserMessage,
   getPendingToolConfirmationIds,
+  type AttachmentData,
   type ImageData,
   type Message,
 } from '../types/message';
@@ -68,6 +69,7 @@ export interface AcpChatSessionController {
     newContent: string,
     editType: 'fork' | 'edit',
     retainedImages: ImageData[],
+    attachments: AttachmentData[],
     options: AcpSubmitMessageOptions
   ): Promise<void>;
 }
@@ -100,7 +102,8 @@ async function forkSessionWithEditedMessage(
   sessionId: string,
   message: Message,
   editedMessage: string,
-  editedImages: ImageData[]
+  editedImages: ImageData[],
+  editedAttachments: AttachmentData[]
 ): Promise<void> {
   const targetSessionId = await acpForkSession(sessionId, message.created);
 
@@ -110,6 +113,7 @@ async function forkSessionWithEditedMessage(
       shouldStartAgent: true,
       editedMessage,
       editedImages,
+      editedAttachments,
     },
   });
   window.dispatchEvent(event);
@@ -253,6 +257,7 @@ async function updateMessage(
   newContent: string,
   editType: 'fork' | 'edit',
   retainedImages: ImageData[],
+  attachments: AttachmentData[],
   options: AcpSubmitMessageOptions
 ): Promise<void> {
   assertNoPendingPromptCancellation(sessionId);
@@ -268,7 +273,7 @@ async function updateMessage(
   }
 
   if (editType === 'fork') {
-    await forkSessionWithEditedMessage(sessionId, message, newContent, retainedImages);
+    await forkSessionWithEditedMessage(sessionId, message, newContent, retainedImages, attachments);
     return;
   }
 
@@ -321,7 +326,7 @@ async function updateMessage(
     await acpTruncateSessionConversation(sessionId, message.created);
 
     const truncatedMessages = currentMessages.filter((m) => m.created < message.created);
-    const updatedUserMessage = createUserMessage(newContent, retainedImages);
+    const updatedUserMessage = createUserMessage(newContent, retainedImages, attachments);
 
     const messagesForUI = [...truncatedMessages, updatedUserMessage];
     acpChatSessionActions.setMessages(sessionId, messagesForUI);

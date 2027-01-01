@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { X, Clock, Send, GripVertical, Zap, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from './ui/button';
-import { ImageData } from '../types/message';
+import { AttachmentData, ImageData } from '../types/message';
 import { getTextDirection } from '../utils/textDirection';
 import { defineMessages, useIntl } from '../i18n';
 
@@ -93,6 +93,7 @@ export interface QueuedMessage {
   content: string;
   timestamp: number;
   images: ImageData[];
+  attachments?: AttachmentData[];
 }
 
 interface MessageQueueProps {
@@ -198,7 +199,13 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
     return `${Math.floor(diff / 3600000)}h`;
   };
 
+  const previewText = (message: QueuedMessage) => {
+    const names = (message.attachments ?? []).map((attachment) => attachment.name).join(', ');
+    return [message.content, names].filter(Boolean).join(' · ');
+  };
+
   const nextMessage = queuedMessages[0];
+  const nextPreview = previewText(nextMessage);
   const remainingCount = queuedMessages.length - 1;
   const nextMessageIsSending = isSendingMessage(nextMessage.id);
   const hasSendingMessages = queuedMessages.some((message) => isSendingMessage(message.id));
@@ -227,13 +234,11 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
             {/* Next message preview */}
             <div className="flex-1 min-w-0">
               <p
-                dir={getTextDirection(nextMessage.content) ?? undefined}
+                dir={getTextDirection(nextPreview) ?? undefined}
                 className="text-sm text-muted-foreground truncate"
-                title={nextMessage.content}
+                title={nextPreview}
               >
-                {nextMessage.content.length > 40
-                  ? `${nextMessage.content.substring(0, 40)}...`
-                  : nextMessage.content}
+                {nextPreview.length > 40 ? `${nextPreview.substring(0, 40)}...` : nextPreview}
               </p>
             </div>
 
@@ -470,11 +475,13 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                     </div>
                   ) : (
                     <p
-                      dir={getTextDirection(message.content) ?? undefined}
+                      dir={getTextDirection(previewText(message)) ?? undefined}
                       className={`text-sm text-foreground leading-relaxed rounded px-1 py-0.5 transition-colors ${
                         isSending ? 'cursor-not-allowed' : 'cursor-pointer hover:bg-muted/30'
                       }`}
-                      title={intl.formatMessage(i18n.clickToEdit, { content: message.content })}
+                      title={intl.formatMessage(i18n.clickToEdit, {
+                        content: previewText(message),
+                      })}
                       onClick={() => {
                         if (isSending) return;
                         setEditingMessage(message.id);
@@ -482,9 +489,9 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                         setEditContent(message.content);
                       }}
                     >
-                      {message.content.length > 80
-                        ? `${message.content.substring(0, 80)}...`
-                        : message.content}
+                      {previewText(message).length > 80
+                        ? `${previewText(message).substring(0, 80)}...`
+                        : previewText(message)}
                     </p>
                   )}
                 </div>
