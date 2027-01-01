@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "इन फ़ाइलों का स्थानीय पथ नहीं मिल सका"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "इनपुट संक्षिप्त करें"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "श्रुतलेख त्रुटि"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "इनपुट का विस्तार करें"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "छवि फ़ाइल पढ़ने में विफल"

@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "無法取得這些檔案的本機路徑"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "收合輸入框"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "聽寫錯誤"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "展開輸入框"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "無法讀取影像檔案"

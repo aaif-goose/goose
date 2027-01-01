@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Bu dosyaların yerel yolu alınamadı"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Giriş alanını daralt"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Dikte Hatası"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Giriş alanını genişlet"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Resim dosyası okunamadı"

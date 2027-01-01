@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "이 파일들의 로컬 경로를 가져올 수 없습니다"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "입력창 축소"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "받아쓰기 오류"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "입력창 확장"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "이미지 파일을 읽지 못했습니다."

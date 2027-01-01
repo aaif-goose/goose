@@ -194,8 +194,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Could not get the local path for these files"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Collapse input"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Dictation Error"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Expand input"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Failed to read image file"

@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Der lokale Pfad dieser Dateien konnte nicht ermittelt werden"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Eingabefeld einklappen"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Diktierfehler"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Eingabefeld ausklappen"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Bilddatei konnte nicht gelesen werden"

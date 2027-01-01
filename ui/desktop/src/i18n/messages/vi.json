@@ -173,8 +173,14 @@
   "chatInput.attachmentPathUnavailable": {
     "defaultMessage": "Không thể lấy đường dẫn cục bộ của các tệp này"
   },
+  "chatInput.collapseInput": {
+    "defaultMessage": "Thu gọn ô nhập"
+  },
   "chatInput.dictationError": {
     "defaultMessage": "Lỗi đọc chính tả"
+  },
+  "chatInput.expandInput": {
+    "defaultMessage": "Mở rộng ô nhập"
   },
   "chatInput.failedToReadImage": {
     "defaultMessage": "Không thể đọc tệp hình ảnh"
