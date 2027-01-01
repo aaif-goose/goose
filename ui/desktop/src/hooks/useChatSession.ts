@@ -35,6 +35,8 @@ const initialTokenState: TokenState = {
   accumulatedTotalTokens: 0,
 };
 
+const POWER_SAVE_BLOCKER_TIMEOUT_MS = 15 * 60 * 1000;
+
 function isClearCommand(message: string): boolean {
   return message.trim() === '/clear';
 }
@@ -69,6 +71,27 @@ export function useChatSession({
   const tokenState = acpSnapshot?.tokenState ?? initialTokenState;
   const queueProcessingBlocked = acpSnapshot?.pendingCancelPromptAttemptId != null;
   const hasActiveRun = acpSnapshot?.activeRunId != null;
+  const isTaskRunning =
+    chatState === ChatState.Streaming ||
+    chatState === ChatState.Thinking ||
+    chatState === ChatState.Compacting;
+
+  // Keep the system awake while a task is actively running (when enabled in settings)
+  useEffect(() => {
+    if (!isTaskRunning) {
+      return;
+    }
+
+    void window.electron?.startPowerSaveBlocker?.(sessionId);
+    const safetyTimeout = setTimeout(() => {
+      void window.electron?.stopPowerSaveBlocker?.(sessionId);
+    }, POWER_SAVE_BLOCKER_TIMEOUT_MS);
+
+    return () => {
+      clearTimeout(safetyTimeout);
+      void window.electron?.stopPowerSaveBlocker?.(sessionId);
+    };
+  }, [isTaskRunning, sessionId]);
 
   const snapshotRef = useRef(acpSnapshot);
   snapshotRef.current = acpSnapshot;
