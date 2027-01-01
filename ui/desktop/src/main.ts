@@ -1,4 +1,9 @@
-import type { IpcMainInvokeEvent, OpenDialogOptions, OpenDialogReturnValue } from 'electron';
+import type {
+  IpcMainInvokeEvent,
+  OpenDialogOptions,
+  OpenDialogReturnValue,
+  Session,
+} from 'electron';
 import {
   app,
   App,
@@ -66,6 +71,7 @@ import {
   readSelectedRecipe,
 } from './desktopFileAccess';
 import { getWindowIconFilename } from './utils/windowIcon';
+import { resolveSpellCheckerLanguages } from './utils/spellcheck';
 
 const windowIconPath = path.join(__dirname, '../images', getWindowIconFilename(process.platform));
 
@@ -254,6 +260,16 @@ function getConfiguredGooseLocale(): string | undefined {
     return app.isReady() ? app.getSystemLocale() || undefined : undefined;
   } catch {
     return undefined;
+  }
+}
+
+function configureSpellCheckerLanguages(targetSession: Session): void {
+  const languages = resolveSpellCheckerLanguages(
+    getConfiguredGooseLocale(),
+    targetSession.availableSpellCheckerLanguages
+  );
+  if (languages.length > 0) {
+    targetSession.setSpellCheckerLanguages(languages);
   }
 }
 
@@ -455,7 +471,8 @@ if (process.platform !== 'darwin') {
         const parsedUrl = new URL(protocolUrl);
         // If it's a bot/recipe URL, reuse an existing window or open a new one
         if (parsedUrl.hostname === 'bot' || parsedUrl.hostname === 'recipe') {
-          app.whenReady()
+          app
+            .whenReady()
             .then(() => handleRecipeDeepLink(protocolUrl, parsedUrl))
             .catch((error) => log.error('[Main] Failed to open recipe link:', errorMessage(error)));
           return; // Skip the rest of the handler
@@ -1232,6 +1249,8 @@ const createChat = async (
       defaultHeight: 800,
     });
 
+    configureSpellCheckerLanguages(session.fromPartition('persist:goose'));
+
     mainWindow = new BrowserWindow({
       show: false,
       autoHideMenuBar: process.platform === 'linux',
@@ -1306,7 +1325,6 @@ const createChat = async (
   // Let windowStateKeeper manage the window
   mainWindowState.manage(mainWindow);
 
-  mainWindow.webContents.session.setSpellCheckerLanguages(['en-US', 'en-GB']);
   mainWindow.webContents.on('context-menu', (_event, params) => {
     const menu = new Menu();
     const hasSpellingSuggestions = params.dictionarySuggestions.length > 0 || params.misspelledWord;
@@ -1961,6 +1979,7 @@ ipcMain.handle('set-setting', (_event, key: SettingKey, value: unknown) => {
 
   if (key === 'language') {
     appConfig.GOOSE_LOCALE = getConfiguredGooseLocale();
+    configureSpellCheckerLanguages(session.fromPartition('persist:goose'));
   }
 
   // Re-register shortcuts if keyboard shortcuts changed
