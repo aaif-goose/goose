@@ -3923,6 +3923,9 @@
   "settings.help.title": {
     "defaultMessage": "說明與意見回饋"
   },
+  "settings.language.catalan": {
+    "defaultMessage": "加泰隆尼亞語"
+  },
   "settings.language.description": {
     "defaultMessage": "選擇 goose 的顯示語言"
   },
