@@ -1,4 +1,5 @@
 mod active_run;
+mod attachments;
 pub mod context_report;
 pub mod execute_commands;
 pub mod extension;
@@ -33,6 +34,10 @@ pub mod validate_extensions;
 
 pub use active_run::ActiveRunRegistry;
 pub(crate) use active_run::StartRunError;
+pub use attachments::{
+    AttachmentError, AttachmentRead, SessionAttachment, SessionAttachments, ATTACHMENT_ID_PARAM,
+    READ_ATTACHMENT_TOOL_NAME,
+};
 pub use execute_commands::{context_management_unsupported_message, COMPACT_TRIGGERS};
 pub use extension::{ExtensionConfig, ExtensionError};
 pub use extension_manager::{ExtensionLoadResult, ExtensionManager};

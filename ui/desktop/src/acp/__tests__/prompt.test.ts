@@ -33,6 +33,34 @@ describe('messageToAcpPromptContent', () => {
     ]);
   });
 
+  it('converts attachment resource links into ACP prompt blocks', () => {
+    const message: Message = {
+      id: 'message-1',
+      role: 'user',
+      created: 123,
+      content: [
+        {
+          type: 'resource_link',
+          uri: 'file:///workspace/report.pdf',
+          name: 'report.pdf',
+          mimeType: 'application/pdf',
+          _meta: { goose: { attachment: true } },
+        },
+      ],
+      metadata: { userVisible: true, agentVisible: true },
+    };
+
+    expect(messageToAcpPromptContent(message)).toEqual([
+      {
+        type: 'resource_link',
+        uri: 'file:///workspace/report.pdf',
+        name: 'report.pdf',
+        mimeType: 'application/pdf',
+        _meta: { goose: { attachment: true } },
+      },
+    ]);
+  });
+
   it('omits empty text content and unsupported content blocks', () => {
     const message: Message = {
       id: 'message-1',

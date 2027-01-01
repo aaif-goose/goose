@@ -9,6 +9,7 @@ use futures::{FutureExt, StreamExt, TryStreamExt};
 use oi_kit_agent::steer::SteerQueue;
 use tracing_futures::Instrument;
 
+use super::attachments::SessionAttachments;
 use super::gen_ai_telemetry;
 use super::tool_confirmation_coordinator::{ActiveTurnGuard, ConfirmationAnswer};
 use crate::acp::explained;
@@ -343,6 +344,7 @@ pub struct StateMachineServices {
     pub goose_platform: GoosePlatform,
     pub disable_session_naming: bool,
     pub runtime: SessionRuntime,
+    pub(crate) attachments: Arc<SessionAttachments>,
 
     pub extension_manager: Arc<ExtensionManager>,
     pub platform_extensions: PlatformExtensions,
@@ -584,6 +586,7 @@ impl StateMachineServices {
         let mut default_client = client_context(&config.goose_platform, None);
         default_client.capabilities.elicitation_handler = config.elicitation_handler;
         default_client.capabilities.protocol_version = config.mcp_protocol_version;
+        let attachments = Arc::new(SessionAttachments::new());
         let services = Arc::new(Self {
             extension_manager: Arc::new(ExtensionManager::new(
                 config.session_manager.clone(),
@@ -594,6 +597,7 @@ impl StateMachineServices {
                 config.permission_manager.clone(),
                 config.providers.clone(),
                 config.session_manager.clone(),
+                Arc::clone(&attachments),
             ),
             session_manager: config.session_manager,
             permission_manager: config.permission_manager,
@@ -602,6 +606,7 @@ impl StateMachineServices {
             goose_platform: config.goose_platform,
             disable_session_naming: config.disable_session_naming,
             runtime: SessionRuntime::new(config.max_sessions),
+            attachments,
             hook_manager: config.hooks.unwrap_or_else(|| {
                 crate::hooks::HookManager::load(std::env::current_dir().ok().as_deref())
             }),
@@ -750,6 +755,7 @@ impl StateMachineServices {
 
     async fn release(&self, session_id: &str) {
         self.runtime.forget(session_id);
+        self.attachments.clear_session(session_id);
         self.session_manager
             .action_required()
             .forget_forwarded_from(session_id);
@@ -762,6 +768,7 @@ impl StateMachineServices {
         permission_manager: Arc<PermissionManager>,
         providers: Arc<ProviderManager>,
         session_manager: Arc<SessionManager>,
+        attachments: Arc<SessionAttachments>,
     ) -> ToolInspectionManager {
         let mut tool_inspection_manager = ToolInspectionManager::new();
 
@@ -780,6 +787,7 @@ impl StateMachineServices {
             permission_manager,
             providers,
             session_manager,
+            attachments,
         )));
 
         // Add repetition inspector (lower priority - basic repetition checking)

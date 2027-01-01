@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { X, Clock, Send, GripVertical, Zap, Sparkles, ChevronDown, ChevronUp } from 'lucide-react';
 import { Button } from './ui/button';
-import { ImageData } from '../types/message';
+import { AttachmentData, ImageData } from '../types/message';
 import { getTextDirection } from '../utils/textDirection';
 import { defineMessages, useIntl } from '../i18n';
 
@@ -93,6 +93,7 @@ export interface QueuedMessage {
   content: string;
   timestamp: number;
   images: ImageData[];
+  attachments?: AttachmentData[];
 }
 
 interface MessageQueueProps {

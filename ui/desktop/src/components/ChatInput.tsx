@@ -33,7 +33,7 @@ import { getInitialWorkingDir } from '../utils/workingDir';
 import { getPredefinedModelsFromEnv } from './settings/models/predefinedModelsUtils';
 import { trackFileAttached, trackVoiceDictation, trackDiagnosticsOpened } from '../utils/analytics';
 import { getNavigationShortcutText } from '../utils/keyboardShortcuts';
-import { UserInput, ImageData } from '../types/message';
+import { UserInput, ImageData, AttachmentData } from '../types/message';
 import { compressImageDataUrl } from '../utils/conversionUtils';
 import { fetchCanonicalModelInfo } from '../utils/canonical';
 import { getTextDirection } from '../utils/textDirection';
@@ -88,6 +88,16 @@ const moveQueuedMessageToFront = (
 
 const removeQueuedMessage = (messages: QueuedMessage[], messageId: string): QueuedMessage[] =>
   messages.filter((msg) => msg.id !== messageId);
+
+const submissionInput = (
+  msg: string,
+  images: ImageData[],
+  attachments?: AttachmentData[]
+): UserInput => ({
+  msg,
+  images,
+  ...(attachments && attachments.length > 0 ? { attachments } : {}),
+});
 
 const MAX_IMAGES_PER_MESSAGE = 10;
 
@@ -437,7 +447,9 @@ export default function ChatInput({
 
       if (shouldProcessQueue) {
         LocalMessageStorage.addMessage(messageToSend.content);
-        handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+        handleSubmit(
+          submissionInput(messageToSend.content, messageToSend.images, messageToSend.attachments)
+        );
         if (shouldSendAfterStop) {
           clearPendingSendAfterStop(messageToSend.id);
         }
@@ -815,18 +827,15 @@ export default function ChatInput({
     return [...pastedImageData, ...droppedImageData];
   }, [pastedImages, allDroppedFiles]);
 
-  const appendDroppedFilePaths = useCallback(
-    (text: string): string => {
-      const droppedFilePaths = allDroppedFiles
-        .filter((file) => !file.isImage && !file.error && !file.isLoading)
-        .map((file) => file.path);
-
-      if (droppedFilePaths.length > 0) {
-        const pathsString = droppedFilePaths.join(' ');
-        return text ? `${text} ${pathsString}` : pathsString;
-      }
-      return text;
-    },
+  const getDroppedAttachments = useCallback(
+    (): AttachmentData[] =>
+      allDroppedFiles
+        .filter((file) => !file.isImage && !file.error && !file.isLoading && file.path)
+        .map((file) => ({
+          path: file.path,
+          name: file.name,
+          ...(file.type ? { mimeType: file.type } : {}),
+        })),
     [allDroppedFiles]
   );
 
@@ -1049,7 +1058,8 @@ export default function ChatInput({
     }
 
     const imageData = convertImagesToImageData();
-    const contentToQueue = appendDroppedFilePaths(displayValue.trim());
+    const attachments = getDroppedAttachments();
+    const contentToQueue = displayValue.trim();
 
     const interruptionMatch = isLoading ? detectInterruption(displayValue.trim()) : null;
 
@@ -1065,6 +1075,7 @@ export default function ChatInput({
         content: contentToQueue,
         timestamp: Date.now(),
         images: imageData,
+        attachments,
       };
 
       // Add the interruption message to the front of the queue so it gets sent first
@@ -1079,6 +1090,7 @@ export default function ChatInput({
       content: contentToQueue,
       timestamp: Date.now(),
       images: imageData,
+      attachments,
     };
     setQueuedMessages((prev) => {
       const newQueue = [...prev, newMessage];
@@ -1103,22 +1115,20 @@ export default function ChatInput({
   const performSubmit = useCallback(
     (text?: string) => {
       const imageData = convertImagesToImageData();
-      const textToSend = appendDroppedFilePaths(text ?? displayValue.trim());
+      const attachments = getDroppedAttachments();
+      const textToSend = text ?? displayValue.trim();
 
-      if (textToSend || imageData.length > 0) {
+      if (textToSend || imageData.length > 0 || attachments.length > 0) {
         // Store original message in history
         if (displayValue.trim()) {
           LocalMessageStorage.addMessage(displayValue);
-        } else {
-          const droppedFilePaths = allDroppedFiles
-            .filter((file) => !file.isImage && !file.error && !file.isLoading)
-            .map((file) => file.path);
-          if (droppedFilePaths.length > 0) {
-            LocalMessageStorage.addMessage(droppedFilePaths.join(' '));
-          }
+        } else if (attachments.length > 0) {
+          LocalMessageStorage.addMessage(
+            attachments.map((attachment) => attachment.name).join(' ')
+          );
         }
 
-        handleSubmit({ msg: textToSend, images: imageData });
+        handleSubmit(submissionInput(textToSend, imageData, attachments));
 
         // Auto-resume queue after sending a NON-interruption message (if it was paused due to interruption)
         if (
@@ -1142,9 +1152,8 @@ export default function ChatInput({
     },
     [
       convertImagesToImageData,
-      appendDroppedFilePaths,
+      getDroppedAttachments,
       displayValue,
-      allDroppedFiles,
       handleSubmit,
       lastInterruption,
       clearInputState,
@@ -1242,7 +1251,7 @@ export default function ChatInput({
     const imageSlots = Math.max(0, MAX_IMAGES_PER_MESSAGE - imageCount);
     const images: File[] = [];
     const excessImages: string[] = [];
-    const paths: string[] = [];
+    const pickedFiles: DroppedFile[] = [];
     const unavailablePaths: string[] = [];
 
     for (const file of rejectUnsupportedFiles(files)) {
@@ -1259,7 +1268,14 @@ export default function ChatInput({
       try {
         const path = window.electron.getPathForFile(file);
         if (path) {
-          paths.push(path);
+          pickedFiles.push({
+            id: `picked-${Date.now()}-${pickedFiles.length}`,
+            path,
+            name: file.name,
+            type: file.type,
+            isImage: false,
+            isLoading: false,
+          });
           trackFileAttached('file');
           continue;
         }
@@ -1270,8 +1286,8 @@ export default function ChatInput({
     }
 
     addImages(images);
-    if (paths.length > 0) {
-      applyInputValue([displayValue.trim(), ...paths].filter(Boolean).join(' '));
+    if (pickedFiles.length > 0) {
+      setLocalDroppedFiles((prev) => [...prev, ...pickedFiles]);
     }
     if (excessImages.length > 0) {
       toastError({
@@ -1370,7 +1386,9 @@ export default function ChatInput({
     if (!isSubmissionBusy) {
       setQueuedMessages((prev) => removeQueuedMessage(prev, messageId));
       LocalMessageStorage.addMessage(messageToSend.content);
-      handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+      handleSubmit(
+        submissionInput(messageToSend.content, messageToSend.images, messageToSend.attachments)
+      );
       return;
     }
 
@@ -1383,10 +1401,9 @@ export default function ChatInput({
       pauseRemainingQueue();
       setSendNowInFlightMessage(messageId, true);
       try {
-        const steerAccepted = await onSteerQueuedMessage({
-          msg: messageToSend.content,
-          images: messageToSend.images,
-        });
+        const steerAccepted = await onSteerQueuedMessage(
+          submissionInput(messageToSend.content, messageToSend.images, messageToSend.attachments)
+        );
 
         if (steerAccepted) {
           LocalMessageStorage.addMessage(messageToSend.content);
@@ -1416,7 +1433,9 @@ export default function ChatInput({
           return newQueue;
         });
         LocalMessageStorage.addMessage(messageToSend.content);
-        handleSubmit({ msg: messageToSend.content, images: messageToSend.images });
+        handleSubmit(
+          submissionInput(messageToSend.content, messageToSend.images, messageToSend.attachments)
+        );
         return;
       }
     }
@@ -1440,7 +1459,9 @@ export default function ChatInput({
     if (!isSubmissionBusy && !queueProcessingBlocked && queuedMessages.length > 0) {
       const nextMessage = queuedMessages[0];
       LocalMessageStorage.addMessage(nextMessage.content);
-      handleSubmit({ msg: nextMessage.content, images: nextMessage.images });
+      handleSubmit(
+        submissionInput(nextMessage.content, nextMessage.images, nextMessage.attachments)
+      );
       setQueuedMessages((prev) => {
         const newQueue = prev.slice(1);
         // If queue becomes empty after processing, clear the paused state

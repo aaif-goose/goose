@@ -170,7 +170,7 @@ export function useChatSession({
         return;
       }
 
-      const { msg: userMessage, images } = input;
+      const { msg: userMessage, images, attachments = [] } = input;
       const currentSnapshot = getCurrentSnapshot();
 
       if (
@@ -186,7 +186,8 @@ export function useChatSession({
 
       const currentMessages = currentSnapshot.messages;
       const hasExistingMessages = currentMessages.length > 0;
-      const hasNewMessage = userMessage.trim().length > 0 || images.length > 0;
+      const hasNewMessage =
+        userMessage.trim().length > 0 || images.length > 0 || attachments.length > 0;
       const clearsConversation = hasNewMessage && isClearCommand(userMessage);
 
       if (!hasNewMessage && !hasExistingMessages) {
@@ -205,7 +206,9 @@ export function useChatSession({
         return;
       }
 
-      const newMessage = hasNewMessage ? createUserMessage(userMessage, images) : lastMessage;
+      const newMessage = hasNewMessage
+        ? createUserMessage(userMessage, images, attachments)
+        : lastMessage;
       const messagesForStore = clearsConversation
         ? []
         : hasNewMessage
@@ -223,9 +226,9 @@ export function useChatSession({
 
   const onSteerQueuedMessage = useCallback(
     async (input: UserInput): Promise<boolean> => {
-      const { msg: userMessage, images } = input;
+      const { msg: userMessage, images, attachments = [] } = input;
       const hasTextContent = userMessage.trim().length > 0;
-      const hasNewMessage = hasTextContent || images.length > 0;
+      const hasNewMessage = hasTextContent || images.length > 0 || attachments.length > 0;
       if (!hasNewMessage) {
         return false;
       }
@@ -247,7 +250,7 @@ export function useChatSession({
       }
 
       try {
-        const steeredMessage = createUserMessage(userMessage, images);
+        const steeredMessage = createUserMessage(userMessage, images, attachments);
         const response = await acpSteerSession(sessionId, steeredMessage, activeRunId);
         const localSteerMessage: Message = {
           ...steeredMessage,
