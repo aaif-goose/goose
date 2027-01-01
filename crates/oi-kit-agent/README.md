@@ -73,7 +73,11 @@ Good to know:
 - The approval operation pauses the turn until all outstanding confirmations
   are answered, so tool handlers and inference do not run while it is waiting.
 - Show the confirmation request to the user only after it is saved, so the
-  user can't choose before it exists. The operation saves it but doesn't send it.
+  user can't choose before it exists. `StateMachine::run` sends each one as an
+  `AgentEvent::Message` once it is saved, and never again, so don't also send
+  it from your effect handler. If you call `step` and `apply` yourself, send it
+  after `apply` returns. After reopening a session, find the unanswered
+  requests in the conversation.
 - When the user chooses, save `confirmation_response_message(call_id,
   permission)`. It is hidden, so it isn't mistaken for a new user message.
 - Calls with arguments that can't be read skip approval; the tool step responds

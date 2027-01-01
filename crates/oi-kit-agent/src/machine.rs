@@ -12,6 +12,7 @@ use crate::operation::{
     messages_since_kickoff, ConversationEffect, Emitter, Inference, InferenceInput, MachineEffect,
     Operation, OperationResult, RunStatus, StepResult,
 };
+use crate::tool_approval::{send_new_confirmation_requests, APPROVAL_OPERATION};
 use crate::tool_call_state::pending_tool_requests;
 use oi_kit_provider_types::conversation::message::{Message, ToolRequest};
 use oi_kit_provider_types::conversation::Conversation;
@@ -260,13 +261,26 @@ where
     where
         R: SessionLoader<S> + EffectHandler<S, E>,
     {
+        let mut before_approval: Option<S> = None;
         loop {
             let session = runtime.load(session_id).await?;
+            // A host can answer a request as soon as it sees one, so send only what is saved.
+            let before = before_approval.take();
+            if let (Some(before), Some(saved)) = (
+                before.as_ref().and_then(S::conversation),
+                session.conversation(),
+            ) {
+                send_new_confirmation_requests(before, saved, emit);
+            }
             let mut result = self.step(&session, emit).await?;
             self.apply(runtime, &session, &mut result.effects, emit)
                 .await?;
             match result.status {
-                RunStatus::Continuing => {}
+                RunStatus::Continuing => {
+                    if result.applied_step == Some(APPROVAL_OPERATION) {
+                        before_approval = Some(session);
+                    }
+                }
                 RunStatus::Yielded | RunStatus::Cancelled => break,
             }
         }
