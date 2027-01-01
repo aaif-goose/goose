@@ -248,6 +248,7 @@ gethostname = "1.1.0"
 boa_engine = { version = "0.22", default-features = false, optional = true, features = ["fuzz"] }
 psl = { version = "2.1.275", optional = true }
 oi-kit-acp = { path = "../oi-kit-acp" }
+exif = { version = "0.6.1", package = "kamadak-exif" }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 winapi = { workspace = true, features = ["accctrl", "aclapi", "fileapi", "handleapi", "jobapi2", "minwinbase", "processthreadsapi", "sddl", "securitybaseapi", "synchapi", "winbase", "winerror"] }
