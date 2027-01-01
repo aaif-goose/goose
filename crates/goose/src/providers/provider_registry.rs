@@ -44,6 +44,7 @@ pub struct ProviderEntry {
     provider_type: ProviderType,
     catalog_provider_id: String,
     supports_inventory_refresh: bool,
+    skip_canonical_filtering: bool,
     tls_config: Option<TlsConfig>,
     toolshim: bool,
     session_bound: bool,
@@ -78,6 +79,10 @@ impl ProviderEntry {
 
     pub fn supports_inventory_refresh(&self) -> bool {
         self.supports_inventory_refresh
+    }
+
+    pub fn skip_canonical_filtering(&self) -> bool {
+        self.skip_canonical_filtering
     }
 
     pub fn inventory_identity(&self) -> Result<InventoryIdentityInput> {
@@ -253,6 +258,7 @@ impl ProviderRegistry {
                 provider_type: ProviderType::Builtin,
                 catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
+                skip_canonical_filtering: F::SKIP_CANONICAL_FILTERING,
                 tls_config: self.tls_config.clone(),
                 toolshim: false,
                 session_bound: F::SESSION_BOUND,
@@ -289,6 +295,7 @@ impl ProviderRegistry {
                 provider_type: ProviderType::Builtin,
                 catalog_provider_id,
                 supports_inventory_refresh: inventory.supports_refresh,
+                skip_canonical_filtering: true,
                 tls_config: None,
                 toolshim: false,
                 session_bound: true,
@@ -451,6 +458,7 @@ impl ProviderRegistry {
                 provider_type,
                 catalog_provider_id: config.catalog_id().to_string(),
                 supports_inventory_refresh,
+                skip_canonical_filtering: config.skip_canonical_filtering,
                 tls_config: self.tls_config.clone(),
                 toolshim: config.toolshim,
                 session_bound: false,
@@ -511,6 +519,7 @@ mod tests {
     use crate::config::declarative_providers::ProviderEngine;
     use crate::providers::azure_foundry_def::AzureFoundryProviderDef;
     use crate::providers::openai_def::OpenAiProviderDef;
+    use crate::providers::openrouter_def::OpenRouterProviderDef;
 
     fn test_config() -> DeclarativeProviderConfig {
         DeclarativeProviderConfig {
@@ -541,6 +550,47 @@ mod tests {
             reasoning_format: Default::default(),
             featured: false,
             setup: None,
+        }
+    }
+
+    #[test]
+    fn builtin_entries_expose_skip_canonical_filtering() {
+        let mut registry = ProviderRegistry::new(None);
+        registry.register::<OpenRouterProviderDef>(false);
+        registry.register::<OpenAiProviderDef>(false);
+        registry.register_agent(
+            crate::providers::claude_acp::metadata(),
+            crate::providers::inventory::registrations::claude_acp_inventory(),
+            crate::providers::claude_acp::agent_config,
+        );
+
+        assert!(registry.entries["openrouter"].skip_canonical_filtering());
+        assert!(registry.entries["claude-acp"].skip_canonical_filtering());
+        assert!(!registry.entries["openai"].skip_canonical_filtering());
+    }
+
+    #[test]
+    fn named_entries_expose_skip_canonical_filtering_from_config() {
+        let mut registry = ProviderRegistry::new(None);
+        for provider_type in [ProviderType::Declarative, ProviderType::Custom] {
+            for skip_canonical_filtering in [true, false] {
+                let config = DeclarativeProviderConfig {
+                    skip_canonical_filtering,
+                    ..test_config()
+                };
+                registry.register_with_name::<OpenAiProviderDef, _, _>(
+                    &config,
+                    provider_type,
+                    false,
+                    |_| unreachable!("constructor is not used by this test"),
+                    || Ok(InventoryIdentityInput::new("custom_hf", "huggingface")),
+                );
+
+                assert_eq!(
+                    registry.entries[&config.name].skip_canonical_filtering(),
+                    skip_canonical_filtering
+                );
+            }
         }
     }
 

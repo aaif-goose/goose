@@ -65,6 +65,13 @@ impl Backend {
             Backend::Agent(_) => true,
         }
     }
+
+    pub fn skip_canonical_filtering(&self) -> bool {
+        match self {
+            Backend::Provider(provider) => provider.skip_canonical_filtering(),
+            Backend::Agent(_) => true,
+        }
+    }
 }
 
 type SessionSlot = Arc<tokio::sync::Mutex<Option<Backend>>>;

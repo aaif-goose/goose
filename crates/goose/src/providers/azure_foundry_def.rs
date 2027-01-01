@@ -67,6 +67,7 @@ impl ProviderDescriptor for AzureFoundryProviderDef {
 
 impl ProviderDef for AzureFoundryProviderDef {
     type Provider = AzureFoundryProvider;
+    const SKIP_CANONICAL_FILTERING: bool = true;
 
     fn from_env(
         _extensions: Vec<ExtensionConfig>,

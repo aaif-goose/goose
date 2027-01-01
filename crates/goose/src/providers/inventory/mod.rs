@@ -284,6 +284,7 @@ struct ProviderDescriptor {
     setup_steps: Vec<String>,
     supports_refresh: bool,
     toolshim: bool,
+    skip_canonical_filtering: bool,
     catalog_provider_id: String,
     configured_models: Vec<ModelInfo>,
 }
@@ -319,6 +320,7 @@ impl ProviderInventoryService {
             &descriptor.configured_models,
             descriptor.supports_refresh,
             descriptor.toolshim,
+            descriptor.skip_canonical_filtering,
         );
 
         let suggested_model = if super::provider_managed_model(&descriptor.provider_id).is_none()
@@ -477,8 +479,12 @@ impl ProviderInventoryService {
         model_ids: &[String],
     ) -> Result<()> {
         let descriptor = self.require_provider(provider_id).await?;
-        self.store_refreshed_models_for_identity(&descriptor.identity, model_ids)
-            .await?;
+        self.store_refreshed_models_for_identity(
+            &descriptor.identity,
+            model_ids,
+            descriptor.skip_canonical_filtering,
+        )
+        .await?;
         self.clear_refreshing_many(std::slice::from_ref(&descriptor.identity));
         Ok(())
     }
@@ -487,8 +493,13 @@ impl ProviderInventoryService {
         &self,
         identity: &InventoryIdentity,
         model_ids: &[String],
+        skip_canonical_filtering: bool,
     ) -> Result<()> {
-        let models = enrich_model_ids_with_canonical(&identity.provider_family, model_ids);
+        let models = enrich_model_ids_with_canonical(
+            &identity.provider_family,
+            model_ids,
+            skip_canonical_filtering,
+        );
         let now = Utc::now();
         let pool = self.storage.pool().await?;
         let mut tx = pool.begin().await?;
@@ -631,6 +642,7 @@ impl ProviderInventoryService {
         &self,
         provider_name: &str,
         context: &str,
+        skip_canonical_filtering: bool,
         fetch: impl FnOnce(bool) -> F,
     ) where
         F: Future<Output = Result<Vec<String>>>,
@@ -668,7 +680,11 @@ impl ProviderInventoryService {
                     match fetch_result {
                         Ok(models) => {
                             if let Err(error) = self
-                                .store_refreshed_models_for_identity(&refresh_job.identity, &models)
+                                .store_refreshed_models_for_identity(
+                                    &refresh_job.identity,
+                                    &models,
+                                    skip_canonical_filtering,
+                                )
                                 .await
                             {
                                 warn!(
@@ -763,6 +779,7 @@ impl ProviderInventoryService {
             setup_steps: metadata.setup_steps.clone(),
             supports_refresh: entry.supports_inventory_refresh(),
             toolshim: entry.toolshim_enabled(crate::model_config::global_toolshim()),
+            skip_canonical_filtering: entry.skip_canonical_filtering(),
             catalog_provider_id: entry.catalog_provider_id().to_string(),
             configured_models: entry.configured_model_list().to_vec(),
         }))
@@ -1092,6 +1109,7 @@ fn is_databricks_v2_model_service(provider_family: &str, model_id: &str) -> bool
 fn enrich_model_ids_with_canonical(
     provider_family: &str,
     model_ids: &[String],
+    skip_canonical_filtering: bool,
 ) -> Vec<InventoryModel> {
     if provider_family == "litellm" {
         return model_ids
@@ -1111,12 +1129,13 @@ fn enrich_model_ids_with_canonical(
     let mut seen_keys: HashSet<String> = HashSet::new();
 
     for id in model_ids {
-        let model = enriched_model(provider_family, id, None);
-        let dedup_key = if is_databricks_v2_model_service(provider_family, id) {
-            id
-        } else {
-            &model.name
-        };
+        let model = enriched_model(provider_family, id, None, skip_canonical_filtering);
+        let dedup_key =
+            if skip_canonical_filtering || is_databricks_v2_model_service(provider_family, id) {
+                id
+            } else {
+                &model.name
+            };
         if !seen_keys.insert(dedup_key.clone()) {
             continue;
         }
@@ -1126,7 +1145,7 @@ fn enrich_model_ids_with_canonical(
     // For Databricks providers, prefer goose- prefixed model_ids when there are duplicates.
     // Re-scan: if a later model_id with "goose-" prefix maps to the same display name,
     // swap it in.
-    if matches!(provider_family, "databricks" | "databricks_v2") {
+    if !skip_canonical_filtering && matches!(provider_family, "databricks" | "databricks_v2") {
         let mut name_to_idx: HashMap<String, usize> = HashMap::new();
         for (idx, model) in models.iter().enumerate() {
             if !is_databricks_v2_model_service(provider_family, &model.id) {
@@ -1137,7 +1156,7 @@ fn enrich_model_ids_with_canonical(
             if !id.starts_with("goose-") {
                 continue;
             }
-            let candidate = enriched_model(provider_family, id, None);
+            let candidate = enriched_model(provider_family, id, None, skip_canonical_filtering);
             if let Some(&idx) = name_to_idx.get(&candidate.name) {
                 if !models[idx].id.starts_with("goose-") {
                     models[idx].id = candidate.id;
@@ -1164,12 +1183,23 @@ fn enrich_model_ids_with_canonical(
 fn configured_models_to_inventory(
     provider_family: &str,
     models: &[ModelInfo],
+    skip_canonical_filtering: bool,
 ) -> Vec<InventoryModel> {
     let mut result: Vec<InventoryModel> = Vec::new();
-    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
     for model in models {
-        let enriched = enriched_model(provider_family, &model.name, model.context_limit);
-        if seen_names.insert(enriched.name.clone()) {
+        let enriched = enriched_model(
+            provider_family,
+            &model.name,
+            model.context_limit,
+            skip_canonical_filtering,
+        );
+        let dedup_key = if skip_canonical_filtering {
+            &enriched.id
+        } else {
+            &enriched.name
+        };
+        if seen_keys.insert(dedup_key.clone()) {
             result.push(enriched);
         }
     }
@@ -1194,6 +1224,7 @@ fn inventory_models_from_snapshot(
     configured_models: &[ModelInfo],
     supports_refresh: bool,
     toolshim: bool,
+    skip_canonical_filtering: bool,
 ) -> Vec<InventoryModel> {
     let cached = snapshot
         .filter(|snapshot| supports_refresh && snapshot.last_updated_at.is_some())
@@ -1201,11 +1232,13 @@ fn inventory_models_from_snapshot(
     super::base::resolve_model_inventory(
         cached,
         configured_models,
-        |models| configured_models_to_inventory(catalog_provider_id, models),
+        |models| {
+            configured_models_to_inventory(catalog_provider_id, models, skip_canonical_filtering)
+        },
         || {
             let names =
                 super::canonical::recommended_models_from_catalog(catalog_provider_id, toolshim);
-            enrich_model_ids_with_canonical(catalog_provider_id, &names)
+            enrich_model_ids_with_canonical(catalog_provider_id, &names, skip_canonical_filtering)
         },
     )
 }
@@ -1214,6 +1247,7 @@ fn enriched_model(
     provider_family: &str,
     model_id: &str,
     fallback_context_limit: Option<usize>,
+    skip_canonical_filtering: bool,
 ) -> InventoryModel {
     let catalog_provider = super::catalog_provider_id(provider_family);
     // The registry guard is dropped inside the closure: the fallback below takes its own
@@ -1235,6 +1269,7 @@ fn enriched_model(
         id: model_id.to_string(),
         name: canonical
             .as_ref()
+            .filter(|model| !skip_canonical_filtering || model.wire_id() == model_id)
             .map(|model| model.name.clone())
             .unwrap_or_else(|| model_id.to_string()),
         family: metadata.as_ref().and_then(|model| model.family.clone()),
@@ -1305,23 +1340,66 @@ mod tests {
     }
 
     #[test]
-    fn openrouter_inventory_keeps_base_and_unlisted_variants() {
-        let ids = vec![
-            "deepseek/deepseek-v4-flash".to_string(),
-            "deepseek/deepseek-v4-flash:batch".to_string(),
-            "deepseek/deepseek-v4-flash:free".to_string(),
+    fn openrouter_inventory_keeps_dated_models_and_variants() {
+        let [base, dated, batch, tee] = [
+            "deepseek/deepseek-v4.1-flash",
+            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1017:batch",
+            "deepseek/deepseek-v4.1-flash-1017:tee",
         ];
-        let models = enrich_model_ids_with_canonical("openrouter", &ids);
+        let ids = [base, dated, batch, tee, dated].map(String::from);
+        let models = enrich_model_ids_with_canonical("openrouter", &ids, true);
+
         assert_eq!(
-            models.iter().map(|model| &model.id).collect::<Vec<_>>(),
-            ids.iter().collect::<Vec<_>>()
+            models
+                .iter()
+                .map(|model| (model.id.as_str(), model.name.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (base, "DeepSeek V4.1 Flash"),
+                (dated, dated),
+                (batch, batch),
+                (tee, "DeepSeek V4.1 Flash 1017 (TEE)"),
+            ]
         );
-        for variant in &models[1..] {
-            assert_eq!(variant.name, variant.id);
-            assert_eq!(variant.family, models[0].family);
-            assert_eq!(variant.context_limit, models[0].context_limit);
-            assert_eq!(variant.reasoning, models[0].reasoning);
+        assert_eq!(models[0].family.as_deref(), Some("deepseek-flash"));
+        assert!(models[0].context_limit.is_some());
+        assert_eq!(models[0].reasoning, Some(true));
+        for model in &models[1..3] {
+            assert_eq!(model.family, models[0].family);
+            assert_eq!(model.context_limit, models[0].context_limit);
+            assert_eq!(model.reasoning, models[0].reasoning);
         }
+    }
+
+    #[test]
+    fn openrouter_inventory_matches_the_catalog_wire_id() {
+        let wire_id = "deepseek/deepseek-r1-0528";
+        let alias = "deepseek/deepseek-r1";
+        let ids = [wire_id, alias].map(String::from);
+        let models = enrich_model_ids_with_canonical("openrouter", &ids, true);
+
+        assert_eq!(
+            models
+                .iter()
+                .map(|model| (model.id.as_str(), model.name.as_str()))
+                .collect::<Vec<_>>(),
+            [(wire_id, "DeepSeek R1 0528"), (alias, alias)]
+        );
+        assert!(models[0].context_limit.is_some());
+        assert_eq!(models[1].family, models[0].family);
+        assert_eq!(models[1].context_limit, models[0].context_limit);
+        assert_eq!(models[1].reasoning, models[0].reasoning);
+    }
+
+    #[test]
+    fn inventory_deduplicates_by_display_name_with_canonical_filtering() {
+        let ids = ["gpt-4o", "gpt-4o-2024-11-20"].map(String::from);
+        let models = enrich_model_ids_with_canonical("openai", &ids, false);
+
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-4o");
+        assert_eq!(models[0].name, "GPT-4o");
     }
 
     #[test]
@@ -1372,6 +1450,7 @@ mod tests {
             .store_refreshed_models_for_identity(
                 &plan_time_identity,
                 std::slice::from_ref(&sentinel_model),
+                false,
             )
             .await
             .unwrap();
@@ -1413,6 +1492,7 @@ mod tests {
         let models = configured_models_to_inventory(
             "anthropic",
             &[ModelInfo::new("claude-sonnet-5-5").with_context_limit(0)],
+            false,
         );
 
         assert_eq!(models.len(), 1);
@@ -1420,8 +1500,39 @@ mod tests {
     }
 
     #[test]
+    fn inventory_deduplicates_by_id_when_skipping_canonical_filtering() {
+        let base = "deepseek/deepseek-v4-flash";
+        let alias = "deepseek/deepseek-chat";
+        let dated = "deepseek/deepseek-v4-flash-1017";
+        let shared_name = {
+            let registry = CanonicalModelRegistry::bundled().unwrap();
+            let base_name = registry.get("aimlapi", base).unwrap().name.clone();
+            assert_eq!(registry.get("aimlapi", alias).unwrap().name, base_name);
+            base_name
+        };
+
+        let ids = [base, alias, dated, base];
+        let discovered = enrich_model_ids_with_canonical("aimlapi", &ids.map(String::from), true);
+        let configured = configured_models_to_inventory("aimlapi", &ids.map(ModelInfo::new), true);
+
+        for models in [discovered, configured] {
+            assert_eq!(
+                models
+                    .iter()
+                    .map(|model| (model.id.as_str(), model.name.as_str()))
+                    .collect::<Vec<_>>(),
+                [
+                    (base, shared_name.as_str()),
+                    (alias, shared_name.as_str()),
+                    (dated, dated),
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn refreshed_models_get_catalog_facts_under_the_providers_catalog_id() {
-        let models = enrich_model_ids_with_canonical("kimi_code", &["k3".to_string()]);
+        let models = enrich_model_ids_with_canonical("kimi_code", &["k3".to_string()], false);
 
         assert_eq!(models[0].name, "Kimi K3");
         assert!(models[0].context_limit.is_some());
@@ -1430,7 +1541,7 @@ mod tests {
     #[test]
     fn vercel_inventory_enriches_gateway_model_ids() {
         let models =
-            enrich_model_ids_with_canonical("vercel", &["moonshotai/kimi-k2.5".to_string()]);
+            enrich_model_ids_with_canonical("vercel", &["moonshotai/kimi-k2.5".to_string()], false);
 
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].name, "Kimi K2.5");
@@ -1446,6 +1557,7 @@ mod tests {
                 "databricks-gpt-5-5".to_string(),
                 "goose-gpt-5-5".to_string(),
             ],
+            false,
         );
 
         assert!(
@@ -1466,7 +1578,7 @@ mod tests {
             "alpha.prod.claude-sonnet-5-5",
         ]
         .map(String::from);
-        let models = enrich_model_ids_with_canonical("databricks_v2", &model_ids);
+        let models = enrich_model_ids_with_canonical("databricks_v2", &model_ids, false);
 
         let ids = models
             .iter()
@@ -1486,7 +1598,12 @@ mod tests {
     fn inventory_preserves_last_success_then_user_models_when_refresh_fails() {
         let configured_models = [ModelInfo::new("manual-model")];
         let snapshot = InventorySnapshot {
-            models: vec![enriched_model("anthropic", "last-discovered-model", None)],
+            models: vec![enriched_model(
+                "anthropic",
+                "last-discovered-model",
+                None,
+                false,
+            )],
             last_updated_at: Some(Utc::now()),
             last_refresh_attempt_at: Some(Utc::now()),
             last_refresh_error: Some("model discovery failed".to_string()),
@@ -1497,6 +1614,7 @@ mod tests {
             "anthropic",
             &configured_models,
             true,
+            false,
             false,
         );
 
@@ -1510,6 +1628,7 @@ mod tests {
             "anthropic",
             &configured_models,
             true,
+            false,
             false,
         );
         assert_eq!(models[0].id, "manual-model");
@@ -1531,6 +1650,7 @@ mod tests {
             &configured_models,
             true,
             false,
+            false,
         );
 
         assert!(models.is_empty());
@@ -1539,7 +1659,8 @@ mod tests {
     #[test]
     fn inventory_without_catalog_identity_does_not_use_the_engines_models() {
         assert!(
-            inventory_models_from_snapshot(None, "custom_no_catalog", &[], true, false).is_empty()
+            inventory_models_from_snapshot(None, "custom_no_catalog", &[], true, false, false)
+                .is_empty()
         );
     }
 
@@ -1564,6 +1685,7 @@ mod tests {
             Some(&snapshot),
             "openai",
             &configured_models,
+            false,
             false,
             false,
         );
