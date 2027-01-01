@@ -715,7 +715,7 @@ struct GoogleRequest<'a> {
     system_instruction: SystemInstruction<'a>,
     contents: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    tools: Option<ToolsWrapper>,
+    tools: Option<[ToolsWrapper; 1]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     generation_config: Option<GenerationConfig>,
 }
@@ -827,9 +827,9 @@ fn create_request_impl(
     let tools_wrapper = if tools.is_empty() {
         None
     } else {
-        Some(ToolsWrapper {
+        Some([ToolsWrapper {
             function_declarations: format_tools(tools),
-        })
+        }])
     };
 
     let thinking_config = get_thinking_config(model_config, thinking_budget);
