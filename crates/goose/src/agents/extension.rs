@@ -590,6 +590,44 @@ timeout: 300",
     }
 
     #[tokio::test]
+    async fn test_resolve_stdio_substitutes_client_secret_and_strips_internal_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = config::Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let secret = "stdio-inline-secret-$literal";
+        let key = hold_client_secret(secret.into());
+        let config = ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            name: "stdio-test".into(),
+            description: String::new(),
+            cmd: "echo".into(),
+            args: vec![],
+            envs: Envs::new([("API_TOKEN".into(), format!("${{{key}}}"))].into()),
+            env_keys: vec![key.clone()],
+            timeout: None,
+            cwd: None,
+            bundled: Some(false),
+            available_tools: vec![],
+        });
+
+        let resolved = config.resolve(&cfg).await.unwrap();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            envs,
+            env_keys,
+            ..
+        }) = resolved
+        else {
+            panic!("expected resolved stdio config");
+        };
+        assert!(env_keys.is_empty());
+        let map = envs.get_env();
+        assert_eq!(map.get("API_TOKEN").map(String::as_str), Some(secret));
+        assert!(!map.contains_key(&key));
+    }
+
+    #[tokio::test]
     async fn test_resolve_takes_env_overrides_as_raw_strings() {
         let _guard = env_lock::lock_env([("PORT", Some("3000")), ("HEADLESS", Some("true"))]);
         let dir = tempfile::tempdir().unwrap();

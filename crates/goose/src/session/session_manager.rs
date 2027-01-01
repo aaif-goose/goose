@@ -13,7 +13,9 @@ use crate::providers::base::Provider;
 use crate::recipe::validate_recipe::strip_unreferenced_parameters;
 use crate::recipe::Recipe;
 use crate::session::export_markdown::export_session_to_markdown;
-use crate::session::extension_data::{EnabledExtensionsState, ExtensionData, ExtensionState};
+use crate::session::extension_data::{
+    AcpClientMcpServersState, EnabledExtensionsState, ExtensionData, ExtensionState,
+};
 use crate::session::session_naming::{
     generate_session_name, MSG_COUNT_FOR_SESSION_NAME_GENERATION,
 };
@@ -799,6 +801,19 @@ impl SessionManager {
             .await
     }
 
+    /// Reads, changes and writes `extension_data` in one transaction, so
+    /// concurrent changes from other connections are not lost. Skips the write
+    /// and leaves `updated_at` untouched when `update` returns `Ok(false)`.
+    pub async fn update_extension_data(
+        &self,
+        session_id: &str,
+        update: impl FnOnce(&mut ExtensionData) -> Result<bool>,
+    ) -> Result<bool> {
+        self.storage
+            .update_json_column_if_changed(session_id, "extension_data", update)
+            .await
+    }
+
     /// Reads, changes and writes the selection in one transaction, so
     /// concurrent changes from other connections are not lost.
     pub async fn update_enabled_extensions<R>(
@@ -812,10 +827,34 @@ impl SessionManager {
                 let mut extensions = EnabledExtensionsState::from_extension_data(data)
                     .map(|state| state.extensions)
                     .unwrap_or_default();
+                let before: HashMap<String, ExtensionConfig> = extensions
+                    .iter()
+                    .map(|ext| (ext.key(), ext.clone()))
+                    .collect();
                 let output = update(&mut extensions);
                 outcome = Some(
                     EnabledExtensionsState::check_unique_keys(&extensions)
                         .and_then(|()| {
+                            if let Some(mut acp_state) =
+                                AcpClientMcpServersState::from_extension_data(data)
+                            {
+                                let prev_len = acp_state.keys.len();
+                                let prev_shadowed_len = acp_state.shadowed.len();
+                                acp_state.keys.retain(|key| {
+                                    extensions
+                                        .iter()
+                                        .find(|ext| ext.key() == *key)
+                                        .is_some_and(|after| before.get(key) == Some(after))
+                                });
+                                acp_state
+                                    .shadowed
+                                    .retain(|ext| acp_state.keys.contains(&ext.key()));
+                                if acp_state.keys.len() != prev_len
+                                    || acp_state.shadowed.len() != prev_shadowed_len
+                                {
+                                    acp_state.to_extension_data(data)?;
+                                }
+                            }
                             EnabledExtensionsState::new(extensions).to_extension_data(data)
                         })
                         .map(|()| output),
@@ -2141,6 +2180,20 @@ impl SessionStorage {
         column: &'static str,
         update: impl FnOnce(&mut T),
     ) -> Result<()> {
+        self.update_json_column_if_changed(session_id, column, |value: &mut T| {
+            update(value);
+            Ok(true)
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn update_json_column_if_changed<T: Serialize + DeserializeOwned + Default>(
+        &self,
+        session_id: &str,
+        column: &'static str,
+        update: impl FnOnce(&mut T) -> Result<bool>,
+    ) -> Result<bool> {
         let pool = self.pool().await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let json: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
@@ -2154,7 +2207,11 @@ impl SessionStorage {
             .map(|json| serde_json::from_str(&json))
             .transpose()?
             .unwrap_or_default();
-        update(&mut value);
+        let changed = update(&mut value)?;
+        if !changed {
+            tx.rollback().await?;
+            return Ok(false);
+        }
         sqlx::query(AssertSqlSafe(format!(
             "UPDATE sessions SET {column} = ?, updated_at = datetime('now') WHERE id = ?"
         )))
@@ -2163,7 +2220,7 @@ impl SessionStorage {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(true)
     }
 
     async fn update_project_for_session_types(

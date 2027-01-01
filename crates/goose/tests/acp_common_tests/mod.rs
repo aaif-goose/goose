@@ -534,7 +534,13 @@ pub async fn run_load_session_mcp<C: Connection>() {
     let SessionData {
         session: mut loaded_session,
         ..
-    } = conn.load_session(&session_id, vec![]).await.unwrap();
+    } = conn
+        .load_session(
+            &session_id,
+            vec![McpServer::Http(McpServerHttp::new("mcp-fixture", &mcp_url))],
+        )
+        .await
+        .unwrap();
     assert_stored_extensions(&conn, &session_id, &["developer", "mcp-fixture"]).await;
 
     let output = loaded_session

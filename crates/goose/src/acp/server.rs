@@ -41,7 +41,8 @@ use crate::providers::inventory::{
 };
 use crate::session::session_manager::SessionUsageTotals;
 use crate::session::{
-    EnabledExtensionsState, ExtensionData, ExtensionState, Session, SessionManager, SessionType,
+    AcpClientMcpServersState, EnabledExtensionsState, ExtensionData, ExtensionState, Session,
+    SessionManager, SessionType,
 };
 use crate::source_roots::SourceRoot;
 use crate::utils::sanitize_unicode_tags;
@@ -524,14 +525,16 @@ fn mcp_server_to_extension_config(mcp_server: McpServer) -> Result<ExtensionConf
     match mcp_server {
         McpServer::Stdio(stdio) => {
             let timeout = extract_timeout_from_meta(&stdio.meta);
+            let mut env_keys = vec![];
+            let envs = client_stdio_envs(stdio.env, &mut env_keys);
             Ok(ExtensionConfig::External(
                 oi_kit_agent::extension::ExtensionConfig::Stdio {
                     name: stdio.name,
                     description: String::new(),
                     cmd: stdio.command.to_string_lossy().to_string(),
                     args: stdio.args,
-                    envs: Envs::new(stdio.env.into_iter().map(|e| (e.name, e.value)).collect()),
-                    env_keys: vec![],
+                    envs,
+                    env_keys,
                     timeout,
                     cwd: None,
                     bundled: Some(false),
@@ -586,6 +589,27 @@ fn client_http_headers(
         .collect()
 }
 
+/// Turns inline stdio environment variables sent by an ACP client into secret
+/// placeholders held only in process memory (mirroring `client_http_headers`) so
+/// credentials never reach session SQLite storage or WAL.
+fn client_stdio_envs(
+    envs: Vec<agent_client_protocol::schema::v1::EnvVariable>,
+    env_keys: &mut Vec<String>,
+) -> Envs {
+    let mapped = envs
+        .into_iter()
+        .map(|env| {
+            let key = hold_client_secret(env.value);
+            let placeholder = format!("${{{key}}}");
+            if !env_keys.contains(&key) {
+                env_keys.push(key);
+            }
+            (env.name, placeholder)
+        })
+        .collect();
+    Envs::new(mapped)
+}
+
 fn mcp_server_configs(
     mcp_servers: Vec<McpServer>,
 ) -> Result<Vec<ExtensionConfig>, agent_client_protocol::Error> {
@@ -599,21 +623,34 @@ fn mcp_server_configs(
 fn add_mcp_servers(
     extensions: &mut Vec<ExtensionConfig>,
     mcp_servers: Vec<McpServer>,
-) -> Result<(), agent_client_protocol::Error> {
+) -> Result<AcpClientMcpServersState, agent_client_protocol::Error> {
+    let mut state = AcpClientMcpServersState::default();
     for extension in mcp_server_configs(mcp_servers)? {
+        let key = extension.key();
+        let is_new_client_key = !state.keys.contains(&key);
+        if is_new_client_key {
+            if let Some(existing) = extensions.iter().find(|ext| ext.key() == key) {
+                state.shadowed.push(existing.clone());
+            }
+            state.keys.push(key);
+        }
         push_or_replace_extension(extensions, extension);
     }
-    Ok(())
+    Ok(state)
 }
 
 fn enabled_extensions_data(
     session: &Session,
     extensions: Vec<ExtensionConfig>,
+    client_mcp_state: AcpClientMcpServersState,
 ) -> Result<ExtensionData, agent_client_protocol::Error> {
     let mut extension_data = session.extension_data.clone();
     EnabledExtensionsState::new(extensions)
         .to_extension_data(&mut extension_data)
         .internal_err_ctx("Failed to initialize session extensions")?;
+    client_mcp_state
+        .to_extension_data(&mut extension_data)
+        .internal_err_ctx("Failed to record client MCP servers")?;
     Ok(extension_data)
 }
 
@@ -636,6 +673,7 @@ fn selected_builtin_extensions(
     extensions
 }
 
+#[cfg(test)]
 fn initial_session_extensions(
     config: &Config,
     builtin_selection: &AcpBuiltinSelection,
@@ -644,6 +682,25 @@ fn initial_session_extensions(
     goose_extensions: Option<Vec<GooseExtension>>,
     recipe_extensions: Option<&[ExtensionConfig]>,
 ) -> Result<Vec<ExtensionConfig>, agent_client_protocol::Error> {
+    initial_session_extensions_with_client_keys(
+        config,
+        builtin_selection,
+        project_root,
+        mcp_servers,
+        goose_extensions,
+        recipe_extensions,
+    )
+    .map(|(extensions, _)| extensions)
+}
+
+fn initial_session_extensions_with_client_keys(
+    config: &Config,
+    builtin_selection: &AcpBuiltinSelection,
+    project_root: &Path,
+    mcp_servers: Vec<McpServer>,
+    goose_extensions: Option<Vec<GooseExtension>>,
+    recipe_extensions: Option<&[ExtensionConfig]>,
+) -> Result<(Vec<ExtensionConfig>, AcpClientMcpServersState), agent_client_protocol::Error> {
     // A selection the client sends is the whole session: an empty list starts no
     // extensions, and `[memory]` starts Memory without the default built-ins.
     if let (None, Some(goose_extensions)) = (recipe_extensions, goose_extensions) {
@@ -651,10 +708,11 @@ fn initial_session_extensions(
         for extension in extensions::goose_extensions_to_configs(goose_extensions)? {
             push_or_replace_extension(&mut selected, extension);
         }
-        return Ok(selected);
+        return Ok((selected, AcpClientMcpServersState::default()));
     }
 
     let mut extensions = selected_builtin_extensions(config, builtin_selection);
+    let mut client_mcp_state = AcpClientMcpServersState::default();
 
     if let Some(recipe_extensions) = recipe_extensions {
         for extension in recipe_extensions {
@@ -668,10 +726,10 @@ fn initial_session_extensions(
         {
             push_or_replace_extension(&mut extensions, extension);
         }
-        add_mcp_servers(&mut extensions, mcp_servers)?;
+        client_mcp_state = add_mcp_servers(&mut extensions, mcp_servers)?;
     }
 
-    Ok(extensions)
+    Ok((extensions, client_mcp_state))
 }
 
 fn push_or_replace_extension(extensions: &mut Vec<ExtensionConfig>, extension: ExtensionConfig) {
@@ -1175,17 +1233,56 @@ impl AcpConnection {
             session_needs_update = true;
         }
 
-        if !mcp_servers.is_empty() {
-            let extensions = mcp_server_configs(mcp_servers)?;
-            self.services
-                .session_manager
-                .update_enabled_extensions(&session.id, |selected| {
-                    for extension in extensions {
-                        push_or_replace_extension(selected, extension);
+        let new_client_extensions = mcp_server_configs(mcp_servers)?;
+        let extensions_changed = self
+            .services
+            .session_manager
+            .update_extension_data(&session.id, |data| {
+                // Legacy sessions created before ownership tracking lack
+                // `acp_client_mcp_servers.v0`. Preserve their existing
+                // extensions untouched (avoiding accidental removal of
+                // user-configured external servers), while recording any newly
+                // supplied `mcpServers` for future load/fork reconciliation.
+                let previous_state = AcpClientMcpServersState::from_extension_data(data);
+                let previous_client_keys = previous_state
+                    .as_ref()
+                    .map(|state| state.keys.clone())
+                    .unwrap_or_default();
+                let previous_shadowed = previous_state
+                    .as_ref()
+                    .map(|state| state.shadowed.clone())
+                    .unwrap_or_default();
+                if previous_client_keys.is_empty() && new_client_extensions.is_empty() {
+                    return Ok(false);
+                }
+                let mut selected = EnabledExtensionsState::from_extension_data(data)
+                    .map(|state| state.extensions)
+                    .unwrap_or_default();
+                selected.retain(|ext| !previous_client_keys.contains(&ext.key()));
+                for shadowed in previous_shadowed {
+                    if !selected.iter().any(|ext| ext.key() == shadowed.key()) {
+                        selected.push(shadowed);
                     }
-                })
-                .await
-                .internal_err_ctx("Failed to add the client's MCP servers")?;
+                }
+                let mut new_state = AcpClientMcpServersState::default();
+                for extension in new_client_extensions {
+                    let key = extension.key();
+                    if !new_state.keys.contains(&key) {
+                        if let Some(existing) = selected.iter().find(|ext| ext.key() == key) {
+                            new_state.shadowed.push(existing.clone());
+                        }
+                        new_state.keys.push(key);
+                    }
+                    push_or_replace_extension(&mut selected, extension);
+                }
+                EnabledExtensionsState::check_unique_keys(&selected)?;
+                EnabledExtensionsState::new(selected).to_extension_data(data)?;
+                new_state.to_extension_data(data)?;
+                Ok(true)
+            })
+            .await
+            .internal_err_ctx("Failed to reconcile the client's MCP servers")?;
+        if extensions_changed {
             session_needs_update = true;
         }
 
@@ -1220,7 +1317,7 @@ impl AcpConnection {
         goose_extensions: Option<Vec<GooseExtension>>,
         recipe_extensions: Option<&[ExtensionConfig]>,
     ) -> Result<ExtensionData, agent_client_protocol::Error> {
-        let extensions = initial_session_extensions(
+        let (extensions, client_mcp_keys) = initial_session_extensions_with_client_keys(
             config,
             &self.builtin_selection,
             &session.working_dir,
@@ -1228,7 +1325,7 @@ impl AcpConnection {
             goose_extensions,
             recipe_extensions,
         )?;
-        enabled_extensions_data(session, extensions)
+        enabled_extensions_data(session, extensions, client_mcp_keys)
     }
 
     async fn register_acp_session(&self, session_id: String) {
@@ -3220,20 +3317,13 @@ extensions:
         McpServer::Stdio(
             McpServerStdio::new("github", "/path/to/github-mcp-server")
                 .args(vec!["stdio".into()])
-                .env(vec![EnvVariable::new("GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_xxxxxxxxxxxx")])
         ),
         Ok(ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
             name: "github".into(),
             description: String::new(),
             cmd: "/path/to/github-mcp-server".into(),
             args: vec!["stdio".into()],
-            envs: Envs::new(
-                [(
-                    "GITHUB_PERSONAL_ACCESS_TOKEN".into(),
-                    "ghp_xxxxxxxxxxxx".into()
-                )]
-                .into()
-            ),
+            envs: Envs::default(),
             env_keys: vec![],
             timeout: None,
             cwd: None,
@@ -3315,6 +3405,61 @@ extensions:
         };
         assert_eq!(headers["Authorization"], token);
         assert_eq!(headers["X-Trace"], "trace-value");
+    }
+
+    #[tokio::test]
+    async fn mcp_stdio_envs_are_held_in_memory() {
+        let token = "ghp_unit_test_secret_env_token";
+        let server = McpServer::Stdio(
+            McpServerStdio::new("github", "/path/to/github-mcp-server")
+                .args(vec!["stdio".into()])
+                .env(vec![
+                    EnvVariable::new("GITHUB_PERSONAL_ACCESS_TOKEN", token),
+                    EnvVariable::new("TRACE_MODE", "trace-value"),
+                ]),
+        );
+
+        let config = mcp_server_to_extension_config(server.clone()).unwrap();
+        assert_eq!(mcp_server_to_extension_config(server).unwrap(), config);
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            envs,
+            env_keys,
+            ..
+        }) = &config
+        else {
+            panic!("expected stdio config");
+        };
+        assert_eq!(env_keys.len(), 2);
+        let raw_envs = envs.get_env();
+        for (name, key) in [
+            ("GITHUB_PERSONAL_ACCESS_TOKEN", &env_keys[0]),
+            ("TRACE_MODE", &env_keys[1]),
+        ] {
+            assert_eq!(raw_envs[name], format!("${{{key}}}"));
+        }
+        let stored = serde_json::to_string(&config).unwrap();
+        assert!(!stored.contains(token));
+        assert!(!stored.contains("trace-value"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+            envs,
+            env_keys: resolved_keys,
+            ..
+        }) = config.resolve(&cfg).await.unwrap()
+        else {
+            panic!("expected resolved stdio config");
+        };
+        assert!(resolved_keys.is_empty());
+        let resolved_envs = envs.get_env();
+        assert_eq!(resolved_envs["GITHUB_PERSONAL_ACCESS_TOKEN"], token);
+        assert_eq!(resolved_envs["TRACE_MODE"], "trace-value");
+        assert_eq!(resolved_envs.len(), 2);
     }
 
     fn new_resource_link(content: &str) -> anyhow::Result<(ResourceLink, NamedTempFile)> {
