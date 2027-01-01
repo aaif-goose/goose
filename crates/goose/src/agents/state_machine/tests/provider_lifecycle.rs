@@ -622,3 +622,49 @@ async fn requested_model_is_recorded_without_resolved_model() -> Result<()> {
     assert_eq!(inference.resolved_model, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn retry_progress_allows_cancelling_before_the_next_provider_request() -> Result<()> {
+    use crate::agents::SessionConfig;
+    use crate::conversation::message::SystemNotificationType;
+    use futures::TryStreamExt;
+    use tokio_util::sync::CancellationToken;
+
+    let (pipeline, api) = test_pipeline().await?;
+    api.on("hit rate limit").http_error(429);
+    let cancel = CancellationToken::new();
+    let mut stream = pipeline
+        .services()
+        .await
+        .reply(
+            Message::user().with_text("hit rate limit"),
+            SessionConfig {
+                id: pipeline.session_id.clone(),
+                schedule_id: None,
+                max_turns: None,
+            },
+            Some(cancel.clone()),
+        )
+        .await?;
+
+    let mut saw_retry = false;
+    while let Some(event) = stream.try_next().await? {
+        if let AgentEvent::Message(message) = event {
+            if message.content.iter().any(|content| {
+                matches!(
+                    content,
+                    MessageContent::SystemNotification(status)
+                        if status.notification_type == SystemNotificationType::ProgressMessage
+                        && status.msg.contains("Retrying provider request")
+                )
+            }) {
+                saw_retry = true;
+                cancel.cancel();
+            }
+        }
+    }
+
+    assert!(saw_retry);
+    assert_eq!(api.call_count(), 1);
+    Ok(())
+}

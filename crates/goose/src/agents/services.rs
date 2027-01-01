@@ -125,6 +125,7 @@ pub(super) fn available_auto_efforts(
 #[derive(Clone)]
 pub struct TurnSettings {
     pub max_turns: u32,
+    pub provider_retry_timeout: std::time::Duration,
     pub retry_timeout: std::time::Duration,
     pub on_failure_timeout: std::time::Duration,
     pub stop_hook_block_cap: u32,
@@ -148,6 +149,7 @@ impl TurnSettings {
         let config = Config::global();
         Self {
             max_turns: config.default_max_turns(),
+            provider_retry_timeout: config.provider_retry_timeout(),
             retry_timeout: std::time::Duration::from_secs(
                 config
                     .get_param::<u64>("GOOSE_RECIPE_RETRY_TIMEOUT_SECONDS")
@@ -1016,6 +1018,7 @@ impl StateMachineServices {
             hook_manager: self.hook_manager.clone(),
             steer_queue,
             subagent_runner: ForegroundSubagentRunner::new(Arc::clone(self)),
+            provider_retry_timeout: settings.provider_retry_timeout,
             retry_timeout: settings.retry_timeout,
             on_failure_timeout: settings.on_failure_timeout,
             stop_hook_block_cap: settings.stop_hook_block_cap,
