@@ -294,6 +294,11 @@ pub(crate) async fn stream_response_from_provider(
     } else {
         filtered_messages
     };
+    // Keep oversized images out of the provider request: shrink them when they
+    // can be decoded, or replace them with a short text note. History is untouched.
+    let messages_for_provider = Conversation::new_unvalidated(
+        crate::image_fit::fit_history_images(messages_for_provider.messages()),
+    );
     let span = tracing::Span::current();
     gen_ai_telemetry::record_request_params(&span, &model_config);
     let capture_message_content = gen_ai_telemetry::capture_message_content();
@@ -746,6 +751,160 @@ mod tests {
                 .text,
             "(empty result)"
         );
+    }
+
+    fn oversized_history_image() -> String {
+        let data = crate::image_fit::png_base64(&crate::image_fit::noisy_image(1200, 900));
+        assert!(data.len() > crate::image_fit::MAX_ENCODED_IMAGE_BYTES);
+        data
+    }
+
+    fn captured_images(messages: &[Message]) -> Vec<rmcp::model::ImageContent> {
+        messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .flat_map(|content| match content {
+                MessageContent::Image(image) => vec![image.clone()],
+                MessageContent::ToolResponse(response) => response
+                    .tool_result
+                    .as_ref()
+                    .map(|result| {
+                        result
+                            .content
+                            .iter()
+                            .filter_map(|block| match block {
+                                rmcp::model::ContentBlock::Image(image) => Some(image.clone()),
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn provider_input_fits_oversized_history_images_without_changing_history() {
+        let big = oversized_history_image();
+        let messages = vec![
+            Message::user()
+                .with_text("look")
+                .with_image(big.clone(), "image/png"),
+            Message::assistant().with_tool_request(
+                "tool-1",
+                Ok(rmcp::model::CallToolRequestParams::new("read_image")),
+            ),
+            Message::user().with_tool_response(
+                "tool-1",
+                Ok(rmcp::model::CallToolResult::success(vec![
+                    rmcp::model::ContentBlock::text("Loaded image"),
+                    rmcp::model::ContentBlock::image(big.clone(), "image/png"),
+                ])),
+            ),
+            Message::user().with_text("what is in it?"),
+        ];
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(CapturingProvider {
+            messages: captured.clone(),
+        });
+
+        let _stream = stream_response_from_provider(
+            provider,
+            ModelConfig::new("test-model"),
+            "test-session",
+            "system",
+            &messages,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let images = captured_images(&captured.lock().unwrap());
+        assert_eq!(images.len(), 2, "both images should still be sent");
+        for image in &images {
+            assert!(image.data.len() <= crate::image_fit::MAX_ENCODED_IMAGE_BYTES);
+            assert_ne!(image.data, big);
+        }
+
+        match &messages[0].content[1] {
+            MessageContent::Image(image) => assert_eq!(image.data, big),
+            other => panic!("expected image, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_input_replaces_unconvertible_oversized_history_image_with_text() {
+        let garbage = "!".repeat(crate::image_fit::MAX_ENCODED_IMAGE_BYTES + 1);
+        let messages = vec![Message::user()
+            .with_text("look")
+            .with_image(garbage.clone(), "image/png")];
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(CapturingProvider {
+            messages: captured.clone(),
+        });
+
+        let _stream = stream_response_from_provider(
+            provider,
+            ModelConfig::new("test-model"),
+            "test-session",
+            "system",
+            &messages,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let captured = captured.lock().unwrap();
+        assert!(captured_images(&captured).is_empty());
+        let texts: Vec<String> = captured
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(|content| match content {
+                MessageContent::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            texts.iter().any(|text| text.contains("Image omitted")),
+            "{texts:?}"
+        );
+        drop(captured);
+
+        match &messages[0].content[1] {
+            MessageContent::Image(image) => assert_eq!(image.data, garbage),
+            other => panic!("expected image, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_input_keeps_under_cap_image_unchanged() {
+        let messages = vec![Message::user()
+            .with_text("look")
+            .with_image("dXNlcg==", "image/png")];
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(CapturingProvider {
+            messages: captured.clone(),
+        });
+
+        let _stream = stream_response_from_provider(
+            provider,
+            ModelConfig::new("test-model"),
+            "test-session",
+            "system",
+            &messages,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+
+        let images = captured_images(&captured.lock().unwrap());
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].data, "dXNlcg==");
+        assert_eq!(images[0].mime_type, "image/png");
     }
 
     #[tokio::test]

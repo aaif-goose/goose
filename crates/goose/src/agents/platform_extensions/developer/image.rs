@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::edit::resolve_path;
+use crate::image_fit::{encoded_within_cap, fit_image, MAX_ENCODED_IMAGE_BYTES};
 
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 
@@ -55,6 +56,7 @@ impl ImageTool {
     ) -> CallToolResult {
         match load_image(&params, working_dir).await {
             Ok(loaded) => {
+                let encoded_bytes = loaded.data.len();
                 let mut result = CallToolResult::success(vec![
                     visible_text(loaded.summary(&params.source)),
                     ContentBlock::image(loaded.data, loaded.mime_type.clone()),
@@ -65,8 +67,12 @@ impl ImageTool {
                     "width": loaded.width,
                     "height": loaded.height,
                     "bytes": loaded.bytes_len,
+                    "encodedBytes": encoded_bytes,
+                    "downscaled": loaded.downscaled,
                     "originalWidth": loaded.original_width,
                     "originalHeight": loaded.original_height,
+                    "originalMimeType": loaded.original_mime_type,
+                    "originalBytes": loaded.original_bytes_len,
                     "crop": params.crop,
                 }));
                 result
@@ -91,24 +97,41 @@ struct LoadedImage {
     height: u32,
     original_width: u32,
     original_height: u32,
-    cropped: bool,
+    original_mime_type: String,
+    original_bytes_len: usize,
+    crop: Option<(u32, u32)>,
+    downscaled: bool,
 }
 
 impl LoadedImage {
     fn summary(&self, source: &str) -> String {
-        let crop_note = if self.cropped {
-            format!(
-                " Cropped from {}x{} to {}x{}.",
-                self.original_width, self.original_height, self.width, self.height
-            )
-        } else {
-            String::new()
+        let crop_note = match self.crop {
+            Some((width, height)) => format!(
+                " Cropped from {}x{} to {width}x{height}.",
+                self.original_width, self.original_height
+            ),
+            None => String::new(),
         };
 
-        format!(
-            "Loaded image from {source} ({} bytes, {}, {}x{}).{crop_note}",
-            self.bytes_len, self.mime_type, self.width, self.height
-        )
+        if self.downscaled {
+            format!(
+                "Loaded image from {source} (original {}x{}, {} bytes, {}). Downscaled to {}x{} {} ({} bytes, {} bytes base64) to fit the {MAX_ENCODED_IMAGE_BYTES} byte base64 limit.{crop_note}",
+                self.original_width,
+                self.original_height,
+                self.original_bytes_len,
+                self.original_mime_type,
+                self.width,
+                self.height,
+                self.mime_type,
+                self.bytes_len,
+                self.data.len()
+            )
+        } else {
+            format!(
+                "Loaded image from {source} ({} bytes, {}, {}x{}).{crop_note}",
+                self.bytes_len, self.mime_type, self.width, self.height
+            )
+        }
     }
 }
 
@@ -132,15 +155,35 @@ async fn load_image(
     let (original_width, original_height) = image.dimensions();
 
     let Some(crop) = &params.crop else {
+        let data = base64::prelude::BASE64_STANDARD.encode(&bytes);
+        if encoded_within_cap(&data) {
+            return Ok(LoadedImage {
+                data,
+                mime_type: mime_type.to_string(),
+                bytes_len: bytes.len(),
+                width: original_width,
+                height: original_height,
+                original_width,
+                original_height,
+                original_mime_type: mime_type.to_string(),
+                original_bytes_len: bytes.len(),
+                crop: None,
+                downscaled: false,
+            });
+        }
+        let fitted = fit_image(&image, format == image::ImageFormat::Jpeg)?;
         return Ok(LoadedImage {
-            data: base64::prelude::BASE64_STANDARD.encode(&bytes),
-            mime_type: mime_type.to_string(),
-            bytes_len: bytes.len(),
-            width: original_width,
-            height: original_height,
+            data: fitted.data,
+            mime_type: fitted.mime_type,
+            bytes_len: fitted.bytes,
+            width: fitted.width,
+            height: fitted.height,
             original_width,
             original_height,
-            cropped: false,
+            original_mime_type: mime_type.to_string(),
+            original_bytes_len: bytes.len(),
+            crop: None,
+            downscaled: true,
         });
     };
 
@@ -152,16 +195,36 @@ async fn load_image(
         .map_err(|error| format!("failed to encode cropped image: {error}"))?;
     let cropped_bytes = cropped_bytes.into_inner();
     ensure_image_size(cropped_bytes.len() as u64)?;
-
+    let data = base64::prelude::BASE64_STANDARD.encode(&cropped_bytes);
+    let crop_size = Some((crop.width, crop.height));
+    if encoded_within_cap(&data) {
+        return Ok(LoadedImage {
+            data,
+            mime_type: "image/png".to_string(),
+            bytes_len: cropped_bytes.len(),
+            width: crop.width,
+            height: crop.height,
+            original_width,
+            original_height,
+            original_mime_type: mime_type.to_string(),
+            original_bytes_len: bytes.len(),
+            crop: crop_size,
+            downscaled: false,
+        });
+    }
+    let fitted = fit_image(&cropped, false)?;
     Ok(LoadedImage {
-        data: base64::prelude::BASE64_STANDARD.encode(&cropped_bytes),
-        mime_type: "image/png".to_string(),
-        bytes_len: cropped_bytes.len(),
-        width: crop.width,
-        height: crop.height,
+        data: fitted.data,
+        mime_type: fitted.mime_type,
+        bytes_len: fitted.bytes,
+        width: fitted.width,
+        height: fitted.height,
         original_width,
         original_height,
-        cropped: true,
+        original_mime_type: mime_type.to_string(),
+        original_bytes_len: bytes.len(),
+        crop: crop_size,
+        downscaled: true,
     })
 }
 
@@ -383,6 +446,212 @@ mod local_file_tests {
             error,
             "unsupported image format; read_image only supports png, jpeg, gif, and webp. To read text files, use the shell tool (for example, cat or type)."
         );
+    }
+
+    fn write_noisy_png(path: &Path, width: u32, height: u32) -> usize {
+        let image = crate::image_fit::noisy_image(width, height);
+        let mut buffer = Cursor::new(Vec::new());
+        image
+            .write_to(&mut buffer, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = buffer.into_inner();
+        std::fs::write(path, &bytes).unwrap();
+        bytes.len()
+    }
+
+    fn write_noisy_gif(path: &Path, width: u32, height: u32, frames: usize) -> usize {
+        let mut buffer = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut buffer);
+            for frame_index in 0..frames {
+                let mut state: u64 = 0x1234_5678_9ABC_DEF0 ^ frame_index as u64;
+                let rgba = image::RgbaImage::from_fn(width, height, |_, _| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    let bytes = state.to_le_bytes();
+                    image::Rgba([bytes[0], bytes[1], bytes[2], 255])
+                });
+                encoder.encode_frame(image::Frame::new(rgba)).unwrap();
+            }
+        }
+        std::fs::write(path, &buffer).unwrap();
+        buffer.len()
+    }
+
+    #[tokio::test]
+    async fn small_image_reports_not_downscaled() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("small.png");
+        let png = base64::prelude::BASE64_STANDARD.decode(SMALL_PNG).unwrap();
+        std::fs::write(&path, &png).unwrap();
+
+        let loaded = load_image(
+            &ImageReadParams {
+                source: path.to_string_lossy().into_owned(),
+                crop: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(!loaded.downscaled);
+        assert_eq!(loaded.data, SMALL_PNG);
+        assert_eq!(loaded.original_bytes_len, png.len());
+        assert_eq!(loaded.original_mime_type, "image/png");
+        assert_eq!(
+            loaded.summary("small.png"),
+            format!(
+                "Loaded image from small.png ({} bytes, image/png, 1x1).",
+                png.len()
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn oversized_png_is_downscaled_under_base64_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.png");
+        let original_bytes = write_noisy_png(&path, 1200, 900);
+        let original_encoded = base64::prelude::BASE64_STANDARD
+            .encode(std::fs::read(&path).unwrap())
+            .len();
+        assert!(original_encoded > MAX_ENCODED_IMAGE_BYTES);
+
+        let loaded = load_image(
+            &ImageReadParams {
+                source: path.to_string_lossy().into_owned(),
+                crop: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(loaded.downscaled);
+        assert!(loaded.data.len() <= MAX_ENCODED_IMAGE_BYTES);
+        assert_eq!((loaded.original_width, loaded.original_height), (1200, 900));
+        assert_eq!(loaded.original_bytes_len, original_bytes);
+        assert_eq!(loaded.original_mime_type, "image/png");
+        assert!(loaded.width < 1200 && loaded.height < 900);
+        assert!(loaded.width <= 1568 && loaded.height <= 1568);
+        let preview = image::load_from_memory(
+            &base64::prelude::BASE64_STANDARD
+                .decode(&loaded.data)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(preview.dimensions(), (loaded.width, loaded.height));
+
+        let summary = loaded.summary("big.png");
+        assert!(summary.contains("original 1200x900"), "{summary}");
+        assert!(summary.contains("Downscaled to"), "{summary}");
+        assert!(summary.contains("base64"), "{summary}");
+    }
+
+    #[tokio::test]
+    async fn oversized_animated_gif_returns_small_preview() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.gif");
+        let original_bytes = write_noisy_gif(&path, 800, 632, 3);
+        let original_encoded = base64::prelude::BASE64_STANDARD
+            .encode(std::fs::read(&path).unwrap())
+            .len();
+        assert!(original_encoded > MAX_ENCODED_IMAGE_BYTES);
+
+        let loaded = load_image(
+            &ImageReadParams {
+                source: path.to_string_lossy().into_owned(),
+                crop: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(loaded.downscaled);
+        assert!(loaded.data.len() <= MAX_ENCODED_IMAGE_BYTES);
+        assert_eq!((loaded.original_width, loaded.original_height), (800, 632));
+        assert_eq!(loaded.original_bytes_len, original_bytes);
+        assert_eq!(loaded.original_mime_type, "image/gif");
+        assert_ne!(loaded.mime_type, "image/gif");
+        let summary = loaded.summary("big.gif");
+        assert!(summary.contains("original 800x632"), "{summary}");
+        assert!(summary.contains("image/gif"), "{summary}");
+    }
+
+    #[tokio::test]
+    async fn oversized_crop_is_downscaled_under_base64_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.png");
+        write_noisy_png(&path, 1600, 1200);
+
+        let loaded = load_image(
+            &ImageReadParams {
+                source: path.to_string_lossy().into_owned(),
+                crop: Some(CropParams {
+                    x: 0,
+                    y: 0,
+                    width: 1000,
+                    height: 1000,
+                }),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert!(loaded.downscaled);
+        assert!(loaded.data.len() <= MAX_ENCODED_IMAGE_BYTES);
+        assert_eq!(
+            (loaded.original_width, loaded.original_height),
+            (1600, 1200)
+        );
+        assert_eq!(loaded.crop, Some((1000, 1000)));
+        assert!(loaded.width < 1000 && loaded.height < 1000);
+        let summary = loaded.summary("big.png");
+        assert!(
+            summary.contains("Cropped from 1600x1200 to 1000x1000."),
+            "{summary}"
+        );
+    }
+
+    #[tokio::test]
+    async fn read_image_tool_reports_original_dimensions_and_encoded_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("big.png");
+        write_noisy_png(&path, 1200, 900);
+
+        let result = ImageTool::new()
+            .image_read_with_cwd(
+                ImageReadParams {
+                    source: path.to_string_lossy().into_owned(),
+                    crop: None,
+                },
+                None,
+            )
+            .await;
+
+        assert_eq!(result.is_error, Some(false));
+        let structured = result.structured_content.unwrap();
+        assert_eq!(structured["originalWidth"], 1200);
+        assert_eq!(structured["originalHeight"], 900);
+        assert_eq!(structured["originalMimeType"], "image/png");
+        assert_eq!(structured["downscaled"], true);
+        let encoded_bytes = structured["encodedBytes"].as_u64().unwrap() as usize;
+        assert!(encoded_bytes <= MAX_ENCODED_IMAGE_BYTES);
+        assert!(structured["width"].as_u64().unwrap() < 1200);
+        let image_block = result
+            .content
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Image(image) => Some(image),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(image_block.data.len(), encoded_bytes);
+        assert!(image_block.data.len() <= MAX_ENCODED_IMAGE_BYTES);
     }
 }
 
