@@ -36,6 +36,7 @@ pub enum AttachmentError {
     Changed,
     NotRegularFile,
     NotText,
+    Released,
     Io(io::Error),
 }
 
@@ -49,6 +50,10 @@ impl fmt::Display for AttachmentError {
             ),
             Self::NotRegularFile => write!(f, "attachment path is not a regular file"),
             Self::NotText => write!(f, "attachment is not UTF-8 text"),
+            Self::Released => write!(
+                f,
+                "the session was released before the attachment could be registered"
+            ),
             Self::Io(error) => write!(f, "attachment I/O error: {error}"),
         }
     }
@@ -68,8 +73,14 @@ impl From<io::Error> for AttachmentError {
 /// SHA-256 digest captured at attach time. Reads verify both before returning contents,
 /// so replacing or redirecting the file cannot silently grant access to new contents.
 #[derive(Default)]
+struct AttachmentStore {
+    sessions: HashMap<String, HashMap<String, Arc<SessionAttachment>>>,
+    generations: HashMap<String, u64>,
+}
+
+#[derive(Default)]
 pub struct SessionAttachments {
-    sessions: Mutex<HashMap<String, HashMap<String, Arc<SessionAttachment>>>>,
+    store: Mutex<AttachmentStore>,
 }
 
 impl SessionAttachments {
@@ -83,6 +94,7 @@ impl SessionAttachments {
         name: &str,
         path: &Path,
     ) -> Result<Arc<SessionAttachment>, AttachmentError> {
+        let generation = self.generation(session_id);
         let canonical = fs::canonicalize(path)?;
         let (sha256, size) = digest_file(&canonical)?;
         let id = format!("att_{}", Uuid::new_v4().simple());
@@ -95,43 +107,66 @@ impl SessionAttachments {
             name.to_string()
         };
         let grant = Arc::new(SessionAttachment {
-            id: id.clone(),
+            id,
             name: display_name,
             path: canonical,
             sha256,
             size,
         });
-        self.sessions
+        self.register(session_id, generation, grant)
+    }
+
+    fn generation(&self, session_id: &str) -> u64 {
+        self.store
             .lock()
             .expect("session attachments poisoned")
+            .generations
+            .get(session_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn register(
+        &self,
+        session_id: &str,
+        generation: u64,
+        grant: Arc<SessionAttachment>,
+    ) -> Result<Arc<SessionAttachment>, AttachmentError> {
+        let mut store = self.store.lock().expect("session attachments poisoned");
+        if store.generations.get(session_id).copied().unwrap_or(0) != generation {
+            return Err(AttachmentError::Released);
+        }
+        store
+            .sessions
             .entry(session_id.to_string())
             .or_default()
-            .insert(id, Arc::clone(&grant));
+            .insert(grant.id.clone(), Arc::clone(&grant));
         Ok(grant)
     }
 
     pub fn contains(&self, session_id: &str, attachment_id: &str) -> bool {
-        self.sessions
+        self.store
             .lock()
             .expect("session attachments poisoned")
+            .sessions
             .get(session_id)
             .is_some_and(|session| session.contains_key(attachment_id))
     }
 
     pub fn get(&self, session_id: &str, attachment_id: &str) -> Option<Arc<SessionAttachment>> {
-        self.sessions
+        self.store
             .lock()
             .expect("session attachments poisoned")
+            .sessions
             .get(session_id)
             .and_then(|session| session.get(attachment_id))
             .cloned()
     }
 
     pub fn clear_session(&self, session_id: &str) {
-        self.sessions
-            .lock()
-            .expect("session attachments poisoned")
-            .remove(session_id);
+        let mut store = self.store.lock().expect("session attachments poisoned");
+        store.sessions.remove(session_id);
+        *store.generations.entry(session_id.to_string()).or_insert(0) += 1;
     }
 
     pub fn read(
@@ -346,6 +381,21 @@ mod tests {
                 .unwrap_err(),
             AttachmentError::Unknown
         ));
+    }
+
+    #[test]
+    fn releasing_a_session_blocks_a_pending_attachment_registration() {
+        let attachments = SessionAttachments::new();
+        let (_dir, grant) = attach_temp(&attachments, "session-a", "notes.txt", "pending grant");
+
+        let generation = attachments.generation("session-a");
+        attachments.clear_session("session-a");
+        let error = attachments
+            .register("session-a", generation, Arc::clone(&grant))
+            .unwrap_err();
+
+        assert!(matches!(error, AttachmentError::Released));
+        assert!(!attachments.contains("session-a", &grant.id));
     }
 
     #[test]
