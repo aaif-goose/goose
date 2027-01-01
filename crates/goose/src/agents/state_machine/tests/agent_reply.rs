@@ -1749,6 +1749,7 @@ async fn attached_file_is_read_without_approval_in_approve_mode() -> Result<()> 
         &services.attachments,
         &session_id,
         &prompt,
+        None,
     );
     let id = attachment_id(&registered);
     let message =
@@ -1788,6 +1789,7 @@ async fn replaced_attached_file_is_refused_without_silently_granting_new_content
         &services.attachments,
         &session_id,
         &prompt,
+        None,
     );
     let id = attachment_id(&registered);
     let message =

@@ -37,6 +37,7 @@ pub enum AttachmentError {
     NotRegularFile,
     NotText,
     Released,
+    Cancelled,
     Io(io::Error),
 }
 
@@ -54,6 +55,7 @@ impl fmt::Display for AttachmentError {
                 f,
                 "the session was released before the attachment could be registered"
             ),
+            Self::Cancelled => write!(f, "the attachment scan was cancelled"),
             Self::Io(error) => write!(f, "attachment I/O error: {error}"),
         }
     }
@@ -94,9 +96,19 @@ impl SessionAttachments {
         name: &str,
         path: &Path,
     ) -> Result<Arc<SessionAttachment>, AttachmentError> {
+        self.attach_cancellable(session_id, name, path, &|| false)
+    }
+
+    pub fn attach_cancellable(
+        &self,
+        session_id: &str,
+        name: &str,
+        path: &Path,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Result<Arc<SessionAttachment>, AttachmentError> {
         let generation = self.generation(session_id);
         let canonical = fs::canonicalize(path)?;
-        let (sha256, size) = digest_file(&canonical)?;
+        let (sha256, size) = digest_file(&canonical, is_cancelled)?;
         let id = format!("att_{}", Uuid::new_v4().simple());
         let display_name = if name.trim().is_empty() {
             canonical
@@ -241,7 +253,10 @@ impl SessionAttachments {
     }
 }
 
-fn digest_file(path: &Path) -> Result<(Vec<u8>, u64), AttachmentError> {
+fn digest_file(
+    path: &Path,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(Vec<u8>, u64), AttachmentError> {
     let mut file = open_for_read(path)?;
     if !file.metadata()?.is_file() {
         return Err(AttachmentError::NotRegularFile);
@@ -250,6 +265,9 @@ fn digest_file(path: &Path) -> Result<(Vec<u8>, u64), AttachmentError> {
     let mut buffer = [0u8; 64 * 1024];
     let mut size = 0u64;
     loop {
+        if is_cancelled() {
+            return Err(AttachmentError::Cancelled);
+        }
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
@@ -396,6 +414,21 @@ mod tests {
 
         assert!(matches!(error, AttachmentError::Released));
         assert!(!attachments.contains("session-a", &grant.id));
+    }
+
+    #[test]
+    fn a_cancelled_scan_registers_nothing() {
+        let attachments = SessionAttachments::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        fs::write(&path, "cancelled scan").unwrap();
+
+        let error = attachments
+            .attach_cancellable("session-a", "notes.txt", &path, &|| true)
+            .unwrap_err();
+
+        assert!(matches!(error, AttachmentError::Cancelled));
+        assert!(attachments.generation("session-a") == 0);
     }
 
     #[test]

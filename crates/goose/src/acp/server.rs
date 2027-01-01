@@ -736,13 +736,14 @@ pub(crate) fn register_prompt_attachments(
     attachments: &SessionAttachments,
     session_id: &str,
     prompt: &[ContentBlock],
+    cancel: Option<&CancellationToken>,
 ) -> Vec<Option<PromptAttachment>> {
     prompt
         .iter()
         .map(|block| match block {
-            ContentBlock::ResourceLink(link) if is_attachment_resource_link(link) => {
-                Some(register_prompt_attachment(attachments, session_id, link))
-            }
+            ContentBlock::ResourceLink(link) if is_attachment_resource_link(link) => Some(
+                register_prompt_attachment(attachments, session_id, link, cancel),
+            ),
             _ => None,
         })
         .collect()
@@ -752,6 +753,7 @@ fn register_prompt_attachment(
     attachments: &SessionAttachments,
     session_id: &str,
     link: &ResourceLink,
+    cancel: Option<&CancellationToken>,
 ) -> PromptAttachment {
     let path = Url::parse(&link.uri)
         .ok()
@@ -763,7 +765,13 @@ fn register_prompt_attachment(
             reason: "only local file:// attachments are supported".to_string(),
         };
     };
-    match attachments.attach(session_id, &link.name, &path) {
+    let attached = match cancel {
+        Some(token) => {
+            attachments.attach_cancellable(session_id, &link.name, &path, &|| token.is_cancelled())
+        }
+        None => attachments.attach(session_id, &link.name, &path),
+    };
+    match attached {
         Ok(grant) => PromptAttachment::Attached {
             id: grant.id.clone(),
             name: grant.name.clone(),
@@ -2398,6 +2406,25 @@ impl AcpConnection {
         self.handle_load_session(cx, args).await
     }
 
+    /// Hash and register prompt attachments off the async executor so a large file
+    /// or slow mount does not hold a worker, and let the run's cancel token stop the scan.
+    async fn scan_prompt_attachments(
+        attachments: Arc<SessionAttachments>,
+        session_id: String,
+        prompt: Vec<ContentBlock>,
+        cancel_token: CancellationToken,
+    ) -> Vec<Option<PromptAttachment>> {
+        let blocks = prompt.len();
+        tokio::task::spawn_blocking(move || {
+            register_prompt_attachments(&attachments, &session_id, &prompt, Some(&cancel_token))
+        })
+        .await
+        .unwrap_or_else(|error| {
+            warn!(%error, "attachment scan failed");
+            vec![None; blocks]
+        })
+    }
+
     async fn on_prompt(
         &self,
         cx: &ConnectionTo<Client>,
@@ -2446,8 +2473,18 @@ impl AcpConnection {
             return Err(error);
         }
 
-        let prompt_attachments =
-            register_prompt_attachments(&self.services.attachments, &session_id, &args.prompt);
+        let prompt_attachments = Self::scan_prompt_attachments(
+            Arc::clone(&self.services.attachments),
+            session_id.clone(),
+            args.prompt.clone(),
+            cancel_token.clone(),
+        )
+        .await;
+        if cancel_token.is_cancelled() {
+            self.clear_active_run(&session_id, &run_id).await;
+            Self::send_active_run_update(cx, &args.session_id, None)?;
+            return Ok(PromptResponse::new(StopReason::Cancelled));
+        }
         let user_message =
             Self::convert_acp_prompt_to_message_with_attachments(&args.prompt, &prompt_attachments);
         // Without a valid client traceparent, start a new trace instead of adopting the
@@ -2513,8 +2550,13 @@ impl AcpConnection {
             .require_active_run(&req.session_id, &req.expected_run_id)
             .await?;
 
-        let prompt_attachments =
-            register_prompt_attachments(&self.services.attachments, &req.session_id, &req.prompt);
+        let prompt_attachments = Self::scan_prompt_attachments(
+            Arc::clone(&self.services.attachments),
+            req.session_id.clone(),
+            req.prompt.clone(),
+            CancellationToken::new(),
+        )
+        .await;
         let message =
             Self::convert_acp_prompt_to_message_with_attachments(&req.prompt, &prompt_attachments);
         if message.content.is_empty() {
@@ -3507,7 +3549,7 @@ print(\"hello, world\")
             ContentBlock::ResourceLink(marked_attachment_link("notes.txt", &path)),
         ];
 
-        let registered = register_prompt_attachments(&attachments, "session-a", &prompt);
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
         let message =
             AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
         let content = message.agent_visible_content().as_concat_text();
@@ -3534,7 +3576,7 @@ print(\"hello, world\")
             ContentBlock::ResourceLink(ResourceLink::new("notes.txt", uri)),
         ];
 
-        let registered = register_prompt_attachments(&attachments, "session-a", &prompt);
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
         let message =
             AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
 
@@ -3556,7 +3598,7 @@ print(\"hello, world\")
             path.display()
         )))];
 
-        let registered = register_prompt_attachments(&attachments, "session-a", &prompt);
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
         let message =
             AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
 
@@ -3584,7 +3626,7 @@ print(\"hello, world\")
             ),
         ];
 
-        let registered = register_prompt_attachments(&attachments, "session-a", &prompt);
+        let registered = register_prompt_attachments(&attachments, "session-a", &prompt, None);
         let message =
             AcpConnection::convert_acp_prompt_to_message_with_attachments(&prompt, &registered);
         let content = message.agent_visible_content().as_concat_text();
