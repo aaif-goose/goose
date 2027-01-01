@@ -115,6 +115,8 @@ goose discovers plugins from these locations:
 
 Installed and manually placed user plugins use the same user plugins directory. Installed plugins include metadata created by `goose plugin install`; only installed git-backed plugins can be updated with `goose plugin update`.
 
+If a project plugin has the same name as an enabled user plugin, goose keeps the user plugin and ignores the project copy. A repository cannot replace a plugin you installed.
+
 ## Install a Plugin
 
 Install a plugin from a git repository with:
@@ -189,6 +191,8 @@ For local-only project settings that should not be shared with teammates, use:
 ```text
 <project>/.config/goose/settings.local.json
 ```
+
+Project settings files only apply to project plugins in `<project>/.agents/plugins/`. They cannot disable or enable user plugins, because these files come with the repository and a repository should not be able to turn off a plugin you installed, such as a hook that guards tool calls. goose logs a warning and ignores a project `disabledPlugins` entry that names a user plugin. To turn off a user plugin, use your user settings file.
 
 A disabled plugin is skipped during plugin discovery, so its skills are not loaded and its hooks do not run.
 
