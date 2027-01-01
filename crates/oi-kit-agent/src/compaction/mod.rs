@@ -51,6 +51,8 @@ pub trait CompactionEffect: InferenceEffect + From<ConversationEffect> {
     }
 }
 
+impl CompactionEffect for ConversationEffect {}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionMode {
     InBand,
@@ -316,6 +318,7 @@ impl CompactionOperation {
     #[allow(clippy::too_many_arguments)]
     async fn standalone<E: CompactionEffect>(
         &self,
+        session: &impl MachineSession,
         messages: &[Message],
         end: usize,
         request_index: Option<usize>,
@@ -340,9 +343,11 @@ impl CompactionOperation {
         )
         .await
         {
-            Ok(summary) => {
+            Ok(mut summary) => {
+                session.enrich_usage(&mut summary.usage);
+                let reported_usage = summary.has_reported_usage.then(|| summary.usage.clone());
                 effects.push(E::record_usage(summary.usage));
-                self.complete(
+                let result = self.complete(
                     messages,
                     end,
                     request_index,
@@ -351,15 +356,22 @@ impl CompactionOperation {
                     manual,
                     effects,
                     emit,
-                )
+                )?;
+                emit.queue_usage(reported_usage);
+                Ok(result)
             }
             Err(error) => {
+                let abandoned = match request_index {
+                    Some(index) => Self::abandon::<E>(messages, index)?,
+                    None => Vec::new(),
+                };
                 if let Some(unusable) = error.downcast_ref::<UnusableSummaryError>() {
-                    effects.push(E::record_usage(unusable.usage.clone()));
+                    let mut usage = unusable.usage.clone();
+                    session.enrich_usage(&mut usage);
+                    emit.queue_usage(unusable.has_reported_usage.then(|| usage.clone()));
+                    effects.push(E::record_usage(usage));
                 }
-                if let Some(request_index) = request_index {
-                    effects.extend(Self::abandon(messages, request_index)?);
-                }
+                effects.extend(abandoned);
                 effects.push(E::from(emit.message(compaction_failure_message(&error))));
                 yielded_with(effects)
             }
@@ -405,6 +417,7 @@ impl CompactionOperation {
 
     async fn harvest<E: CompactionEffect>(
         &self,
+        session: &impl MachineSession,
         conversation: &Conversation,
         request_index: usize,
         emit: &Emitter,
@@ -456,6 +469,7 @@ impl CompactionOperation {
         if unusable {
             return self
                 .standalone(
+                    session,
                     messages,
                     request_index,
                     Some(request_index),
@@ -481,6 +495,7 @@ impl CompactionOperation {
 
     async fn compact<E: CompactionEffect>(
         &self,
+        session: &impl MachineSession,
         conversation: &Conversation,
         emit: &Emitter,
     ) -> Result<OperationResult<E>> {
@@ -495,6 +510,7 @@ impl CompactionOperation {
             CompactionMode::Standalone => {
                 let messages = conversation.messages();
                 self.standalone(
+                    session,
                     messages,
                     messages.len() - 1,
                     None,
@@ -529,7 +545,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
         }
         let mut compact =
             Command::new("compact", "Compact the conversation history", move |call| {
-                Box::pin(self.compact(call.conversation, call.emit))
+                Box::pin(self.compact(call.session, call.conversation, call.emit))
             });
         compact.aliases.push("summarize".to_string());
         Ok(vec![compact])
@@ -550,7 +566,9 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             if request_index < turn_start {
                 return applied(Self::stale_request_effects(conversation, request_index)?);
             }
-            return self.harvest(conversation, request_index, emit).await;
+            return self
+                .harvest(session, conversation, request_index, emit)
+                .await;
         }
 
         if trailing_error(conversation) == Some(MessageErrorKind::ContextLengthExceeded) {
@@ -566,6 +584,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             self.announce(emit);
             return self
                 .standalone(
+                    session,
                     messages,
                     messages.len(),
                     None,
@@ -597,6 +616,7 @@ impl<S: MachineSession, E: CompactionEffect> Operation<S, E> for CompactionOpera
             CompactionMode::InBand => applied(self.request_effects(messages, false)?),
             CompactionMode::Standalone => {
                 self.standalone(
+                    session,
                     messages,
                     messages.len(),
                     None,
