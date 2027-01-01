@@ -655,28 +655,40 @@ impl ThinkingLevel {
     }
 }
 
+fn catalog_thinking_levels(model_name: &str) -> Option<Vec<String>> {
+    crate::canonical::maybe_get_canonical_model("google", model_name)
+        .and_then(|model| model.reasoning_efforts)
+}
+
 /// Gemini 3 replaced `thinkingBudget` with `thinkingLevel`, and later
 /// generations keep it, so any major version from 3 up takes the level path.
+/// Unversioned names (`gemini-helium`, `gemini-flash-latest`) take it when the
+/// catalog lists their levels; the catalog gives Gemini 2.5 budgets instead.
 fn uses_thinking_level(model_name: &str) -> bool {
     let name = model_name.to_lowercase();
     let name = name.rsplit('/').next().unwrap_or(&name);
-    name.strip_prefix("gemini-")
+    let versioned = name
+        .strip_prefix("gemini-")
         .map(|rest| {
             rest.chars()
                 .take_while(char::is_ascii_digit)
                 .collect::<String>()
         })
         .and_then(|major| major.parse::<u32>().ok())
-        .is_some_and(|major| major >= 3)
+        .is_some_and(|major| major >= 3);
+    versioned
+        || catalog_thinking_levels(model_name).is_some_and(|levels| {
+            levels
+                .iter()
+                .any(|level| ThinkingLevel::parse(level).is_some())
+        })
 }
 
 /// The catalog lists each model's levels (not every Gemini 4 model has
 /// `xhigh`); without a catalog entry only the levels every thinking-level
 /// model accepts are assumed.
 fn supports_thinking_level(model_name: &str, level: &str) -> bool {
-    match crate::canonical::maybe_get_canonical_model("google", model_name)
-        .and_then(|model| model.reasoning_efforts)
-    {
+    match catalog_thinking_levels(model_name) {
         Some(levels) => levels.iter().any(|value| value == level),
         None if model_name.to_lowercase().starts_with("gemini-3-pro") => {
             ["low", "high"].contains(&level)
