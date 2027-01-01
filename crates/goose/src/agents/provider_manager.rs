@@ -8,6 +8,7 @@ use tracing::warn;
 
 use crate::acp::{explained, AgentSession};
 use crate::agents::latest_provider_session_id;
+use crate::config::extensions::configured_transport;
 use crate::config::{Config, ExtensionConfig};
 use crate::providers::base::Provider;
 use crate::providers::provider_registry::ProviderEntry;
@@ -152,11 +153,15 @@ impl ProviderManager {
     }
 
     fn extensions(&self, session: &Session) -> Vec<ExtensionConfig> {
-        let mut extensions = EnabledExtensionsState::extensions_or_default(
-            Some(&session.extension_data),
-            Config::global(),
-        );
-        extensions.retain(|config| !self.disabled_extension_keys.contains(&config.key()));
+        let config = Config::global();
+        let mut extensions =
+            EnabledExtensionsState::extensions_or_default(Some(&session.extension_data), config);
+        extensions.retain(|extension| !self.disabled_extension_keys.contains(&extension.key()));
+        for extension in &mut extensions {
+            if let Some(transport) = configured_transport(config, extension) {
+                *extension = ExtensionConfig::External(transport);
+            }
+        }
         extensions
     }
 

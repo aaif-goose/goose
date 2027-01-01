@@ -53,6 +53,11 @@ pub trait ExtensionHost<C: ExtensionSpec>: Send + Sync {
         anyhow::bail!("secret '{key}' is not available")
     }
 
+    /// Supplies host-local transport settings before the runtime resolves secrets.
+    fn transport_config(&self, config: &C) -> Option<TransportConfig> {
+        config.transport().cloned()
+    }
+
     /// Changes whenever secrets or environment may have changed. On the next
     /// resolution, runtime-connected extensions are checked against their
     /// re-resolved config; host-connected extensions get new connections.

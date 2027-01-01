@@ -19,6 +19,7 @@ use crate::agents::extension_runtime::{
     TraceContextInjector,
 };
 use crate::agents::services::GoosePlatform;
+use crate::config::extensions::configured_transport;
 use crate::config::search_path::SearchPaths;
 use crate::config::Config;
 use crate::oauth::GooseCredentialStore;
@@ -138,6 +139,10 @@ struct GooseExtensionHost;
 impl ExtensionHost<ExtensionConfig> for GooseExtensionHost {
     fn get_secret(&self, key: &str) -> Result<String> {
         crate::agents::extension_config::ExtensionConfigResolver::get_secret(Config::global(), key)
+    }
+
+    fn transport_config(&self, config: &ExtensionConfig) -> Option<TransportConfig> {
+        configured_transport(Config::global(), config).or_else(|| config.external().cloned())
     }
 
     fn config_generation(&self) -> u64 {

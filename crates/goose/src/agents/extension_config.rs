@@ -163,6 +163,16 @@ impl ExtensionConfig {
             _ => None,
         }
     }
+
+    pub(crate) fn without_literal_envs(mut self) -> Self {
+        if let Self::External(
+            TransportConfig::Stdio { envs, .. } | TransportConfig::StreamableHttp { envs, .. },
+        ) = &mut self
+        {
+            *envs = Envs::default();
+        }
+        self
+    }
 }
 impl std::fmt::Display for ExtensionConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

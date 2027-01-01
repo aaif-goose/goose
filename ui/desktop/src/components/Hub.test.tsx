@@ -5,6 +5,7 @@ import { act, render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router';
 import Hub from './Hub';
+import type { FixedExtensionEntry } from './ConfigContext';
 import { IntlTestWrapper } from '../i18n/test-utils';
 import { createSession } from '../sessions';
 import { UserInput } from '../types/message';
@@ -37,6 +38,7 @@ const liveVoice: LiveVoiceController = {
 };
 
 const captured = vi.hoisted(() => ({ chatInput: null as ChatInputCapture | null }));
+const config = vi.hoisted(() => ({ extensionsList: [] as FixedExtensionEntry[] }));
 
 vi.mock('./ChatInput', () => ({
   default: (props: ChatInputCapture) => {
@@ -48,7 +50,7 @@ vi.mock('./ChatInput', () => ({
 vi.mock('./LoadingGoose', () => ({ default: () => <div /> }));
 
 vi.mock('./ConfigContext', () => ({
-  useConfig: () => ({ extensionsList: [] }),
+  useConfig: () => config,
 }));
 
 vi.mock('../sessions', () => ({ createSession: vi.fn() }));
@@ -111,6 +113,7 @@ describe('Hub', () => {
     liveVoice.liveVoiceSessionId = null;
     liveVoice.phase = 'idle';
     captured.chatInput = null;
+    config.extensionsList = [];
     vi.mocked(acpGetLiveVoiceAvailability).mockRejectedValue(new Error('ACP unavailable'));
     vi.mocked(subscribeToAcpRecovery).mockReturnValue(() => undefined);
   });
@@ -126,9 +129,7 @@ describe('Hub', () => {
         await act(async () => captured.chatInput?.onWorkingDirChange(selectedDir));
       }
       await submit();
-      expect(createSession).toHaveBeenCalledWith(selectedDir ?? '/projects/website', {
-        allExtensions: [],
-      });
+      expect(createSession).toHaveBeenCalledWith(selectedDir ?? '/projects/website', undefined);
     }
   );
 
@@ -182,13 +183,22 @@ describe('Hub', () => {
     expect(createSession).toHaveBeenCalledWith('/tmp/goose', { extensionConfigs: [] });
   });
 
-  it('leaves the set unspecified when the picker was never touched', async () => {
+  it('uses backend defaults for an untouched picker after extensions have loaded', async () => {
+    config.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'env-probe',
+        cmd: 'env-probe',
+        description: 'Reads the extension environment',
+        enabled: true,
+      },
+    ];
     vi.mocked(createSession).mockResolvedValue({ id: 'session-1' } as Session);
     renderHub({ current: '' });
 
     await submit();
 
-    expect(createSession).toHaveBeenCalledWith('/tmp/goose', { allExtensions: [] });
+    expect(createSession).toHaveBeenCalledWith('/tmp/goose', undefined);
   });
 
   it('hands the draft to the input', () => {
