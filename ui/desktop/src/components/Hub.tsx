@@ -2,9 +2,8 @@
  * Hub Component
  *
  * The empty-chat landing screen. Visually it's "Pair with no messages yet" —
- * a large time + greeting above a centered, narrower ChatInput. Submitting
- * creates a session and navigates to /pair so the rest of the chat lifecycle
- * lives there.
+ * a large time + greeting above a centered, narrower ChatInput. Enter
+ * navigates to /pair immediately; Pair creates the session in the background.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -15,10 +14,11 @@ import ChatInput from './ChatInput';
 import { ChatInputCard } from './ChatInputCard';
 import { ChatState } from '../types/chatState';
 import 'react-toastify/dist/ReactToastify.css';
-import { View, ViewOptions } from '../utils/navigationUtils';
+import { rememberHubSubmit, takeHubSubmit, View, ViewOptions } from '../utils/navigationUtils';
 import { useConfig } from './ConfigContext';
 import { getEffectiveWorkingDir, getInitialWorkingDir } from '../utils/workingDir';
 import { createSession } from '../sessions';
+import { acpDeleteSession } from '../acp/sessions';
 import LoadingGoose from './LoadingGoose';
 import { UserInput } from '../types/message';
 import {
@@ -62,15 +62,22 @@ export default function Hub({
 }) {
   const intl = useIntl();
   const { state } = useLocation();
-  const initialWorkingDir = (state as { workingDir?: string } | null)?.workingDir;
+  const locationWorkingDir = (state as { workingDir?: string } | null)?.workingDir;
   const { extensionsList } = useConfig();
-  const [workingDir, setWorkingDir] = useState(initialWorkingDir ?? getInitialWorkingDir());
-  const userSelectedWorkingDirRef = useRef(false);
-  const [isCreatingSession, setIsCreatingSession] = useState(false);
+  const [restoredSubmit] = useState(() => takeHubSubmit(draftRef));
+  const pendingSubmit = restoredSubmit;
+  const inheritedWorkingDir = pendingSubmit?.inheritedWorkingDir ?? locationWorkingDir;
+  const [workingDir, setWorkingDir] = useState(
+    pendingSubmit?.workingDir ?? inheritedWorkingDir ?? getInitialWorkingDir()
+  );
+  const userSelectedWorkingDirRef = useRef(pendingSubmit?.workingDir !== undefined);
+  const creatingVoiceRef = useRef(false);
+  const voiceGenerationRef = useRef(0);
+  const [isCreatingVoice, setIsCreatingVoice] = useState(false);
   const [liveVoiceAvailability, setLiveVoiceAvailability] =
     useState<LiveVoiceAvailabilityResponse_unstable | null>(null);
   const [nextChatExtensionDraft, setNextChatExtensionDraft] =
-    useState<NextChatExtensionDraft | null>(null);
+    useState<NextChatExtensionDraft | null>(pendingSubmit?.extensionDraft ?? null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const { time, meridiem, hour } = useClock();
 
@@ -78,13 +85,19 @@ export default function Hub({
   // creation, so a configured remote directory may have changed since then.
   useEffect(() => {
     let active = true;
-    void getEffectiveWorkingDir(initialWorkingDir).then((dir) => {
+    void getEffectiveWorkingDir(inheritedWorkingDir).then((dir) => {
       if (active && !userSelectedWorkingDirRef.current) setWorkingDir(dir);
     });
     return () => {
       active = false;
     };
-  }, [initialWorkingDir]);
+  }, [inheritedWorkingDir]);
+
+  useEffect(() => {
+    return () => {
+      voiceGenerationRef.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     let requestGeneration = 0;
@@ -143,59 +156,41 @@ export default function Hub({
     setWorkingDir(dir);
   }, []);
 
-  const createHubSession = async () => {
-    if (isCreatingSession) return null;
-    setIsCreatingSession(true);
-
-    try {
-      // A draft exists only once the user has opened the picker, so its absence is
-      // "not specified" while an empty draft is "start with no extensions".
-      const sessionOptions = nextChatExtensionDraft
-        ? {
-            extensionConfigs: selectNextChatExtensions(extensionsList, nextChatExtensionDraft),
-          }
-        : { allExtensions: extensionsList };
-
-      // Resolve the effective directory at submit time: the IPC lookup may still
-      // be pending when the user submits, and an explicit pick must win.
-      const dir = userSelectedWorkingDirRef.current
-        ? workingDir
-        : await getEffectiveWorkingDir(initialWorkingDir);
-      const session = await createSession(dir, sessionOptions);
-      setNextChatExtensionDraft(null);
-      return session;
-    } catch (error) {
-      console.error('Failed to create session:', error);
-      toastError({ title: "Couldn't start chat", msg: formatAcpError(error) });
-      setIsCreatingSession(false);
-      return null;
-    }
-  };
-
-  const handleSubmit = async (input: UserInput) => {
+  const handleSubmit = (input: UserInput) => {
+    if (creatingVoiceRef.current) return;
     const { msg: userMessage, images } = input;
     if (!(images.length > 0 || userMessage.trim())) return;
 
-    const draftAtSubmit = draftRef.current;
-    const session = await createHubSession();
-    if (!session) return;
-
-    window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
-    window.dispatchEvent(
-      new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
-        detail: { sessionId: session.id, initialMessage: { msg: userMessage, images } },
-      })
-    );
-
-    // Preserve edits made while the session was being created.
-    if (draftRef.current === draftAtSubmit) {
-      draftRef.current = '';
-    }
+    // ChatInput only clears this draft when sessionId !== null, so the text
+    // stays put until Pair clears it after session/new succeeds. Images and
+    // Hub options are not in that string; Pair puts them back if creation fails.
+    const explicitWorkingDir = userSelectedWorkingDirRef.current ? workingDir : undefined;
+    rememberHubSubmit(draftRef, {
+      text: userMessage,
+      images,
+      ...(explicitWorkingDir
+        ? { workingDir: explicitWorkingDir }
+        : inheritedWorkingDir
+          ? { inheritedWorkingDir }
+          : {}),
+      extensionDraft: nextChatExtensionDraft,
+    });
+    const sessionOptions = nextChatExtensionDraft
+      ? { extensionConfigs: selectNextChatExtensions(extensionsList, nextChatExtensionDraft) }
+      : {};
 
     setView('pair', {
       disableAnimation: true,
-      resumeSessionId: session.id,
+      fromHub: true,
       initialMessage: { msg: userMessage, images },
+      // An explicit pick is the directory to use. An inherited folder is not
+      // final: Pair still re-resolves it against the backend.
+      ...(explicitWorkingDir
+        ? { workingDir: explicitWorkingDir }
+        : inheritedWorkingDir
+          ? { inheritedWorkingDir }
+          : {}),
+      ...sessionOptions,
     });
   };
 
@@ -204,22 +199,48 @@ export default function Hub({
       setView('pair', { resumeSessionId: liveVoice.activeSessionId });
       return;
     }
+    if (creatingVoiceRef.current) return;
 
-    const session = await createHubSession();
-    if (!session) return;
+    creatingVoiceRef.current = true;
+    setIsCreatingVoice(true);
+    const generation = ++voiceGenerationRef.current;
+    const sessionOptions = nextChatExtensionDraft
+      ? { extensionConfigs: selectNextChatExtensions(extensionsList, nextChatExtensionDraft) }
+      : { allExtensions: extensionsList };
 
-    window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
-    window.dispatchEvent(
-      new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
-        detail: { sessionId: session.id },
-      })
-    );
+    try {
+      const dir = userSelectedWorkingDirRef.current
+        ? workingDir
+        : await getEffectiveWorkingDir(inheritedWorkingDir);
+      if (generation !== voiceGenerationRef.current) return;
 
-    setView('pair', {
-      disableAnimation: true,
-      resumeSessionId: session.id,
-      startLiveVoice: true,
-    });
+      const session = await createSession(dir, sessionOptions);
+      if (generation !== voiceGenerationRef.current) {
+        void acpDeleteSession(session.id).catch(() => {});
+        return;
+      }
+      setNextChatExtensionDraft(null);
+      window.dispatchEvent(new CustomEvent(AppEvents.SESSION_CREATED));
+      window.dispatchEvent(
+        new CustomEvent(AppEvents.ADD_ACTIVE_SESSION, {
+          detail: { sessionId: session.id },
+        })
+      );
+      setView('pair', {
+        disableAnimation: true,
+        resumeSessionId: session.id,
+        startLiveVoice: true,
+      });
+    } catch (error) {
+      if (generation !== voiceGenerationRef.current) return;
+      console.error('Failed to create session:', error);
+      toastError({ title: "Couldn't start chat", msg: formatAcpError(error) });
+    } finally {
+      if (generation === voiceGenerationRef.current) {
+        creatingVoiceRef.current = false;
+        setIsCreatingVoice(false);
+      }
+    }
   };
 
   return (
@@ -240,10 +261,11 @@ export default function Hub({
             sessionId={null}
             draftRef={draftRef}
             handleSubmit={handleSubmit}
-            chatState={isCreatingSession ? ChatState.LoadingConversation : ChatState.Idle}
+            chatState={isCreatingVoice ? ChatState.LoadingConversation : ChatState.Idle}
             hasActiveRun={false}
             onStop={() => {}}
             initialValue=""
+            initialImages={pendingSubmit?.images}
             setView={setView}
             totalTokens={0}
             accumulatedInputTokens={0}
@@ -258,7 +280,7 @@ export default function Hub({
             nextChatExtensionDraft={draftForMenu}
             onNextChatExtensionDraftChange={handleNextChatExtensionDraftChange}
             liveVoice={{
-              availability: isCreatingSession ? null : liveVoiceAvailability,
+              availability: isCreatingVoice ? null : liveVoiceAvailability,
               phase: 'idle',
               muted: false,
               activeInAnotherSession: liveVoice.activeSessionId !== null,
@@ -270,7 +292,7 @@ export default function Hub({
         </ChatInputCard>
       </div>
 
-      {isCreatingSession && (
+      {isCreatingVoice && (
         <div className="absolute bottom-4 left-4 z-20 pointer-events-none">
           <LoadingGoose chatState={ChatState.LoadingConversation} />
         </div>
