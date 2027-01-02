@@ -30,7 +30,7 @@ prompt: |
     5. If your version is better or no README.md exists, make your version
        the current one
     6. If you are on main or master, create a new branch
-    7. If the only chance at this point is the modification to the the
+    7. If the only chance at this point is the modification to the
        README.md, create a new commit 
     8. Clean up after yourself, delete the README.tmp.md after use.
 
