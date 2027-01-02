@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, watch, OwnedMutexGuard};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
@@ -106,6 +106,7 @@ pub(crate) struct Shared {
     // updates of a prompt that was cancelled cannot land in the one that follows.
     pub(crate) prompt_lock: Arc<tokio::sync::Mutex<()>>,
     pub(crate) prompts_started: AtomicU64,
+    pub(crate) closed: AtomicBool,
 }
 
 fn cancelled() -> RequestPermissionResponse {
@@ -260,6 +261,14 @@ async fn run_with_child(
     result
 }
 
+struct CloseGuard(Arc<Shared>);
+
+impl Drop for CloseGuard {
+    fn drop(&mut self) {
+        self.0.closed.store(true, Ordering::Release);
+    }
+}
+
 pub(crate) async fn run(
     transport: impl ConnectTo<Client> + 'static,
     shared: Arc<Shared>,
@@ -267,6 +276,7 @@ pub(crate) async fn run(
     rx: &mut mpsc::Receiver<ClientRequest>,
     init_tx: oneshot::Sender<Result<()>>,
 ) -> Result<()> {
+    let _closed = CloseGuard(shared.clone());
     let prompt_tx = PromptSender::default();
     Client
         .builder()
