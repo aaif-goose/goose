@@ -28,6 +28,13 @@ impl Backend {
         }
     }
 
+    pub fn is_closed(&self) -> bool {
+        match self {
+            Backend::Provider(_) => false,
+            Backend::Agent(agent) => agent.is_closed(),
+        }
+    }
+
     pub async fn context_limit(&self, model: &str) -> Result<usize> {
         match self {
             Backend::Provider(provider) => {
@@ -93,8 +100,14 @@ impl ProviderManager {
         let name = provider_name_for(session)?;
         let slot = self.slot(&session.id);
         let mut slot = slot.lock().await;
-        if let Some(backend) = slot.as_ref().filter(|backend| backend.name() == name) {
+        if let Some(backend) = slot
+            .as_ref()
+            .filter(|backend| backend.name() == name && !backend.is_closed())
+        {
             return Ok(backend.clone());
+        }
+        if slot.as_ref().is_some_and(Backend::is_closed) {
+            *slot = None;
         }
         let entry = crate::providers::get_from_registry(&name).await?;
         let Some(agent_config) = entry.agent() else {
@@ -195,7 +208,7 @@ impl ProviderManager {
             .lock()
             .await
             .clone()
-            .filter(|backend| backend.name() == name)
+            .filter(|backend| backend.name() == name && !backend.is_closed())
     }
 
     pub async fn set_backend(&self, session_id: &str, backend: Backend) {
@@ -251,4 +264,83 @@ pub fn model_config_for(session: &Session) -> Result<ModelConfig> {
         .map_err(|_| anyhow!("Could not resolve model config: missing model"))?;
     crate::model_config::model_config_from_user_config(&provider_name, &model_name)
         .map_err(|e| anyhow!("Could not resolve model config: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::AgentConfig;
+    use crate::config::GooseMode;
+    use crate::session::SessionType;
+    use oi_kit_acp::client::testing::MockAgent;
+    use oi_kit_acp::client::AcpAgent;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    async fn open_mock_agent(name: &str, mock: MockAgent) -> AgentSession {
+        let (_mock, outgoing, incoming) = mock.start();
+        let agent = AcpAgent::connect_with_streams(outgoing, incoming).await.unwrap();
+        let config = AgentConfig {
+            command: PathBuf::new(),
+            args: vec![],
+            env_remove: vec![],
+            work_dir: PathBuf::new(),
+            mcp_servers: vec![],
+            session_config_options: vec![],
+            model_config_option_id: None,
+            mode_mapping: HashMap::new(),
+        };
+        AgentSession::open(name.to_string(), GooseMode::Auto, config, agent, None).await.unwrap()
+    }
+
+    async fn test_session(provider_name: &str) -> (tempfile::TempDir, SessionManager, Session) {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new(dir.path().to_path_buf());
+        let mut session = sessions
+            .create_session(
+                dir.path().to_path_buf(),
+                "test".to_string(),
+                SessionType::User,
+                GooseMode::Auto,
+            )
+            .await
+            .unwrap();
+        session.provider_name = Some(provider_name.to_string());
+        (dir, sessions, session)
+    }
+
+    #[tokio::test]
+    async fn pinned_and_backend_for_reuse_live_agent_and_evict_closed_agent() {
+        let (_dir, sessions, session) = test_session("test-closed-acp-agent").await;
+        let manager = ProviderManager::default();
+        let agent = Arc::new(
+            open_mock_agent(
+                "test-closed-acp-agent",
+                MockAgent {
+                    crashes_on: Some("session/set_mode"),
+                    ..Default::default()
+                },
+            )
+            .await,
+        );
+        let live_backend = Backend::Agent(agent.clone());
+        manager.set_backend(&session.id, live_backend.clone()).await;
+
+        assert!(manager.pinned(&session).await.is_some());
+        let reused = manager.backend_for(&session, &sessions).await.unwrap();
+        assert!(reused.ptr_eq(&live_backend));
+
+        let _ = agent.agent.set_mode("crash").await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !agent.is_closed() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("agent should report closed after connection breaks");
+
+        assert!(manager.pinned(&session).await.is_none());
+        assert!(manager.backend_for(&session, &sessions).await.is_err());
+        assert!(manager.pinned(&session).await.is_none());
+    }
 }

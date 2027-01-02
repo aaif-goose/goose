@@ -131,6 +131,10 @@ impl AgentSession {
         })
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.agent.is_closed()
+    }
+
     pub fn goose_mode(&self) -> GooseMode {
         let asked = *self.goose_mode.lock().unwrap();
         let snapshot = self.agent.snapshot();

@@ -831,6 +831,34 @@ async fn a_turn_ends_when_the_connection_breaks_under_it() {
 }
 
 #[tokio::test]
+async fn is_closed_becomes_true_when_the_connection_breaks() {
+    let (agent, _mock) = connect(MockAgent {
+        crashes_on: Some("session/prompt"),
+        ..Default::default()
+    })
+    .await;
+    agent.open_new(Path::new("/work"), &[]).await.unwrap();
+    assert!(!agent.is_closed());
+
+    let events = agent
+        .prompt(&Message::user().with_text("go"))
+        .await
+        .unwrap();
+    let events = tokio::time::timeout(Duration::from_secs(10), events.collect::<Vec<_>>())
+        .await
+        .expect("a turn whose connection is gone should end");
+    assert!(events.is_empty(), "nothing was reported: {events:?}");
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !agent.is_closed() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("agent should report closed after connection breaks");
+}
+
+#[tokio::test]
 async fn stop_reasons_and_option_categories_keep_their_protocol_names() {
     let categories = [
         (Some(SessionConfigOptionCategory::Mode), Some("mode")),

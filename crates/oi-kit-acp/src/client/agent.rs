@@ -436,6 +436,11 @@ impl AcpAgent {
         }
     }
 
+    pub fn is_closed(&self) -> bool {
+        self.shared.closed.load(Ordering::Acquire)
+            || self.tx.as_ref().is_none_or(mpsc::Sender::is_closed)
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.shared.snapshot.borrow().clone()
     }
