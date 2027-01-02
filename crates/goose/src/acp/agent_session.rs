@@ -1541,7 +1541,9 @@ mod tests {
             }),
         ];
 
-        let resolved = resolve_extensions_for_mcp(configs, &resolver).await.unwrap();
+        let resolved = resolve_extensions_for_mcp(configs, &resolver)
+            .await
+            .unwrap();
         let servers = extension_configs_to_mcp_servers(&resolved);
         assert_eq!(servers.len(), 2);
 
@@ -1604,7 +1606,9 @@ mod tests {
             },
         )];
 
-        let resolved = resolve_extensions_for_mcp(configs, Config::global()).await.unwrap();
+        let resolved = resolve_extensions_for_mcp(configs, Config::global())
+            .await
+            .unwrap();
         let servers = extension_configs_to_mcp_servers(&resolved);
         assert_eq!(
             servers,
@@ -1664,7 +1668,9 @@ mod tests {
             }),
         ];
 
-        let resolved = resolve_extensions_for_mcp(configs, &resolver).await.unwrap();
+        let resolved = resolve_extensions_for_mcp(configs, &resolver)
+            .await
+            .unwrap();
         let servers = extension_configs_to_mcp_servers(&resolved);
         assert_eq!(
             servers,
