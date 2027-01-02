@@ -279,7 +279,9 @@ mod tests {
 
     async fn open_mock_agent(name: &str, mock: MockAgent) -> AgentSession {
         let (_mock, outgoing, incoming) = mock.start();
-        let agent = AcpAgent::connect_with_streams(outgoing, incoming).await.unwrap();
+        let agent = AcpAgent::connect_with_streams(outgoing, incoming)
+            .await
+            .unwrap();
         let config = AgentConfig {
             command: PathBuf::new(),
             args: vec![],
@@ -290,7 +292,9 @@ mod tests {
             model_config_option_id: None,
             mode_mapping: HashMap::new(),
         };
-        AgentSession::open(name.to_string(), GooseMode::Auto, config, agent, None).await.unwrap()
+        AgentSession::open(name.to_string(), GooseMode::Auto, config, agent, None)
+            .await
+            .unwrap()
     }
 
     async fn test_session(provider_name: &str) -> (tempfile::TempDir, SessionManager, Session) {
