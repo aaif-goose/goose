@@ -17,6 +17,7 @@ pub(crate) mod declarative_providers {
         alibaba,
         amazeeai,
         atomic_chat,
+        cchhss,
         celeris,
         cerebras,
         cortecs,
@@ -97,6 +98,7 @@ pub fn fixed_provider_config_entries() -> Vec<(&'static str, &'static str)> {
 const BUNDLED_WITHOUT_CATALOG_ENTRY: &[&str] = &[
     "aigateway",
     "amazeeai",
+    "cchhss",
     "celeris",
     "custom_tensorix",
     "eurouter",

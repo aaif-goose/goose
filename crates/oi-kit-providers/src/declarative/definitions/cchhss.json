@@ -1,0 +1,18 @@
+{
+  "name": "cchhss",
+  "engine": "openai",
+  "display_name": "CCHHSS AI",
+  "description": "Pay-as-you-go multi-model coding gateway routing GPT-6, Claude 5, DeepSeek V4, and open-weight models behind a single OpenAI- and Anthropic-compatible API.",
+  "api_key_env": "CCHHSS_API_KEY",
+  "base_url": "https://cchhss.com/v1",
+  "dynamic_models": true,
+  "supports_streaming": true,
+  "skip_canonical_filtering": true,
+  "preserves_thinking": true,
+  "model_doc_link": "https://cchhss.com/pricing",
+  "setup_steps": [
+    "Create an account at https://cchhss.com/register and fund a pay-as-you-go USD balance",
+    "Create an API key in https://cchhss.com/keys using the default Auto group",
+    "Paste the key above as CCHHSS_API_KEY and choose any model discovered from /v1/models"
+  ]
+}

@@ -30,6 +30,7 @@ goose is compatible with a wide range of LLM providers, allowing you to choose a
 | [Avian](https://avian.io/)                                                   | Cost-effective inference API with DeepSeek, Kimi, GLM, and MiniMax models. OpenAI-compatible with streaming and function calling support.                                                                                  | `AVIAN_API_KEY`, `AVIAN_HOST` (optional)                                                                                                                                            |
 | [Azure AI Foundry](/docs/guides/azure-foundry-provider) | Access OpenAI, Anthropic, Microsoft, Meta, Mistral, DeepSeek, GLM, Kimi, and other models deployed through Azure AI Foundry project or MaaS endpoints. | `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_API_KEY` (optional), `AZURE_FOUNDRY_AD_TOKEN` (optional), `AZURE_FOUNDRY_API_VERSION` (optional) |
 | [Azure OpenAI](https://learn.microsoft.com/en-us/azure/ai-services/openai/) | Access Azure-hosted OpenAI models, including GPT-4 and GPT-3.5. Supports API key, Entra ID bearer token, and Azure credential chain authentication.                                                                                          | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT_NAME`, `AZURE_OPENAI_API_KEY` (optional), `AZURE_OPENAI_AD_TOKEN` (optional)                                                                                           |
+| [CCHHSS AI](https://cchhss.com/) | Pay-as-you-go multi-model coding gateway providing unified OpenAI- and Anthropic-compatible access to GPT-6, Claude 5, DeepSeek V4, and open-weight models behind a single API key. | `CCHHSS_API_KEY` |
 | [ChatGPT Codex](https://chatgpt.com/codex) | Access GPT-5 Codex models optimized for code generation and understanding. **Requires a ChatGPT Plus/Pro subscription.** | No manual key. Uses browser-based OAuth authentication for both CLI and Desktop. |
 | [Databricks](https://www.databricks.com/)                                   | Unified data analytics and AI platform for building and deploying models.                                                                                                                                                 | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` |
 | [Docker Model Runner](https://docs.docker.com/ai/model-runner/)                             | Local models running in Docker Desktop or Docker CE with OpenAI-compatible API endpoints. **Because this provider runs locally, you must first [download a model](#local-llms).**                     | `OPENAI_HOST`, `OPENAI_BASE_PATH`   |
@@ -970,6 +971,31 @@ To set up Routstr with goose, follow these steps:
     3. Follow the prompts to choose `Routstr` as the provider.
     4. Enter your API key when prompted (and optionally override `ROUTSTR_HOST`).
     5. Select the Routstr model of your choice.
+  </TabItem>
+</Tabs>
+
+### CCHHSS AI
+
+[CCHHSS AI](https://cchhss.com/) is a pay-as-you-go multi-model API gateway providing OpenAI-compatible (`/v1/chat/completions`, `/v1/responses`) and Anthropic-compatible (`/v1/messages`) routing for coding agents. A single `auto` API key routes across GPT-6 (`gpt-6.3-astra`, `gpt-6.2-sol`), Claude 5 (`claude-opus-5-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`), DeepSeek V4 (`deepseek-v4-pro`, `deepseek-v4.1-flash`, `deepseek-flash`), and additional open-weight models.
+
+`/v1/models` is queried dynamically at configure time (`dynamic_models: true`), so all models available to your key appear automatically in the model picker. See live model IDs and per-token USD rates at [cchhss.com/pricing](https://cchhss.com/pricing).
+
+To set up CCHHSS AI with goose, follow these steps:
+
+<Tabs groupId="interface">
+  <TabItem value="ui" label="goose Desktop" default>
+    1. Click the hamburger menu in the top-left corner and go to `Settings`.
+    2. Click `Models` and then click `Configure Providers`.
+    3. Find `CCHHSS AI` in the provider list and click `Configure`.
+    4. Enter your `CCHHSS_API_KEY` (generated at [cchhss.com/keys](https://cchhss.com/keys)) and click `Submit`.
+    5. Select a model (for example `gpt-6.3-astra`, `gpt-6.2-sol`, `claude-sonnet-5-5`, or `deepseek-v4.1-flash`).
+  </TabItem>
+  <TabItem value="cli" label="goose CLI">
+    1. Run `goose configure` in your terminal.
+    2. Choose `Configure Providers`.
+    3. Select `CCHHSS AI` from the provider list.
+    4. Enter your `CCHHSS_API_KEY` when prompted.
+    5. Select the model you want to use from the dynamically fetched catalog.
   </TabItem>
 </Tabs>
 
