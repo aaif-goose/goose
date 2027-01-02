@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 use super::explained;
+use crate::agents::extension_config::ExtensionConfigResolver;
 use crate::config::{Config, ExtensionConfig, GooseMode};
 use crate::providers::base::current_working_dir;
 use crate::providers::provider_registry::AgentConfigBuilder;
@@ -311,6 +312,27 @@ fn select_mode_id(candidates: &[String], modes: Option<&Modes>) -> Option<String
             .cloned(),
         None => candidates.first().cloned(),
     }
+}
+
+pub(crate) async fn resolve_extensions_for_mcp(
+    configs: Vec<ExtensionConfig>,
+    resolver: &impl ExtensionConfigResolver,
+) -> Result<Vec<ExtensionConfig>> {
+    let mut resolved = Vec::with_capacity(configs.len());
+    for config in configs {
+        if matches!(
+            config,
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                socket: Some(_),
+                ..
+            })
+        ) {
+            resolved.push(config);
+            continue;
+        }
+        resolved.push(config.resolve(resolver).await?);
+    }
+    Ok(resolved)
 }
 
 pub fn extension_configs_to_mcp_servers(configs: &[ExtensionConfig]) -> Vec<McpServer> {
@@ -1451,6 +1473,207 @@ mod tests {
                 headers: vec![(
                     "Authorization".to_string(),
                     "Bearer network-secret".to_string()
+                )],
+            }]
+        );
+    }
+
+    struct TestSecretResolver(HashMap<String, String>);
+
+    impl ExtensionConfigResolver for TestSecretResolver {
+        fn get_secret(&self, key: &str) -> Result<String> {
+            self.0
+                .get(key)
+                .cloned()
+                .ok_or_else(|| anyhow!("missing secret {key}"))
+        }
+    }
+
+    #[tokio::test]
+    async fn resolve_extensions_for_mcp_resolves_stdio_env_keys_and_http_placeholders() {
+        let resolver = TestSecretResolver(HashMap::from([
+            (
+                "GOOSE_TEST_ACP_STDIO_SECRET".to_string(),
+                "stdio-secret-val".to_string(),
+            ),
+            (
+                "GOOSE_TEST_ACP_HTTP_HOST".to_string(),
+                "mcp.example.com".to_string(),
+            ),
+            (
+                "GOOSE_TEST_ACP_HTTP_TOKEN".to_string(),
+                "http-secret-val".to_string(),
+            ),
+        ]));
+        let configs = vec![
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::Stdio {
+                name: "stdio-ext".into(),
+                description: String::new(),
+                cmd: "/bin/stdio-mcp".into(),
+                args: vec!["--flag".into()],
+                envs: Envs::new([("STATIC".into(), "1".into())].into()),
+                env_keys: vec!["GOOSE_TEST_ACP_STDIO_SECRET".into()],
+                timeout: None,
+                cwd: None,
+                bundled: Some(false),
+                available_tools: vec![],
+            }),
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "http-ext".into(),
+                description: String::new(),
+                uri: "https://${GOOSE_TEST_ACP_HTTP_HOST}/mcp".into(),
+                envs: Envs::default(),
+                env_keys: vec![
+                    "GOOSE_TEST_ACP_HTTP_HOST".into(),
+                    "GOOSE_TEST_ACP_HTTP_TOKEN".into(),
+                ],
+                headers: HashMap::from([(
+                    "Authorization".into(),
+                    "Bearer ${GOOSE_TEST_ACP_HTTP_TOKEN}".into(),
+                )]),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            }),
+        ];
+
+        let resolved = resolve_extensions_for_mcp(configs, &resolver).await.unwrap();
+        let servers = extension_configs_to_mcp_servers(&resolved);
+        assert_eq!(servers.len(), 2);
+
+        match &servers[0] {
+            McpServer::Stdio {
+                name,
+                command,
+                args,
+                env,
+            } => {
+                assert_eq!(name, "stdio-ext");
+                assert_eq!(command, "/bin/stdio-mcp");
+                assert_eq!(*args, ["--flag"]);
+                let env_map: HashMap<_, _> = env.iter().cloned().collect();
+                assert_eq!(
+                    env_map,
+                    HashMap::from([
+                        ("STATIC".to_string(), "1".to_string()),
+                        (
+                            "GOOSE_TEST_ACP_STDIO_SECRET".to_string(),
+                            "stdio-secret-val".to_string(),
+                        ),
+                    ])
+                );
+            }
+            other => panic!("expected stdio server, got {other:?}"),
+        }
+
+        assert_eq!(
+            servers[1],
+            McpServer::Http {
+                name: "http-ext".to_string(),
+                url: "https://mcp.example.com/mcp".to_string(),
+                headers: vec![(
+                    "Authorization".to_string(),
+                    "Bearer http-secret-val".to_string()
+                )],
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_extensions_for_mcp_resolves_held_client_http_secret_via_config() {
+        let key = crate::agents::extension_config::hold_client_secret("acp-client-token".into());
+        let configs = vec![ExtensionConfig::External(
+            oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "client-http".into(),
+                description: String::new(),
+                uri: "https://mcp.example.com/".into(),
+                envs: Envs::default(),
+                headers: HashMap::from([("Authorization".into(), format!("Bearer ${{{key}}}"))]),
+                env_keys: vec![key],
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            },
+        )];
+
+        let resolved = resolve_extensions_for_mcp(configs, Config::global()).await.unwrap();
+        let servers = extension_configs_to_mcp_servers(&resolved);
+        assert_eq!(
+            servers,
+            [McpServer::Http {
+                name: "client-http".to_string(),
+                url: "https://mcp.example.com/".to_string(),
+                headers: vec![(
+                    "Authorization".to_string(),
+                    "Bearer acp-client-token".to_string()
+                )],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_extensions_for_mcp_skips_resolving_socket_backed_http_extensions() {
+        let resolver = TestSecretResolver(HashMap::from([(
+            "GOOSE_TEST_ORDINARY_HTTP_SECRET".to_string(),
+            "resolved-secret".to_string(),
+        )]));
+        let configs = vec![
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "socket-backed".into(),
+                description: String::new(),
+                uri: "http://127.0.0.1:4711/mcp".into(),
+                envs: Envs::default(),
+                env_keys: vec!["GOOSE_TEST_UNRESOLVABLE_SOCKET_SECRET".into()],
+                headers: HashMap::from([(
+                    "Authorization".into(),
+                    "Bearer ${GOOSE_TEST_UNRESOLVABLE_SOCKET_SECRET}".into(),
+                )]),
+                timeout: None,
+                socket: Some("/run/private-mcp.sock".into()),
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            }),
+            ExtensionConfig::External(oi_kit_agent::extension::ExtensionConfig::StreamableHttp {
+                name: "ordinary-http".into(),
+                description: String::new(),
+                uri: "https://mcp.example.com/".into(),
+                envs: Envs::default(),
+                env_keys: vec!["GOOSE_TEST_ORDINARY_HTTP_SECRET".into()],
+                headers: HashMap::from([(
+                    "Authorization".into(),
+                    "Bearer ${GOOSE_TEST_ORDINARY_HTTP_SECRET}".into(),
+                )]),
+                timeout: None,
+                socket: None,
+                client_id: None,
+                client_secret_key: None,
+                scopes: vec![],
+                bundled: Some(false),
+                available_tools: vec![],
+            }),
+        ];
+
+        let resolved = resolve_extensions_for_mcp(configs, &resolver).await.unwrap();
+        let servers = extension_configs_to_mcp_servers(&resolved);
+        assert_eq!(
+            servers,
+            [McpServer::Http {
+                name: "ordinary-http".to_string(),
+                url: "https://mcp.example.com/".to_string(),
+                headers: vec![(
+                    "Authorization".to_string(),
+                    "Bearer resolved-secret".to_string()
                 )],
             }]
         );

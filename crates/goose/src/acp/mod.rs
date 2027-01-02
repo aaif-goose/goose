@@ -10,6 +10,7 @@ pub(crate) mod tool_call_notifier;
 #[cfg(feature = "acp-http")]
 pub mod transport;
 
+pub(crate) use agent_session::resolve_extensions_for_mcp;
 pub use agent_session::{
     extension_configs_to_mcp_servers, AgentConfig, AgentSession, ACP_CURRENT_MODEL,
 };

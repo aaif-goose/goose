@@ -6,7 +6,7 @@ use oi_kit_providers::model::ModelConfig;
 use oi_kit_providers::thinking::ThinkingEffortSupport;
 use tracing::warn;
 
-use crate::acp::{explained, AgentSession};
+use crate::acp::{explained, resolve_extensions_for_mcp, AgentSession};
 use crate::agents::latest_provider_session_id;
 use crate::config::{Config, ExtensionConfig};
 use crate::providers::base::Provider;
@@ -104,11 +104,9 @@ impl ProviderManager {
             return Ok(Backend::Provider(provider));
         };
 
-        let config = agent_config(
-            &self.extensions(session),
-            session.working_dir.clone(),
-            false,
-        )?;
+        let extensions =
+            resolve_extensions_for_mcp(self.extensions(session), Config::global()).await?;
+        let config = agent_config(&extensions, session.working_dir.clone(), false)?;
         let saved = sessions.get_session(&session.id, true).await?;
         let saved_session_id = saved
             .conversation
